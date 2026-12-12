@@ -1,0 +1,1692 @@
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  Activity,
+  AlignLeft,
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Command,
+  FileText,
+  Folder,
+  FolderOpen,
+  History,
+  Languages,
+  LoaderCircle,
+  Menu,
+  MessageSquarePlus,
+  Moon,
+  MoreHorizontal,
+  Paperclip,
+  PanelRightClose,
+  Plus,
+  Search,
+  Send,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Sun,
+  Wrench,
+  X,
+} from "lucide-react";
+import { api } from "./api";
+import type { AppState, EventItem, Task } from "./types";
+const FileViewer = lazy(() =>
+  import("./viewers/FileViewer").then((m) => ({ default: m.FileViewer })),
+);
+const ReplyRenderer = lazy(() =>
+  import("./ReplyRenderer").then((m) => ({ default: m.ReplyRenderer })),
+);
+type Lang = "zh" | "en";
+type Modal = "search" | "settings" | "skills" | null;
+const isTerminal = (status: Task["status"]) =>
+  ["done", "error", "cancelled", "applied"].includes(status);
+
+const copy = {
+  zh: {
+    new: "新建任务",
+    search: "搜索",
+    projects: "项目",
+    recents: "最近会话",
+    skills: "技能",
+    settings: "设置",
+    online: "已连接",
+    title: "今天想完成什么？",
+    subtitle: "从这里开始今天的工作。",
+    placeholder: "描述你想完成的事情…",
+    workspace: "工作区",
+    select: "选择项目",
+    engine: "代理",
+    run: "开始任务",
+    attach: "添加文件",
+    mention: "引用文件",
+    slash: "使用技能",
+    empty: "你的项目会出现在这里。添加一个文件夹开始工作。",
+    addFolder: "添加文件夹",
+    current: "当前会话",
+    events: "活动",
+    artifacts: "文件",
+    ready: "随时可以开始",
+    setupRequired: "需要配置凭据",
+    running: "正在工作",
+    queued: "排队中",
+    done: "已完成",
+    error: "出错了",
+    cancelled: "已停止",
+    applied: "已应用",
+    apply: "应用更改",
+    stop: "停止",
+    openFiles: "浏览文件",
+    noFiles: "此项目还没有文件",
+    loading: "正在载入…",
+    settingsTitle: "工作区设置",
+    credentials: "OpenRouter 凭据",
+    configured: "已配置",
+    askAdmin: "请联系管理员在 Windows 上配置 OpenRouter。",
+    checkConnection: "检查连接",
+    checkOk: "连接正常",
+    checkFailed: "连接检查失败",
+    importEncrypted: "导入加密凭据",
+    encryptedKey: "加密密钥",
+    recoveryFile: "恢复文件 (.json)",
+    password: "恢复密码（可选）",
+    passwordHint: "留空使用较弱的默认密码；真实密钥请使用唯一密码。",
+    saveKey: "导入密钥",
+    keyImported: "凭据已导入",
+    keyFormat: "格式：sk-bar-v1- 加 64 位小写十六进制字符。",
+    appearance: "外观",
+    language: "语言",
+    light: "浅色",
+    dark: "深色",
+    system: "跟随系统",
+    connected: "本机工作区",
+    setupAction: "导入或检查凭据",
+    importSkill: "导入技能",
+    enabled: "启用",
+    disabled: "停用",
+    localOnly: "此设置只保存在本机。",
+    taskFailed: "任务失败",
+    emptyTasks: "最近没有任务",
+    searchPlaceholder: "搜索任务和文件…",
+    files: "文件",
+    prompt: "请求",
+    latest: "最近",
+    changes: "项更改",
+    artifactsTitle: "输出文件",
+    readOnly: "只读预览",
+    theme: "主题",
+    startHere: "先选择一个项目，再告诉代理你想做什么。",
+    command: "使用 / 选择技能，使用 @ 引用项目文件",
+    modelHint: "当前代理模型",
+    toolDetails: "工具活动",
+    toolWait: "正在等待代理启动…",
+    newThread: "新会话",
+    signIn: "连接你的 Lile 工作区",
+    tokenHint: "输入本机访问令牌以继续。",
+    token: "访问令牌",
+    connect: "连接",
+    unauth: "连接失败",
+    close: "关闭",
+    cancel: "取消",
+    errorCopy: "复制错误",
+    folderAdded: "项目已添加",
+    openPanel: "打开文件面板",
+    emptyPreview: "选择文件以预览",
+    user: "你",
+  },
+  en: {
+    new: "New task",
+    search: "Search",
+    projects: "Projects",
+    recents: "Recent threads",
+    skills: "Skills",
+    settings: "Settings",
+    online: "Connected",
+    title: "What would you like to get done today?",
+    subtitle: "Start a new piece of work.",
+    placeholder: "Describe what you want to get done…",
+    workspace: "Workspace",
+    select: "Choose a project",
+    engine: "Agent",
+    run: "Start task",
+    attach: "Attach file",
+    mention: "Reference a file",
+    slash: "Use a skill",
+    empty: "Your projects will show up here. Add a folder to get started.",
+    addFolder: "Add folder",
+    current: "Current thread",
+    events: "Activity",
+    artifacts: "Files",
+    ready: "Ready when you are",
+    setupRequired: "Setup required",
+    running: "Working",
+    queued: "Queued",
+    done: "Completed",
+    error: "Something went wrong",
+    cancelled: "Stopped",
+    applied: "Applied",
+    apply: "Apply changes",
+    stop: "Stop",
+    openFiles: "Browse files",
+    noFiles: "No files in this project yet",
+    loading: "Loading…",
+    settingsTitle: "Workspace settings",
+    credentials: "OpenRouter credentials",
+    configured: "Configured",
+    askAdmin: "Ask your administrator to provision OpenRouter on Windows.",
+    checkConnection: "Check connection",
+    checkOk: "Connection is healthy",
+    checkFailed: "Connection check failed",
+    importEncrypted: "Import encrypted credentials",
+    encryptedKey: "Encrypted key",
+    recoveryFile: "Recovery file (.json)",
+    password: "Recovery password (optional)",
+    passwordHint:
+      "Leave blank for the weak default • use a unique password for real keys.",
+    saveKey: "Import key",
+    keyImported: "Credentials imported",
+    keyFormat:
+      "Format: sk-bar-v1- followed by 64 lowercase hexadecimal characters.",
+    appearance: "Appearance",
+    language: "Language",
+    light: "Light",
+    dark: "Dark",
+    system: "System",
+    connected: "Local workspace",
+    setupAction: "Credentials",
+    importSkill: "Import skill",
+    enabled: "Enabled",
+    disabled: "Disabled",
+    localOnly: "These settings are stored on this machine.",
+    taskFailed: "Task failed",
+    emptyTasks: "No recent tasks",
+    searchPlaceholder: "Search tasks and files…",
+    files: "Files",
+    prompt: "Request",
+    latest: "Latest",
+    changes: "changes",
+    artifactsTitle: "Output files",
+    readOnly: "Read-only preview",
+    theme: "Theme",
+    startHere: "Choose a project, then tell the agent what you need.",
+    command: "Use / for a skill or @ to reference a project file",
+    modelHint: "Agent model",
+    toolDetails: "Tool activity",
+    toolWait: "Waiting for the agent to start…",
+    newThread: "New thread",
+    signIn: "Connect to your Lile workspace",
+    tokenHint: "Enter your local access token to continue.",
+    token: "Access token",
+    connect: "Connect",
+    unauth: "Connection failed",
+    close: "Close",
+    cancel: "Cancel",
+    errorCopy: "Copy error",
+    folderAdded: "Project added",
+    openPanel: "Open file panel",
+    emptyPreview: "Choose a file to preview",
+    user: "You",
+  },
+};
+function taskLabel(task: Task) {
+  return (
+    task.prompt.trim().replace(/\s+/g, " ").slice(0, 54) ||
+    (task.engine === "claude" ? "Claude thread" : "Codex thread")
+  );
+}
+function App() {
+  const [state, setState] = useState<AppState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [token, setToken] = useState("");
+  const [lang, setLang] = useState<Lang>(
+    () => (localStorage.getItem("lile-lang") as Lang) || "zh",
+  );
+  const [theme, setTheme] = useState(
+    () => localStorage.getItem("lile-theme") || "light",
+  );
+  const c = copy[lang];
+  const [modal, setModal] = useState<Modal>(null);
+  const [drawer, setDrawer] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [keyImportOpen, setKeyImportOpen] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [workspace, setWorkspace] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [engine, setEngine] = useState<"claude" | "codex">(() =>
+    localStorage.getItem("lile-engine") === "codex" ? "codex" : "claude",
+  );
+  const [skill, setSkill] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [events, setEvents] = useState<Record<string, EventItem[]>>({});
+  const [files, setFiles] = useState<string[]>([]);
+  const [file, setFile] = useState("");
+  const [search, setSearch] = useState("");
+  const [showTools, setShowTools] = useState(false);
+  const [suggestions, setSuggestions] = useState<"files" | "skills" | null>(
+    null,
+  );
+  const input = useRef<HTMLTextAreaElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const recoveryInput = useRef<HTMLInputElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const [encryptedKey, setEncryptedKey] = useState("");
+  const [recovery, setRecovery] = useState<Record<string, unknown> | null>(
+    null,
+  );
+  const [recoveryName, setRecoveryName] = useState("");
+  const [password, setPassword] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [connectionState, setConnectionState] = useState<
+    "idle" | "checking" | "ok" | "error"
+  >("idle");
+  const current = state?.tasks.find((t) => t.id === selected);
+  const currentEvents = selected ? events[selected] || [] : [];
+  const tools = currentEvents.filter((e) => e.type === "tool");
+  const output = currentEvents
+    .filter((e) => e.type === "text")
+    .map((e) => e.text)
+    .join("");
+
+  const loadState = useCallback(async () => {
+    try {
+      const next = await api.state();
+      setState(next);
+      setAuthError("");
+      setWorkspace((old) =>
+        old && next.workspaces.some((w) => w.id === old)
+          ? old
+          : next.workspaces[0]?.id || "",
+      );
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "Unable to connect");
+      setState(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => {
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const localToken = hash.get("local");
+    const bootstrap = async () => {
+      try {
+        if (localToken) {
+          await api.authLocal(localToken);
+          history.replaceState(
+            null,
+            "",
+            `${location.pathname}${location.search}`,
+          );
+        }
+      } catch (e) {
+        setAuthError(e instanceof Error ? e.message : "Pairing failed");
+        history.replaceState(
+          null,
+          "",
+          `${location.pathname}${location.search}`,
+        );
+      }
+      await loadState();
+    };
+    void bootstrap();
+  }, [loadState]);
+  useEffect(() => {
+    if (!state) return;
+    const id = window.setInterval(() => void loadState(), 5000);
+    return () => clearInterval(id);
+  }, [state, loadState]);
+  useEffect(() => {
+    if (!workspace) {
+      setFiles([]);
+      return;
+    }
+    let active = true;
+    api
+      .files(
+        workspace,
+        current && ["done", "applied"].includes(current.status)
+          ? current.id
+          : undefined,
+      )
+      .then((r) => active && setFiles(r.files || []))
+      .catch(() => active && setFiles([]));
+    return () => {
+      active = false;
+    };
+  }, [workspace, current?.id, current?.status]);
+  useEffect(() => {
+    if (!selected || !current) return;
+    const source = new EventSource(
+      `/api/tasks/${encodeURIComponent(selected)}/events`,
+      { withCredentials: true },
+    );
+    source.onmessage = (e) => {
+      try {
+        const item = JSON.parse(e.data) as EventItem;
+        setEvents((prev) => {
+          const old = prev[selected] || [];
+          return {
+            ...prev,
+            [selected]: [...old.filter((x) => x.seq !== item.seq), item].sort(
+              (a, b) => a.seq - b.seq,
+            ),
+          };
+        });
+        if (
+          item.type === "status" &&
+          ["done", "error", "cancelled", "applied"].includes(item.text)
+        ) {
+          source.close();
+          void loadState();
+        }
+      } catch {
+        /* Ignore malformed stream events. */
+      }
+    };
+    return () => source.close();
+  }, [selected, current?.id, loadState]);
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [currentEvents.length, selected]);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("lile-theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    localStorage.setItem("lile-lang", lang);
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  }, [lang]);
+  useEffect(() => {
+    localStorage.setItem("lile-engine", engine);
+  }, [engine]);
+  const submit = async () => {
+    if (!prompt.trim() || !workspace || busy) return;
+    if (!state?.ready) {
+      setModal("settings");
+      setKeyImportOpen(true);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const task = await api.createTask({
+        workspace,
+        engine,
+        prompt: prompt.trim(),
+        skill: skill || undefined,
+        parent: current?.workspace === workspace ? current.id : undefined,
+      });
+      setPrompt("");
+      setSkill("");
+      setSelected(task.id);
+      setEvents((prev) => ({ ...prev, [task.id]: [] }));
+      await loadState();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Task could not be started");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const addWorkspace = async () => {
+    try {
+      const added = await api.addWorkspace();
+      if (added?.id) {
+        await loadState();
+        setWorkspace(added.id);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Folder could not be added");
+    }
+  };
+  const addFile = async (picked?: File) => {
+    if (!picked || !workspace) return;
+    try {
+      const result = await api.upload(workspace, picked);
+      setFiles((old) =>
+        old.includes(result.path) ? old : [...old, result.path],
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "File could not be added");
+    }
+  };
+  const handleType = (value: string) => {
+    setPrompt(value);
+    const tail = value.slice(value.lastIndexOf("\n") + 1);
+    if (tail.startsWith("/") && state?.skills.length) setSuggestions("skills");
+    else if (tail.match(/(^|\s)@[^\s]*$/) && files.length)
+      setSuggestions("files");
+    else setSuggestions(null);
+  };
+  const insertSuggestion = (value: string, kind: "files" | "skills") => {
+    const pos = input.current?.selectionStart ?? prompt.length;
+    const trigger = kind === "skills" ? "/" : "@";
+    let start = pos - 1;
+    while (start > 0 && !/\s/.test(prompt[start - 1])) start--;
+    const next = `${prompt.slice(0, start)}${trigger}${value} ${prompt.slice(pos)}`;
+    setPrompt(next);
+    setSkill(kind === "skills" ? value : skill);
+    setSuggestions(null);
+    requestAnimationFrame(() => {
+      input.current?.focus();
+      input.current?.setSelectionRange(
+        start + value.length + 2,
+        start + value.length + 2,
+      );
+    });
+  };
+  const checkConnection = async () => {
+    setConnectionState("checking");
+    try {
+      await api.check();
+      setConnectionState("ok");
+      await loadState();
+    } catch (e) {
+      setConnectionState("error");
+      setError(e instanceof Error ? e.message : c.checkFailed);
+    }
+  };
+  const importEncryptedKey = async () => {
+    if (!/^sk-bar-v1-[0-9a-f]{64}$/.test(encryptedKey)) {
+      setError(c.keyFormat);
+      return;
+    }
+    if (!recovery) {
+      setError(
+        lang === "zh"
+          ? "请选择恢复 JSON 文件。"
+          : "Choose a recovery JSON file.",
+      );
+      return;
+    }
+    setImporting(true);
+    try {
+      await api.settings({ key: encryptedKey, recovery, password });
+      setEncryptedKey("");
+      setRecovery(null);
+      setRecoveryName("");
+      setPassword("");
+      setKeyImportOpen(false);
+      if (recoveryInput.current) recoveryInput.current.value = "";
+      await loadState();
+      setError(c.keyImported);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not import credentials");
+    } finally {
+      setImporting(false);
+    }
+  };
+  const readRecovery = async (picked?: File) => {
+    if (!picked) return;
+    try {
+      const data: unknown = JSON.parse(await picked.text());
+      if (!data || typeof data !== "object" || Array.isArray(data))
+        throw new Error(
+          lang === "zh"
+            ? "恢复文件必须是 JSON 对象。"
+            : "Recovery file must contain a JSON object.",
+        );
+      setRecovery(data as Record<string, unknown>);
+      setRecoveryName(picked.name);
+    } catch (e) {
+      setRecovery(null);
+      setRecoveryName("");
+      setError(e instanceof Error ? e.message : "Invalid recovery JSON");
+    }
+  };
+  const showFile = (path: string) => {
+    setFile(path);
+    setDrawer(true);
+    setSidebarOpen(false);
+  };
+  const changeWorkspace = (id: string) => {
+    setWorkspace(id);
+    if (current && current.workspace !== id) {
+      setSelected(null);
+      setFile("");
+      setDrawer(false);
+    }
+  };
+  const createThread = () => {
+    setSidebarOpen(false);
+    setSelected(null);
+    setPrompt("");
+    setFile("");
+    setError("");
+    setTimeout(() => input.current?.focus(), 50);
+  };
+  useEffect(() => {
+    const shortcut = (event: KeyboardEvent) => {
+      if (!event.ctrlKey || event.altKey) return;
+      if (event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        createThread();
+      } else if (event.key === "/") {
+        event.preventDefault();
+        setSearch("");
+        setModal("search");
+      }
+    };
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+  const activateTask = (task: Task) => {
+    setSelected(task.id);
+    setWorkspace(task.workspace);
+    setEngine(task.engine);
+    setFile("");
+    setDrawer(false);
+    setSidebarOpen(false);
+  };
+  const tasks = state?.tasks || [];
+  const searchResults = useMemo(() => {
+    const q = search.toLowerCase();
+    return {
+      tasks: tasks
+        .filter(
+          (t) =>
+            taskLabel(t).toLowerCase().includes(q) ||
+            t.prompt.toLowerCase().includes(q),
+        )
+        .slice(0, 8),
+      files: files.filter((f) => f.toLowerCase().includes(q)).slice(0, 8),
+    };
+  }, [search, tasks, files]);
+
+  if (loading)
+    return (
+      <div className="boot-screen">
+        <div className="brand-mark">l</div>
+        <span>{c.loading}</span>
+      </div>
+    );
+  if (!state)
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="brand-mark">l</div>
+          <h1>{c.signIn}</h1>
+          <p>{authError || c.tokenHint}</p>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await api.authLocal(token);
+                await loadState();
+              } catch (ex) {
+                setAuthError(ex instanceof Error ? ex.message : c.unauth);
+              }
+            }}
+          >
+            <label className="auth-label">
+              {c.token}
+              <input
+                autoFocus
+                type="password"
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="lile_…"
+              />
+            </label>
+            <button className="primary-button" type="submit">
+              {c.connect}
+              <ArrowUpRight size={15} />
+            </button>
+          </form>
+          <div className="auth-alt">
+            <Languages size={15} />
+            <button onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
+              {c.language}: {lang === "zh" ? "中文" : "English"}
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  if (!state.local)
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <ShieldCheck size={28} />
+          <h1>{c.connected}</h1>
+          <p>{c.tokenHint}</p>
+          <button className="secondary-button" onClick={loadState}>
+            {c.connect}
+          </button>
+        </div>
+      </main>
+    );
+  return (
+    <div className="app-shell" data-theme={theme}>
+      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+        <div className="sidebar-head">
+          <div className="brand-lockup">
+            <div className="brand-mark">l</div>
+            <span>lile</span>
+            <small>cowork</small>
+          </div>
+          <button
+            className="icon-button mobile-only"
+            aria-label="Close menu"
+            onClick={() => setSidebarOpen(false)}
+          >
+            <X size={17} />
+          </button>
+        </div>
+        <button className="new-task-button" onClick={createThread}>
+          <MessageSquarePlus size={16} />
+          <span>{c.new}</span>
+          <kbd>Ctrl K</kbd>
+        </button>
+        <button
+          className="nav-row"
+          onClick={() => {
+            setSearch("");
+            setModal("search");
+          }}
+        >
+          <Search size={16} />
+          {c.search}
+          <kbd>Ctrl /</kbd>
+        </button>
+        <div className="side-label">
+          <span>{c.projects}</span>
+          <button title={c.addFolder} onClick={addWorkspace}>
+            <Plus size={15} />
+          </button>
+        </div>
+        <div className="project-list">
+          {state.workspaces.length ? (
+            state.workspaces.map((w) => (
+              <button
+                key={w.id}
+                className={`project-row ${workspace === w.id ? "selected" : ""}`}
+                onClick={() => {
+                  setWorkspace(w.id);
+                  setSelected(null);
+                  setFile("");
+                  setSidebarOpen(false);
+                }}
+              >
+                <Folder size={15} />
+                <span>{w.name}</span>
+                {workspace === w.id && <span className="project-dot" />}
+              </button>
+            ))
+          ) : (
+            <button className="empty-projects" onClick={addWorkspace}>
+              <FolderOpen size={17} />
+              <span>{c.empty}</span>
+              <b>
+                {c.addFolder} <Plus size={13} />
+              </b>
+            </button>
+          )}
+        </div>
+        <div className="side-label recents-label">
+          <span>{c.recents}</span>
+          <MoreHorizontal size={15} />
+        </div>
+        <div className="thread-list">
+          {tasks.slice(0, 30).map((task) => (
+            <button
+              key={task.id}
+              className={`thread-row ${selected === task.id ? "active" : ""}`}
+              onClick={() => activateTask(task)}
+              title={task.prompt}
+            >
+              <span className={`task-status ${task.status}`} />
+              <span>{taskLabel(task)}</span>
+            </button>
+          ))}
+          {!tasks.length && <div className="empty-recent">{c.emptyTasks}</div>}
+        </div>
+        <div className="sidebar-footer">
+          <div className="connection">
+            <span className="connection-dot" />
+            <span>{c.online}</span>
+            <span className="connection-detail">
+              {state.docker ? "Docker" : "Local"}
+            </span>
+          </div>
+          <button className="nav-row" onClick={() => setModal("skills")}>
+            <Sparkles size={16} />
+            {c.skills}
+            <span className="count-chip">
+              {state.skills.filter((s) => s.enabled).length}
+            </span>
+          </button>
+          <button className="nav-row" onClick={() => setModal("settings")}>
+            <Settings2 size={16} />
+            {c.settings}
+          </button>
+          <button
+            className="user-row"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+          >
+            <div className="avatar">{c.user.slice(0, 1)}</div>
+            <div>
+              <b>{c.connected}</b>
+              <small>{c.online}</small>
+            </div>
+            <span className="theme-toggle">
+              {theme === "dark" ? <Moon size={15} /> : <Sun size={15} />}
+            </span>
+          </button>
+        </div>
+      </aside>
+      {sidebarOpen && (
+        <button
+          className="mobile-shade"
+          aria-label="Close menu"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+      <main className="main-column">
+        <header className="topbar">
+          <button
+            className="icon-button mobile-only"
+            onClick={() => setSidebarOpen(true)}
+            aria-label="Menu"
+          >
+            <Menu size={18} />
+          </button>
+          <div className="breadcrumbs">
+            <span>
+              {state.workspaces.find((w) => w.id === workspace)?.name ||
+                c.workspace}
+            </span>
+            {current && (
+              <>
+                <ChevronRight size={13} />
+                <span className="crumb-current">{taskLabel(current)}</span>
+              </>
+            )}
+          </div>
+          <div className="top-actions">
+            <span className="top-ready">
+              <i /> {state.ready ? c.ready : c.setupRequired}
+            </span>
+            <button
+              className="icon-button"
+              title={c.openFiles}
+              onClick={async () => {
+                if (workspace) {
+                  try {
+                    setFiles(
+                      (
+                        await api.files(
+                          workspace,
+                          current &&
+                            (current.status === "done" ||
+                              current.status === "applied")
+                            ? current.id
+                            : undefined,
+                        )
+                      ).files || [],
+                    );
+                  } catch {}
+                }
+                setDrawer(true);
+              }}
+            >
+              <AlignLeft size={17} />
+            </button>
+            <button
+              className="icon-button lang-button"
+              onClick={() => setLang(lang === "zh" ? "en" : "zh")}
+              title={c.language}
+            >
+              <Languages size={16} />
+            </button>
+            <button
+              className="icon-button mobile-hide"
+              title={c.settings}
+              onClick={() => setModal("settings")}
+            >
+              <Settings2 size={17} />
+            </button>
+          </div>
+        </header>
+        {error && (
+          <div className="toast">
+            <span>{error}</span>
+            <button onClick={() => setError("")}>
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        <section className="workspace-content">
+          {!current ? (
+            <div className="home-view">
+              <div className="hero">
+                <div className="hero-mark">
+                  <Sparkles size={18} />
+                </div>
+                <h1>{c.title}</h1>
+                <p>{c.subtitle}</p>
+              </div>
+              {!state.workspaces.length && (
+                <button className="welcome-add-folder" onClick={addWorkspace}>
+                  <FolderOpen size={16} />
+                  {c.addFolder}
+                  <Plus size={14} />
+                </button>
+              )}
+              <Composer
+                c={c}
+                workspace={workspace}
+                workspaces={state.workspaces}
+                onWorkspace={changeWorkspace}
+                engine={engine}
+                onEngine={setEngine}
+                prompt={prompt}
+                setPrompt={handleType}
+                onSubmit={submit}
+                busy={busy}
+                state={state}
+                suggestions={suggestions}
+                insertSuggestion={insertSuggestion}
+                files={files}
+                input={input}
+                fileInput={fileInput}
+                addFile={addFile}
+                skill={skill}
+                setSuggestions={setSuggestions}
+                onAddWorkspace={addWorkspace}
+              />
+              <div className="home-footnote">
+                <span>
+                  <ShieldCheck size={13} />
+                  {c.localOnly}
+                </span>
+                <span>OpenRouter · @preset/auto</span>
+              </div>
+              {!state.ready && (
+                <button
+                  className="setup-shortcut"
+                  onClick={() => {
+                    setModal("settings");
+                    setKeyImportOpen(true);
+                  }}
+                >
+                  <ShieldCheck size={14} />
+                  {c.setupAction}
+                  <ArrowUpRight size={13} />
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="thread-view">
+              <div className="thread-scroll">
+                <div className="thread-request">
+                  <div className="user-avatar">{c.user.slice(0, 1)}</div>
+                  <div className="request-copy">
+                    <div className="request-meta">
+                      <b>{c.user}</b>
+                      <span>
+                        {new Date(current.created).toLocaleString(
+                          lang === "zh" ? "zh-CN" : "en-US",
+                          { dateStyle: "medium", timeStyle: "short" },
+                        )}
+                      </span>
+                    </div>
+                    <p>{current.prompt}</p>
+                    {current.skill && (
+                      <span className="skill-pill">
+                        <Sparkles size={12} />
+                        {current.skill}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className={`agent-card ${current.status}`}>
+                  <div className="agent-card-head">
+                    <div className="engine-avatar">
+                      {current.engine === "claude" ? (
+                        "C"
+                      ) : (
+                        <Command size={14} />
+                      )}
+                    </div>
+                    <div className="agent-status">
+                      <b>
+                        {current.engine === "claude" ? "Claude Code" : "Codex"}
+                      </b>
+                      <span>
+                        <i className={`status-dot ${current.status}`} />
+                        {c[current.status] || current.status}
+                      </span>
+                    </div>
+                    <button
+                      className="more-button"
+                      title={c.events}
+                      onClick={() => setShowTools((v) => !v)}
+                    >
+                      <Activity size={16} />
+                    </button>
+                    <span className="model-chip">
+                      OpenRouter · @preset/auto
+                    </span>
+                  </div>
+                  {current.status === "running" ||
+                  current.status === "queued" ? (
+                    <div className="live-line">
+                      <span className="typing-dots">
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                      {current.status === "queued" ? c.queued : c.running}
+                    </div>
+                  ) : null}
+                  {tools.length > 0 && (
+                    <div className="tool-events">
+                      <button
+                        className="tool-toggle"
+                        onClick={() => setShowTools((v) => !v)}
+                      >
+                        <Wrench size={13} />
+                        {c.toolDetails}
+                        <span>{tools.length}</span>
+                        {showTools ? (
+                          <ChevronDown size={13} />
+                        ) : (
+                          <ChevronRight size={13} />
+                        )}
+                      </button>
+                      {showTools && (
+                        <div className="tool-list">
+                          {tools.map((item) => (
+                            <div key={item.seq} className="tool-event">
+                              <span className="tool-bullet" />
+                              <code>{item.text}</code>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {output && (
+                    <Suspense
+                      fallback={<div className="agent-output">{output}</div>}
+                    >
+                      <ReplyRenderer content={output} />
+                    </Suspense>
+                  )}
+                  {current.error && (
+                    <div className="task-error">
+                      <X size={14} />
+                      {current.error}
+                    </div>
+                  )}
+                  {current.changes.length > 0 && (
+                    <div className="change-strip">
+                      <span>
+                        <FileText size={14} />
+                        {current.changes.length} {c.changes}
+                      </span>
+                      <div>
+                        {current.changes.slice(0, 3).map((change) => (
+                          <button
+                            key={change.path}
+                            onClick={() => showFile(change.path)}
+                          >
+                            <i className={`change-dot ${change.kind}`} />
+                            {change.path}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        className="apply-button"
+                        disabled={current.status === "applied"}
+                        onClick={async () => {
+                          try {
+                            await api.apply(current.id);
+                            await loadState();
+                          } catch (e) {
+                            setError(
+                              e instanceof Error ? e.message : "Apply failed",
+                            );
+                          }
+                        }}
+                      >
+                        <Check size={14} />
+                        {current.status === "applied" ? c.applied : c.apply}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div ref={endRef} />
+              </div>
+              <div className="thread-composer">
+                <Composer
+                  c={c}
+                  workspace={workspace}
+                  workspaces={state.workspaces}
+                  onWorkspace={changeWorkspace}
+                  engine={engine}
+                  onEngine={setEngine}
+                  prompt={prompt}
+                  setPrompt={handleType}
+                  onSubmit={submit}
+                  busy={busy}
+                  state={state}
+                  suggestions={suggestions}
+                  insertSuggestion={insertSuggestion}
+                  files={files}
+                  input={input}
+                  fileInput={fileInput}
+                  addFile={addFile}
+                  skill={skill}
+                  setSuggestions={setSuggestions}
+                  onAddWorkspace={addWorkspace}
+                  compact
+                />
+                <div className="thread-actions">
+                  {!isTerminal(current.status) && (
+                    <button
+                      className="stop-button"
+                      onClick={async () => {
+                        try {
+                          await api.cancel(current.id);
+                          await loadState();
+                        } catch (e) {
+                          setError(
+                            e instanceof Error
+                              ? e.message
+                              : "Unable to stop task",
+                          );
+                        }
+                      }}
+                    >
+                      <Square size={13} fill="currentColor" />
+                      {c.stop}
+                    </button>
+                  )}
+                  <span>OpenRouter · @preset/auto</span>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      </main>
+      {drawer && (
+        <aside className={`artifact-drawer ${file ? "preview-open" : ""}`}>
+          <div className="drawer-head">
+            <div>
+              <span className="drawer-kicker">
+                {current ? c.artifactsTitle : c.files}
+              </span>
+              <b>
+                {state.workspaces.find((w) => w.id === workspace)?.name ||
+                  c.workspace}
+              </b>
+            </div>
+            <button
+              className="icon-button"
+              aria-label={c.close}
+              onClick={() => setDrawer(false)}
+            >
+              <PanelRightClose size={17} />
+            </button>
+          </div>
+          <div className="drawer-tools">
+            <label className="drawer-search">
+              <Search size={14} />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={c.searchPlaceholder}
+              />
+            </label>
+            <button onClick={() => fileInput.current?.click()} title={c.attach}>
+              <Plus size={15} />
+            </button>
+          </div>
+          {current?.changes.length ? (
+            <>
+              <div className="drawer-section-label">
+                {c.changes.toUpperCase()}
+              </div>
+              {current.changes.map((x) => (
+                <button
+                  key={x.path}
+                  className={`file-row ${file === x.path ? "active" : ""}`}
+                  onClick={() => showFile(x.path)}
+                >
+                  <FileText size={15} />
+                  <span>{x.path}</span>
+                  <i className={`change-dot ${x.kind}`} />
+                </button>
+              ))}
+            </>
+          ) : null}
+          <div className="drawer-section-label">{c.files.toUpperCase()}</div>
+          {files.map((path) => (
+            <button
+              key={path}
+              className={`file-row ${file === path ? "active" : ""}`}
+              onClick={() => showFile(path)}
+            >
+              <FileText size={15} />
+              <span>{path}</span>
+            </button>
+          ))}
+          {!files.length && (
+            <div className="drawer-empty">
+              <FolderOpen size={20} />
+              {c.noFiles}
+            </div>
+          )}
+          {file && (
+            <div className="viewer-shell">
+              <Suspense
+                fallback={<div className="viewer-loading">{c.loading}</div>}
+              >
+                <FileViewer
+                  workspace={workspace}
+                  path={file}
+                  task={
+                    current &&
+                    (current.status === "done" || current.status === "applied")
+                      ? current.id
+                      : undefined
+                  }
+                  onClose={() => setFile("")}
+                />
+              </Suspense>
+            </div>
+          )}
+          <input
+            ref={fileInput}
+            hidden
+            type="file"
+            onChange={(e) => {
+              void addFile(e.target.files?.[0]);
+              e.currentTarget.value = "";
+            }}
+          />
+        </aside>
+      )}
+      {modal === "search" && (
+        <div
+          className="modal-scrim"
+          onMouseDown={(e) => e.target === e.currentTarget && setModal(null)}
+        >
+          <section className="search-modal">
+            <div className="search-modal-input">
+              <Search size={18} />
+              <input
+                autoFocus
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={c.searchPlaceholder}
+              />
+              <kbd>ESC</kbd>
+            </div>
+            {searchResults.tasks.length > 0 && (
+              <>
+                <div className="modal-label">{c.recents}</div>
+                {searchResults.tasks.map((t) => (
+                  <button
+                    className="search-result"
+                    key={t.id}
+                    onClick={() => {
+                      activateTask(t);
+                      setModal(null);
+                    }}
+                  >
+                    <History size={15} />
+                    <span>{taskLabel(t)}</span>
+                    <small>{new Date(t.created).toLocaleDateString()}</small>
+                  </button>
+                ))}
+              </>
+            )}
+            {searchResults.files.length > 0 && (
+              <>
+                <div className="modal-label">{c.files}</div>
+                {searchResults.files.map((f) => (
+                  <button
+                    className="search-result"
+                    key={f}
+                    onClick={() => {
+                      showFile(f);
+                      setModal(null);
+                    }}
+                  >
+                    <FileText size={15} />
+                    <span>{f}</span>
+                  </button>
+                ))}
+              </>
+            )}
+            {!searchResults.tasks.length && !searchResults.files.length && (
+              <div className="search-empty">{c.emptyTasks}</div>
+            )}
+          </section>
+        </div>
+      )}
+      {modal === "settings" && (
+        <ModalShell title={c.settingsTitle} close={() => setModal(null)}>
+          <div className="settings-group">
+            <div className="settings-label">
+              <span>{c.appearance}</span>
+            </div>
+            <div className="segmented">
+              <button
+                className={theme === "light" ? "selected" : ""}
+                onClick={() => setTheme("light")}
+              >
+                <Sun size={15} />
+                {c.light}
+              </button>
+              <button
+                className={theme === "dark" ? "selected" : ""}
+                onClick={() => setTheme("dark")}
+              >
+                <Moon size={15} />
+                {c.dark}
+              </button>
+            </div>
+          </div>
+          <div className="settings-group">
+            <div className="settings-label">
+              <span>{c.language}</span>
+            </div>
+            <div className="segmented">
+              <button
+                className={lang === "zh" ? "selected" : ""}
+                onClick={() => setLang("zh")}
+              >
+                中文
+              </button>
+              <button
+                className={lang === "en" ? "selected" : ""}
+                onClick={() => setLang("en")}
+              >
+                English
+              </button>
+            </div>
+          </div>
+          <div className="settings-group">
+            <div className="settings-label">
+              <span>{c.credentials}</span>
+              <small>OpenRouter · @preset/auto</small>
+            </div>
+            <div className="credential-status">
+              <span
+                className={`credential-dot ${state.ready ? "configured" : ""}`}
+              />
+              <b>{state.ready ? c.configured : c.askAdmin}</b>
+            </div>
+            <button
+              className="secondary-button connection-check"
+              disabled={connectionState === "checking"}
+              onClick={checkConnection}
+            >
+              {connectionState === "checking" ? (
+                <LoaderCircle className="spin" size={14} />
+              ) : (
+                <Activity size={14} />
+              )}
+              {connectionState === "ok" ? c.checkOk : c.checkConnection}
+            </button>
+          </div>
+          <details
+            className="key-import"
+            open={keyImportOpen}
+            onToggle={(e) => setKeyImportOpen(e.currentTarget.open)}
+          >
+            <summary>
+              <span>{c.importEncrypted}</span>
+              <ChevronDown size={14} />
+            </summary>
+            <div className="key-import-body">
+              <label>
+                {c.encryptedKey}
+                <input
+                  className="settings-input"
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={encryptedKey}
+                  onChange={(e) => setEncryptedKey(e.target.value)}
+                  placeholder="sk-bar-v1-…"
+                />
+              </label>
+              <small>{c.keyFormat}</small>
+              <label>
+                {c.recoveryFile}
+                <input
+                  ref={recoveryInput}
+                  type="file"
+                  accept=".json,application/json"
+                  onChange={(e) => void readRecovery(e.target.files?.[0])}
+                />
+                {recoveryName && (
+                  <span className="recovery-name">
+                    <Check size={12} />
+                    {recoveryName}
+                  </span>
+                )}
+              </label>
+              <label>
+                {c.password}
+                <input
+                  className="settings-input"
+                  type="password"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </label>
+              <small>{c.passwordHint}</small>
+              <button
+                className="secondary-button import-key-button"
+                disabled={importing}
+                onClick={importEncryptedKey}
+              >
+                {importing ? (
+                  <LoaderCircle className="spin" size={14} />
+                ) : (
+                  <ShieldCheck size={14} />
+                )}
+                {c.saveKey}
+              </button>
+            </div>
+          </details>
+          <div className="settings-footer">
+            <ShieldCheck size={15} />
+            {c.localOnly}
+          </div>
+        </ModalShell>
+      )}
+      {modal === "skills" && (
+        <ModalShell title={c.skills} close={() => setModal(null)}>
+          <div className="skill-manager">
+            {state.skills.map((s) => (
+              <div className="skill-manage-row" key={s.name}>
+                <div className="skill-icon">
+                  <Sparkles size={15} />
+                </div>
+                <div className="skill-info">
+                  <b>{s.name}</b>
+                  <span>{s.description}</span>
+                </div>
+                <button
+                  className={`toggle ${s.enabled ? "on" : ""}`}
+                  aria-label={s.enabled ? c.enabled : c.disabled}
+                  onClick={async () => {
+                    try {
+                      await api.toggleSkill(s.name, !s.enabled);
+                      await loadState();
+                    } catch (e) {
+                      setError(
+                        e instanceof Error
+                          ? e.message
+                          : "Unable to update skill",
+                      );
+                    }
+                  }}
+                >
+                  <i />
+                </button>
+              </div>
+            ))}
+            {!state.skills.length && (
+              <div className="drawer-empty">
+                <Sparkles size={20} />
+                {c.noFiles}
+              </div>
+            )}
+            <button
+              className="secondary-button import-skill"
+              onClick={async () => {
+                const path = window.prompt(
+                  lang === "zh"
+                    ? "输入技能文件夹路径"
+                    : "Enter the skill folder path",
+                );
+                if (path)
+                  try {
+                    await api.importSkill(path);
+                    await loadState();
+                  } catch (e) {
+                    setError(
+                      e instanceof Error ? e.message : "Unable to import skill",
+                    );
+                  }
+              }}
+            >
+              <Plus size={15} />
+              {c.importSkill}
+            </button>
+          </div>
+        </ModalShell>
+      )}
+    </div>
+  );
+}
+
+function Composer({
+  c,
+  workspace,
+  workspaces,
+  onWorkspace,
+  engine,
+  onEngine,
+  prompt,
+  setPrompt,
+  onSubmit,
+  busy,
+  state,
+  suggestions,
+  insertSuggestion,
+  files,
+  input,
+  fileInput,
+  addFile,
+  skill,
+  setSuggestions,
+  onAddWorkspace,
+  compact = false,
+}: {
+  c: typeof copy.en;
+  workspace: string;
+  workspaces: AppState["workspaces"];
+  onWorkspace: (id: string) => void;
+  engine: "claude" | "codex";
+  onEngine: (e: "claude" | "codex") => void;
+  prompt: string;
+  setPrompt: (s: string) => void;
+  onSubmit: () => void;
+  busy: boolean;
+  state: AppState;
+  suggestions: "files" | "skills" | null;
+  insertSuggestion: (v: string, k: "files" | "skills") => void;
+  files: string[];
+  input: React.RefObject<HTMLTextAreaElement>;
+  fileInput: React.RefObject<HTMLInputElement>;
+  addFile: (f?: File) => Promise<void>;
+  skill: string;
+  setSuggestions: (v: "files" | "skills" | null) => void;
+  onAddWorkspace: () => void;
+  compact?: boolean;
+}) {
+  const list =
+    suggestions === "skills"
+      ? state.skills.filter((s) => s.enabled)
+      : state.workspaces.length
+        ? files
+        : [];
+  const hasWorkspace = !!workspace;
+  return (
+    <div className={`composer-card ${compact ? "compact" : ""}`}>
+      <div className="composer-input-wrap">
+        <textarea
+          ref={input}
+          rows={compact ? 3 : 4}
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={(e) => {
+            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              onSubmit();
+            }
+            if (e.key === "Escape") setSuggestions(null);
+          }}
+          placeholder={hasWorkspace ? c.placeholder : c.startHere}
+        />
+        {suggestions && list.length > 0 && (
+          <div className="suggestions">
+            {list.slice(0, 7).map((item: any) => (
+              <button
+                key={suggestions === "skills" ? item.name : item}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() =>
+                  insertSuggestion(
+                    suggestions === "skills" ? item.name : item,
+                    suggestions,
+                  )
+                }
+              >
+                {suggestions === "skills" ? (
+                  <Sparkles size={14} />
+                ) : (
+                  <FileText size={14} />
+                )}
+                <span>{suggestions === "skills" ? item.name : item}</span>
+                {suggestions === "skills" && <small>{item.description}</small>}
+              </button>
+            ))}
+          </div>
+        )}
+        {!compact && !hasWorkspace && (
+          <button className="choose-project" onClick={onAddWorkspace}>
+            <Plus size={14} />
+            {c.addFolder}
+          </button>
+        )}
+      </div>
+      <div className="composer-toolbar">
+        <div className="composer-left">
+          <select
+            className="workspace-select"
+            value={workspace}
+            onChange={(e) => onWorkspace(e.target.value)}
+            aria-label={c.workspace}
+          >
+            <option value="">{c.select}</option>
+            {workspaces.map((w) => (
+              <option value={w.id} key={w.id}>
+                {w.name}
+              </option>
+            ))}
+          </select>
+          <span className="toolbar-divider" />
+          <div className="engine-picker">
+            <button
+              onClick={() => onEngine(engine === "claude" ? "codex" : "claude")}
+            >
+              <span className={`engine-mini ${engine}`}>
+                {engine === "claude" ? "C" : <Command size={11} />}
+              </span>
+              {engine === "claude" ? "Claude Code" : "Codex"}
+              <ChevronDown size={13} />
+            </button>
+            <div className="engine-menu">
+              <button onClick={() => onEngine("claude")}>
+                <span className="engine-mini claude">C</span>Claude Code
+              </button>
+              <button onClick={() => onEngine("codex")}>
+                <span className="engine-mini codex">
+                  <Command size={11} />
+                </span>
+                Codex
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="composer-right">
+          <button
+            className="attach-button"
+            onClick={() => fileInput.current?.click()}
+            title={c.attach}
+          >
+            <Paperclip size={16} />
+            {!compact && <span>{c.attach}</span>}
+          </button>
+          <button
+            className="send-button"
+            disabled={!prompt.trim() || !workspace || busy}
+            onClick={onSubmit}
+            title={c.run}
+          >
+            {busy ? (
+              <LoaderCircle size={16} className="spin" />
+            ) : (
+              <Send size={16} />
+            )}
+          </button>
+        </div>
+      </div>
+      <div className="composer-hints">
+        <span>
+          {skill ? (
+            <>
+              <Sparkles size={12} />
+              {skill} ·{" "}
+            </>
+          ) : null}
+          {c.command}
+        </span>
+        <kbd>Ctrl ↵</kbd>
+      </div>
+      <input
+        ref={fileInput}
+        hidden
+        type="file"
+        onChange={(e) => {
+          void addFile(e.target.files?.[0]);
+          e.currentTarget.value = "";
+        }}
+      />
+    </div>
+  );
+}
+function ModalShell({
+  title,
+  close,
+  children,
+}: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      className="modal-scrim"
+      onMouseDown={(e) => e.target === e.currentTarget && close()}
+    >
+      <section className="modal-card">
+        <header className="modal-head">
+          <h2>{title}</h2>
+          <button className="icon-button" onClick={close} aria-label="Close">
+            <X size={17} />
+          </button>
+        </header>
+        {children}
+      </section>
+    </div>
+  );
+}
+export default App;

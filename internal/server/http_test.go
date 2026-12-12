@@ -1,0 +1,310 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"lile/internal/workspace"
+)
+
+func testApp(t *testing.T) (*App, string, http.Handler) {
+	t.Helper()
+	state := filepath.Join(t.TempDir(), "state")
+	a, err := Open(state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return a, state, a.Handler(fstest.MapFS{})
+}
+
+func request(t *testing.T, h http.Handler, method, target string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var r io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, target, r)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.Host = "127.0.0.1"
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestHandlerAddsWorkspace(t *testing.T) {
+	_, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, h, http.MethodPost, "/api/workspaces", map[string]string{"Path": root})
+	if w.Code != http.StatusOK {
+		t.Fatalf("add workspace status = %d: %s", w.Code, w.Body)
+	}
+	var got Project
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ID == "" || got.Name != "project" {
+		t.Fatalf("unexpected workspace response: %+v", got)
+	}
+	state := request(t, h, http.MethodGet, "/api/state", nil)
+	if state.Code != http.StatusOK || !strings.Contains(state.Body.String(), `"id":"`+got.ID+`"`) {
+		t.Fatalf("workspace missing from state: %d %s", state.Code, state.Body)
+	}
+}
+
+func TestHandlerTaskIDReplayAndConflict(t *testing.T) {
+	a, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	p, err := a.add(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := Task{ID: "e4e3df21-b942-44d3-948c-86a58377277d", Workspace: p.ID, Engine: "codex", Prompt: "review only"}
+	if err = a.save(Task{ID: task.ID, Workspace: task.Workspace, Engine: task.Engine, Prompt: task.Prompt, Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, h, http.MethodPost, "/api/tasks", task)
+	if w.Code != http.StatusOK {
+		t.Fatalf("identical replay status = %d: %s", w.Code, w.Body)
+	}
+	var replay Task
+	if err = json.Unmarshal(w.Body.Bytes(), &replay); err != nil || replay.Status != "done" || replay.ID != task.ID {
+		t.Fatalf("replay = %+v, err %v", replay, err)
+	}
+	task.Prompt = "different request"
+	w = request(t, h, http.MethodPost, "/api/tasks", task)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "task id already used") {
+		t.Fatalf("conflicting reuse response = %d %s", w.Code, w.Body)
+	}
+}
+
+func TestHandlerEventsReconnectAndRestartInterruption(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "state")
+	a, err := Open(state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "e4e3df21-b942-44d3-948c-86a58377277d"
+	if err = a.save(Task{ID: id, Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.db.Exec("INSERT INTO events(task,type,text) VALUES(?, 'text', 'persisted output')", id); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.save(Task{ID: id, Status: "done"}); err != nil {
+		t.Fatal(err)
+	}
+	h := a.Handler(fstest.MapFS{})
+	first := request(t, h, http.MethodGet, "/api/tasks/"+id+"/events", nil)
+	if first.Code != http.StatusOK || !strings.Contains(first.Body.String(), "persisted output") {
+		t.Fatalf("initial event stream = %d %s", first.Code, first.Body)
+	}
+	var firstSeq int64
+	for _, line := range strings.Split(first.Body.String(), "\n") {
+		if strings.HasPrefix(line, "id: ") && firstSeq == 0 {
+			_, _ = fmt.Sscanf(line, "id: %d", &firstSeq)
+		}
+	}
+	if firstSeq == 0 {
+		t.Fatal("stream omitted event ids")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/tasks/"+id+"/events", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.Header.Set("Last-Event-ID", fmt.Sprint(firstSeq))
+	res := httptest.NewRecorder()
+	h.ServeHTTP(res, req)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "persisted output") {
+		t.Fatalf("reconnected stream = %d %s", res.Code, res.Body)
+	}
+	if err = a.save(Task{ID: id + "x", Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	b, err := Open(state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+	interrupted, err := b.task(id + "x")
+	if err != nil || interrupted.Status != "error" || !strings.Contains(interrupted.Error, "Host interrupted") {
+		t.Fatalf("restart recovery = %+v, err %v", interrupted, err)
+	}
+	events, err := b.events(id+"x", 0)
+	if err != nil || len(events) < 2 || events[len(events)-1].Text != "error" {
+		t.Fatalf("recovery events = %+v, err %v", events, err)
+	}
+}
+
+func stageTask(t *testing.T, a *App, root, id string, original, staged string) Task {
+	t.Helper()
+	p, err := a.add(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base, stage := a.folder(id, "base"), a.folder(id, "stage")
+	if err = os.MkdirAll(filepath.Dir(base), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = workspace.Snapshot(root, base); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.MkdirAll(stage, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(stage, "file.txt"), []byte(staged), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := workspace.Diff(base, stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := Task{ID: id, Workspace: p.ID, Engine: "codex", Prompt: "fixture", Status: "done", Changes: changes}
+	if err = a.save(task); err != nil {
+		t.Fatal(err)
+	}
+	_ = original
+	return task
+}
+
+func TestHandlerRawAndStagedFilePreview(t *testing.T) {
+	a, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "file.txt"), []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	id := "e4e3df21-b942-44d3-948c-86a58377277d"
+	task := stageTask(t, a, root, id, "original", "staged")
+	query := url.Values{"workspace": {task.Workspace}, "path": {"file.txt"}}
+	raw := request(t, h, http.MethodGet, "/api/file?"+query.Encode(), nil)
+	if raw.Code != http.StatusOK || raw.Body.String() != "original" {
+		t.Fatalf("raw file response = %d %q", raw.Code, raw.Body.String())
+	}
+	query.Set("task", id)
+	preview := request(t, h, http.MethodGet, "/api/file?"+query.Encode(), nil)
+	if preview.Code != http.StatusOK || preview.Body.String() != "staged" {
+		t.Fatalf("staged preview = %d %q", preview.Code, preview.Body.String())
+	}
+}
+
+func TestHandlerApplyOnceAndRejectsWorkspaceOrStageDrift(t *testing.T) {
+	t.Run("apply once", func(t *testing.T) {
+		a, _, h := testApp(t)
+		root := filepath.Join(t.TempDir(), "project")
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		_ = os.WriteFile(filepath.Join(root, "file.txt"), []byte("old"), 0600)
+		id := "e4e3df21-b942-44d3-948c-86a58377277d"
+		stageTask(t, a, root, id, "old", "new")
+		for i := 0; i < 2; i++ {
+			w := request(t, h, http.MethodPost, "/api/tasks/"+id+"/apply", nil)
+			if w.Code != http.StatusOK {
+				t.Fatalf("apply %d = %d %s", i+1, w.Code, w.Body)
+			}
+		}
+		got, _ := os.ReadFile(filepath.Join(root, "file.txt"))
+		if string(got) != "new" {
+			t.Fatalf("applied bytes = %q", got)
+		}
+	})
+	t.Run("unrelated workspace change", func(t *testing.T) {
+		a, _, h := testApp(t)
+		root := filepath.Join(t.TempDir(), "project")
+		_ = os.Mkdir(root, 0700)
+		_ = os.WriteFile(filepath.Join(root, "file.txt"), []byte("old"), 0600)
+		id := "e4e3df21-b942-44d3-948c-86a58377277d"
+		stageTask(t, a, root, id, "old", "new")
+		_ = os.WriteFile(filepath.Join(root, "unrelated.txt"), []byte("user edit"), 0600)
+		w := request(t, h, http.MethodPost, "/api/tasks/"+id+"/apply", nil)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "workspace changed since review") {
+			t.Fatalf("stale workspace response = %d %s", w.Code, w.Body)
+		}
+		got, _ := os.ReadFile(filepath.Join(root, "file.txt"))
+		if string(got) != "old" {
+			t.Fatalf("stale apply changed reviewed file: %q", got)
+		}
+	})
+	t.Run("staged bytes changed", func(t *testing.T) {
+		a, _, h := testApp(t)
+		root := filepath.Join(t.TempDir(), "project")
+		_ = os.Mkdir(root, 0700)
+		_ = os.WriteFile(filepath.Join(root, "file.txt"), []byte("old"), 0600)
+		id := "e4e3df21-b942-44d3-948c-86a58377277d"
+		stageTask(t, a, root, id, "old", "new")
+		_ = os.WriteFile(filepath.Join(a.folder(id, "stage"), "file.txt"), []byte("tampered"), 0600)
+		w := request(t, h, http.MethodPost, "/api/tasks/"+id+"/apply", nil)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "reviewed changes do not match staged bytes") {
+			t.Fatalf("stage drift response = %d %s", w.Code, w.Body)
+		}
+		got, _ := os.ReadFile(filepath.Join(root, "file.txt"))
+		if string(got) != "old" {
+			t.Fatalf("stage drift apply changed reviewed file: %q", got)
+		}
+	})
+}
+
+func TestHandlerCancelSignalsRunningTask(t *testing.T) {
+	a, _, h := testApp(t)
+	id := "e4e3df21-b942-44d3-948c-86a58377277d"
+	if err := a.save(Task{ID: id, Status: "running"}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	a.running[id] = cancel
+	w := request(t, h, http.MethodPost, "/api/tasks/"+id+"/cancel", nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("cancel = %d %s", w.Code, w.Body)
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancel endpoint did not cancel the running task")
+	}
+}
+
+func TestHandlerSettingsRejectsPlaintextAndOpenRouterKey(t *testing.T) {
+	for _, key := range []string{"sk-or-v1-" + strings.Repeat("a", 64), "raw-secret-value"} {
+		t.Run(key[:min(len(key), 10)], func(t *testing.T) {
+			a, state, h := testApp(t)
+			w := request(t, h, http.MethodPost, "/api/settings", map[string]string{"Key": key, "Password": ""})
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("settings accepted plaintext key: %d %s", w.Code, w.Body)
+			}
+			if _, err := os.Stat(filepath.Join(state, "openrouter.dpapi")); !os.IsNotExist(err) {
+				t.Fatalf("settings wrote credential file after rejection: %v", err)
+			}
+			if a == nil {
+				t.Fatal("app fixture missing")
+			}
+		})
+	}
+}

@@ -1,0 +1,316 @@
+package sandbox
+
+import (
+	"archive/tar"
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"lile/internal/agent"
+	"lile/internal/gateway"
+	"lile/internal/workspace"
+	assets "lile/runtime"
+)
+
+const image = "lile-runner:r3"
+
+var buildMu sync.Mutex
+
+func docker(ctx context.Context, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, "docker", append([]string{"--context", "desktop-linux"}, args...)...)
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		switch strings.ToUpper(name) {
+		case "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
+			continue
+		}
+		c.Env = append(c.Env, entry)
+	}
+
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return c
+}
+func Available() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	b, err := docker(ctx, "info", "--format", "{{.OSType}}").Output()
+	return err == nil && strings.TrimSpace(string(b)) == "linux"
+}
+func Prepare(ctx context.Context, emit func(string, string)) error {
+	buildMu.Lock()
+	defer buildMu.Unlock()
+	if docker(ctx, "image", "inspect", image).Run() == nil {
+		return nil
+	}
+	emit("tool", "Preparing the isolated runtime · first download may take a few minutes")
+	c := docker(ctx, "build", "-t", image, "-")
+	c.Stdin = strings.NewReader(assets.Dockerfile)
+	b, err := c.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("start Docker Desktop with Linux containers, then retry: %w %s", err, tail(b))
+	}
+	return nil
+}
+func tail(b []byte) string {
+	if len(b) > 700 {
+		b = b[len(b)-700:]
+	}
+	return strings.TrimSpace(string(b))
+}
+
+type Task struct {
+	Base, Stage, Skill, Engine, Model, Prompt, Key string
+	Emit                                           func(string, string)
+}
+
+func (t Task) Run(ctx context.Context) error {
+	if t.Key == "" {
+		return errors.New("configure OpenRouter in Settings")
+	}
+	if err := Prepare(ctx, t.Emit); err != nil {
+		return err
+	}
+	b, err := docker(ctx, "create", "-i", "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "160", "--cpus", "2", "--memory", "2g", "--memory-swap", "2g", "--log-driver", "none", "--label", "app=lile", image).Output()
+	if err != nil {
+		return fmt.Errorf("cannot create isolated runtime: %w", err)
+	}
+	id := strings.TrimSpace(string(b))
+	defer func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_ = docker(cleanup, "rm", "-f", id).Run()
+	}()
+	if err = t.input(ctx, id); err != nil {
+		return err
+	}
+	t.Emit("tool", "Starting "+t.Engine+" · "+t.Model)
+	p := &gateway.Proxy{Engine: t.Engine, Model: t.Model, Key: t.Key}
+	err = t.stream(ctx, id, p)
+	t.Emit("tool", p.Summary())
+	if err != nil {
+		return err
+	}
+	return t.output(ctx, id)
+}
+
+func (t Task) input(ctx context.Context, id string) error {
+	c := docker(ctx, "cp", "-a", "-", id+":/")
+	in, err := c.StdinPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	if err = c.Start(); err != nil {
+		return err
+	}
+	tw := tar.NewWriter(in)
+	put := func(name string, data []byte, mode int64) error {
+		uid := 1000
+		if strings.HasPrefix(name, "opt/skill/") || name == "tmp/lile.cjs" {
+			uid = 0
+		}
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Uid: uid, Gid: uid}); err != nil {
+			return err
+		}
+		_, err := tw.Write(data)
+		return err
+	}
+	err = put("tmp/lile.cjs", assets.Relay, 0644)
+	for root, dst := range map[string]string{t.Base: "work", t.Skill: "opt/skill"} {
+		if root == "" || err != nil {
+			continue
+		}
+		err = filepath.WalkDir(root, func(name string, d fs.DirEntry, e error) error {
+			if e != nil {
+				return e
+			}
+			rel, _ := filepath.Rel(root, name)
+			target := path.Join(dst, filepath.ToSlash(rel))
+			if d.IsDir() {
+				uid := 1000
+				if dst == "opt/skill" {
+					uid = 0
+				}
+				return tw.WriteHeader(&tar.Header{Name: target + "/", Mode: 0755, Uid: uid, Gid: uid, Typeflag: tar.TypeDir})
+			}
+			if !d.Type().IsRegular() {
+				return errors.New("unsupported input")
+			}
+			b, e := os.ReadFile(name)
+			if e != nil {
+				return e
+			}
+			return put(target, b, 0755)
+		})
+	}
+	err = errors.Join(err, tw.Close(), in.Close(), c.Wait())
+	if err != nil {
+		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+	}
+	return nil
+}
+func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c := docker(ctx, "start", "-ai", id)
+	in, err := c.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := c.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	if err = c.Start(); err != nil {
+		return err
+	}
+	enc := json.NewEncoder(in)
+	var mu sync.Mutex
+	send := func(v gateway.Response) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(v) }
+	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": t.Model, "prompt": t.Prompt}); err != nil {
+		cancel()
+	}
+	reader := bufio.NewScanner(out)
+	reader.Buffer(make([]byte, 65536), 14<<20)
+	s := agent.Stream{Emit: t.Emit}
+	var agentErr string
+	var total int
+	workers := make(chan struct{}, 12)
+	for reader.Scan() {
+		total += len(reader.Bytes())
+		if total > 128<<20 {
+			agentErr = "agent output limit exceeded"
+			cancel()
+			break
+		}
+		var frame struct {
+			gateway.Request
+			Out, Err string
+		}
+		if json.Unmarshal(reader.Bytes(), &frame) != nil {
+			continue
+		}
+		switch {
+		case frame.ID > 0:
+			select {
+			case workers <- struct{}{}:
+				go func(r gateway.Request) { defer func() { <-workers }(); p.Serve(ctx, r, send) }(frame.Request)
+			default:
+				_ = send(gateway.Response{ID: frame.ID, Code: 429, End: true})
+			}
+		case frame.Out != "":
+			s.Line(frame.Out)
+		case frame.Err != "":
+			agentErr = frame.Err
+		}
+	}
+	if reader.Err() != nil {
+		cancel()
+	}
+	_ = in.Close()
+	err = errors.Join(err, reader.Err(), c.Wait())
+	if s.Failed != "" {
+		return errors.New(s.Failed)
+	}
+	if agentErr != "" {
+		return errors.New(agentErr)
+	}
+	if err != nil {
+		return fmt.Errorf("agent runtime: %w %s", err, tail(stderr.Bytes()))
+	}
+	if !s.Complete || p.Calls.Load() == 0 {
+		return errors.New("agent stopped before returning a model result")
+	}
+	return nil
+}
+
+func (t Task) output(ctx context.Context, id string) error {
+	if err := os.MkdirAll(t.Stage, 0700); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	c := docker(ctx, "cp", id+":/work/.", "-")
+	pipe, err := c.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = c.Start(); err != nil {
+		return err
+	}
+	defer func() {
+		if c.ProcessState == nil {
+			cancel()
+			_ = c.Wait()
+		}
+	}()
+	if err := extract(pipe, t.Stage); err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, pipe)
+	return c.Wait()
+}
+func extract(pipe io.Reader, stage string) error {
+	bounded := &io.LimitedReader{R: pipe, N: 320 << 20}
+	ar := tar.NewReader(bounded)
+	var size int64
+	for count := 0; ; count++ {
+		h, e := ar.Next()
+		if e == io.EOF {
+			if bounded.N == 0 {
+				return errors.New("output stream exceeds limit")
+			}
+			break
+		}
+		if e != nil {
+			return e
+		}
+		if count > 50000 {
+			return errors.New("too many output entries")
+		}
+		name := strings.TrimPrefix(h.Name, "./")
+		if size+h.Size > 256<<20 || h.Size > 64<<20 {
+			return errors.New("output exceeds workspace limit")
+		}
+		if h.Typeflag == tar.TypeDir {
+			continue
+		}
+		size += h.Size
+
+		if !workspace.Allowed(name) {
+			continue
+		}
+		if h.Typeflag != tar.TypeReg {
+			return fmt.Errorf("unsupported output link or device: %s", name)
+		}
+		dest := filepath.Join(stage, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		f, e := os.OpenFile(dest, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if e != nil {
+			return e
+		}
+		_, e = io.Copy(f, ar)
+		if err := errors.Join(e, f.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
