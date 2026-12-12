@@ -1,0 +1,383 @@
+.writing-editor {
+  --writing-ink: var(--text, #292b27);
+  --writing-muted: var(--muted, #85877f);
+  --writing-line: var(--line, #e9e8e2);
+  --writing-paper: var(--paper, #fff);
+  --writing-side: var(--side, #f1f0ec);
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  color: var(--writing-ink);
+  background: var(--writing-paper);
+  border: 1px solid var(--writing-line);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 8px 28px #2828200a;
+}
+
+.writing-editor-topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 42px;
+  gap: 12px;
+  padding: 0 17px;
+  border-bottom: 1px solid color-mix(in srgb, var(--writing-line) 70%, transparent);
+  color: var(--writing-muted);
+  font-size: 11px;
+}
+
+.writing-editor-title,
+.writing-editor-count {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.writing-editor-title {
+  color: var(--writing-ink);
+  font-weight: 560;
+}
+
+.writing-editor-status {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 50%;
+  background: #899b7c;
+  box-shadow: 0 0 0 3px color-mix(in srgb, #899b7c 15%, transparent);
+}
+
+.writing-editor-path {
+  overflow: hidden;
+  max-width: min(38vw, 360px);
+  color: var(--writing-muted);
+  font: 10px var(--mono, Consolas, monospace);
+  text-overflow: ellipsis;
+}
+
+.writing-editor-count {
+  color: var(--writing-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.writing-editor-separator {
+  color: var(--writing-line);
+}
+
+.writing-editor-toolbar {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  gap: 8px;
+  padding: 0 12px;
+  background: color-mix(in srgb, var(--writing-side) 62%, var(--writing-paper));
+  border-bottom: 1px solid var(--writing-line);
+}
+
+.writing-editor-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.writing-editor-tool,
+.writing-editor-preview-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  height: 31px;
+  min-width: 31px;
+  padding: 0 7px;
+  color: var(--writing-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: background-color 130ms ease, color 130ms ease, border-color 130ms ease, transform 130ms ease;
+}
+
+.writing-editor-tool:hover:not(:disabled),
+.writing-editor-preview-toggle:hover {
+  color: var(--writing-ink);
+  background: var(--writing-paper);
+  border-color: var(--writing-line);
+}
+
+.writing-editor-tool:active:not(:disabled),
+.writing-editor-preview-toggle:active {
+  transform: scale(.96);
+}
+
+.writing-editor-tool:focus-visible,
+.writing-editor-preview-toggle:focus-visible,
+.writing-editor-input:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent, #52634f) 62%, transparent);
+  outline-offset: 2px;
+}
+
+.writing-editor-tool:disabled {
+  cursor: not-allowed;
+  opacity: .34;
+}
+
+.writing-editor-toolbar-divider {
+  width: 1px;
+  height: 19px;
+  flex: 0 0 1px;
+  background: var(--writing-line);
+}
+
+.writing-editor-preview-toggle {
+  height: 32px;
+  gap: 6px;
+  margin-left: auto;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.writing-editor-preview-toggle.is-active {
+  color: var(--accent, #52634f);
+  background: var(--accent-soft, #edf1e9);
+  border-color: color-mix(in srgb, var(--accent, #52634f) 13%, transparent);
+}
+
+.writing-editor-workspace {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 330px;
+  background: var(--writing-paper);
+}
+
+.writing-editor-input {
+  display: block;
+  width: 100%;
+  min-height: inherit;
+  flex: 1;
+  resize: vertical;
+  padding: clamp(20px, 4vw, 40px) clamp(21px, 7vw, 76px);
+  color: var(--writing-ink);
+  background: transparent;
+  border: 0;
+  outline: 0;
+  font: 15px/1.85 "DM Sans", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  letter-spacing: .005em;
+  tab-size: 2;
+  overflow-wrap: anywhere;
+  caret-color: var(--accent, #52634f);
+}
+
+.writing-editor-input::placeholder {
+  color: color-mix(in srgb, var(--writing-muted) 67%, transparent);
+}
+
+.writing-editor-workspace.is-preview {
+  background:
+    radial-gradient(ellipse at 50% 0, color-mix(in srgb, var(--accent-soft, #edf1e9) 48%, transparent), transparent 72%),
+    var(--writing-paper);
+}
+
+.writing-editor-preview {
+  width: min(100%, 790px);
+  min-height: 330px;
+  margin: 0 auto;
+  padding: clamp(22px, 5vw, 52px) clamp(21px, 6vw, 72px);
+  color: var(--writing-ink);
+  font-size: 14px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+
+.writing-editor-preview:empty::before {
+  content: "预览会显示在这里";
+  color: var(--writing-muted);
+}
+
+.writing-editor-preview > :first-child {
+  margin-top: 0;
+}
+
+.writing-editor-preview h1,
+.writing-editor-preview h2,
+.writing-editor-preview h3,
+.writing-editor-preview h4 {
+  color: var(--writing-ink);
+  letter-spacing: -.025em;
+  line-height: 1.35;
+}
+
+.writing-editor-preview h1 {
+  margin: 0 0 1.1em;
+  font-size: 1.85em;
+  font-weight: 650;
+}
+
+.writing-editor-preview h2 {
+  margin: 1.75em 0 .7em;
+  padding-bottom: .35em;
+  border-bottom: 1px solid var(--writing-line);
+  font-size: 1.38em;
+  font-weight: 620;
+}
+
+.writing-editor-preview h3 {
+  margin: 1.5em 0 .55em;
+  font-size: 1.14em;
+}
+
+.writing-editor-preview p,
+.writing-editor-preview ul,
+.writing-editor-preview ol,
+.writing-editor-preview blockquote,
+.writing-editor-preview pre {
+  margin: .9em 0;
+}
+
+.writing-editor-preview ul,
+.writing-editor-preview ol {
+  padding-left: 1.55em;
+}
+
+.writing-editor-preview li + li {
+  margin-top: .25em;
+}
+
+.writing-editor-preview blockquote {
+  padding: .15em 0 .15em 1em;
+  color: var(--writing-muted);
+  border-left: 3px solid color-mix(in srgb, var(--accent, #52634f) 45%, var(--writing-line));
+}
+
+.writing-editor-preview code {
+  padding: .12em .35em;
+  color: var(--accent, #52634f);
+  background: var(--writing-side);
+  border-radius: 5px;
+  font: .88em var(--mono, Consolas, monospace);
+}
+
+.writing-editor-preview pre {
+  padding: 14px 16px;
+  overflow: auto;
+  background: var(--writing-side);
+  border: 1px solid var(--writing-line);
+  border-radius: 10px;
+}
+
+.writing-editor-preview pre code {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.writing-editor-preview a {
+  color: var(--accent, #52634f);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.writing-editor-preview table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .93em;
+}
+
+.writing-editor-preview th,
+.writing-editor-preview td {
+  padding: 8px 10px;
+  border: 1px solid var(--writing-line);
+  text-align: left;
+}
+
+.writing-editor-preview th {
+  background: var(--writing-side);
+  font-weight: 600;
+}
+
+.writing-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 33px;
+  gap: 10px;
+  padding: 0 15px;
+  color: var(--writing-muted);
+  background: color-mix(in srgb, var(--writing-side) 52%, var(--writing-paper));
+  border-top: 1px solid color-mix(in srgb, var(--writing-line) 80%, transparent);
+  font-size: 9px;
+}
+
+.writing-editor-footer > span:last-child {
+  white-space: nowrap;
+}
+
+@media (max-width: 580px) {
+  .writing-editor {
+    border-radius: 10px;
+  }
+
+  .writing-editor-topline {
+    min-height: 37px;
+    padding: 0 11px;
+  }
+
+  .writing-editor-path {
+    max-width: 31vw;
+  }
+
+  .writing-editor-toolbar {
+    min-height: 43px;
+    gap: 5px;
+    padding: 0 7px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .writing-editor-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .writing-editor-tool,
+  .writing-editor-preview-toggle {
+    height: 29px;
+    min-width: 28px;
+    padding-right: 5px;
+    padding-left: 5px;
+  }
+
+  .writing-editor-preview-toggle {
+    padding: 0 8px;
+  }
+
+  .writing-editor-workspace,
+  .writing-editor-preview {
+    min-height: 260px;
+  }
+
+  .writing-editor-input {
+    padding: 22px 19px;
+    font-size: 14px;
+  }
+
+  .writing-editor-preview {
+    padding: 25px 20px;
+    font-size: 13px;
+  }
+
+  .writing-editor-footer {
+    padding: 0 10px;
+    font-size: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .writing-editor-tool,
+  .writing-editor-preview-toggle {
+    transition: none;
+  }
+}

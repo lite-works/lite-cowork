@@ -36,6 +36,8 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 [Files]
 Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\ordering\*"; DestDir: "{app}\ordering"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"

@@ -10,7 +10,14 @@ import {
 import {
   Activity,
   AlignLeft,
+  ArrowLeft,
+  Maximize2,
+  Minimize2,
   ArrowUpRight,
+  Brain,
+  Globe2,
+  FilePlus2,
+  ShoppingBasket,
   Check,
   ChevronDown,
   ChevronRight,
@@ -46,14 +53,38 @@ const FileViewer = lazy(() =>
 const ReplyRenderer = lazy(() =>
   import("./ReplyRenderer").then((m) => ({ default: m.ReplyRenderer })),
 );
+const BrainPanel = lazy(() =>
+  import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
+);
 type Lang = "zh" | "en";
-type Modal = "search" | "settings" | "skills" | null;
+type Modal = "search" | "settings" | "skills" | "new-document" | null;
+type MainPanel = "workspace" | "ordering" | "brain";
+type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied"].includes(status);
 
 const copy = {
   zh: {
     new: "新建任务",
+    newDocument: "新建文档",
+    documentName: "文件名",
+    documentHint: "创建一个 Markdown 或纯文本文件。",
+    createDocument: "创建文档",
+    ordering: "订货",
+    backToWorkspace: "返回 Lile",
+    openBrowser: "打开浏览器",
+    browserOpenFailed: "无法打开浏览器",
+    expandPreview: "展开文件面板",
+    collapsePreview: "收起文件面板",
+    accessMode: "访问模式",
+    askMode: "询问",
+    autoMode: "自动",
+    fullMode: "全自动",
+    askDescription: "覆盖已有内容或应用代理改动前，先请你确认。",
+    autoDescription: "手动保存直接写入；代理会自动应用非删除改动。",
+    fullDescription:
+      "当前文件夹内的代理改动（包括删除）都会自动应用，不再重复询问。",
+    brain: "第二大脑",
     search: "搜索",
     projects: "项目",
     recents: "最近会话",
@@ -145,6 +176,27 @@ const copy = {
   },
   en: {
     new: "New task",
+    newDocument: "New document",
+    documentName: "File name",
+    documentHint: "Create a Markdown or plain text file.",
+    createDocument: "Create document",
+    ordering: "Ordering",
+    backToWorkspace: "Back to Lile",
+    openBrowser: "Open browser",
+    browserOpenFailed: "Could not open browser",
+    expandPreview: "Expand file panel",
+    collapsePreview: "Collapse file panel",
+    accessMode: "Access mode",
+    askMode: "Ask",
+    autoMode: "Auto",
+    fullMode: "Full",
+    askDescription:
+      "Review overwrites and agent changes before they are applied.",
+    autoDescription:
+      "Manual saves write directly; non-deleting agent changes apply automatically.",
+    fullDescription:
+      "Agent changes in the active folder, including deletes, apply automatically without repeated prompts.",
+    brain: "Second Brain",
     search: "Search",
     projects: "Projects",
     recents: "Recent threads",
@@ -256,12 +308,20 @@ function App() {
   );
   const c = copy[lang];
   const [modal, setModal] = useState<Modal>(null);
+  const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
+  const [accessMode, setAccessMode] = useState<AccessMode>("ask");
+  const [accessLoaded, setAccessLoaded] = useState(false);
+  const [accessSaving, setAccessSaving] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [keyImportOpen, setKeyImportOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [documentName, setDocumentName] = useState("");
+  const [creatingDocument, setCreatingDocument] = useState(false);
+  const [documentError, setDocumentError] = useState("");
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
     localStorage.getItem("lile-engine") === "codex" ? "codex" : "claude",
   );
@@ -271,6 +331,7 @@ function App() {
   const [events, setEvents] = useState<Record<string, EventItem[]>>({});
   const [files, setFiles] = useState<string[]>([]);
   const [file, setFile] = useState("");
+  const [workspaceFile, setWorkspaceFile] = useState(false);
   const [search, setSearch] = useState("");
   const [showTools, setShowTools] = useState(false);
   const [suggestions, setSuggestions] = useState<"files" | "skills" | null>(
@@ -329,7 +390,7 @@ function App() {
           );
         }
       } catch (e) {
-        setAuthError(e instanceof Error ? e.message : "Pairing failed");
+        setAuthError(e instanceof Error ? e.message : c.unauth);
         history.replaceState(
           null,
           "",
@@ -345,6 +406,18 @@ function App() {
     const id = window.setInterval(() => void loadState(), 5000);
     return () => clearInterval(id);
   }, [state, loadState]);
+  useEffect(() => {
+    if (!state?.local) return;
+    let active = true;
+    api
+      .access()
+      .then(({ mode }) => active && setAccessMode(mode))
+      .catch(() => {})
+      .finally(() => active && setAccessLoaded(true));
+    return () => {
+      active = false;
+    };
+  }, [state?.local]);
   useEffect(() => {
     if (!workspace) {
       setFiles([]);
@@ -495,6 +568,66 @@ function App() {
       setError(e instanceof Error ? e.message : c.checkFailed);
     }
   };
+  const openBrowser = async () => {
+    try {
+      await api.openBrowser("https://www.bing.com/");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : c.browserOpenFailed);
+    }
+  };
+  const changeAccessMode = async (mode: AccessMode) => {
+    const previous = accessMode;
+    setAccessMode(mode);
+    setAccessSaving(true);
+    try {
+      const result = await api.setAccess(mode);
+      setAccessMode(result.mode);
+    } catch (e) {
+      setAccessMode(previous);
+      setError(e instanceof Error ? e.message : c.checkFailed);
+    } finally {
+      setAccessSaving(false);
+    }
+  };
+  const createDocument = async () => {
+    const name = documentName.trim();
+    if (!/^[^\\/:*?"<>|]+\.(md|txt)$/i.test(name) || !workspace) {
+      setDocumentError(
+        lang === "zh"
+          ? "请输入 .md 或 .txt 文件名。"
+          : "Enter a .md or .txt filename.",
+      );
+      return;
+    }
+    setCreatingDocument(true);
+    try {
+      const uploaded = await api.upload(
+        workspace,
+        new File(["\n"], name, {
+          type: name.toLowerCase().endsWith(".md")
+            ? "text/markdown"
+            : "text/plain",
+        }),
+      );
+      setFiles((old) =>
+        old.includes(uploaded.path) ? old : [...old, uploaded.path],
+      );
+      setDocumentName("");
+      setDocumentError("");
+      setModal(null);
+      setSelected(null);
+      setActivePanel("workspace");
+      setFile(uploaded.path);
+      setWorkspaceFile(true);
+      setDrawer(true);
+    } catch (e) {
+      setDocumentError(
+        e instanceof Error ? e.message : "Could not create document",
+      );
+    } finally {
+      setCreatingDocument(false);
+    }
+  };
   const importEncryptedKey = async () => {
     if (!/^sk-bar-v1-[0-9a-f]{64}$/.test(encryptedKey)) {
       setError(c.keyFormat);
@@ -543,24 +676,29 @@ function App() {
       setError(e instanceof Error ? e.message : "Invalid recovery JSON");
     }
   };
-  const showFile = (path: string) => {
+  const showFile = (path: string, staged = false) => {
     setFile(path);
+    setWorkspaceFile(!staged);
     setDrawer(true);
     setSidebarOpen(false);
   };
   const changeWorkspace = (id: string) => {
     setWorkspace(id);
+    setActivePanel("workspace");
     if (current && current.workspace !== id) {
       setSelected(null);
       setFile("");
+      setWorkspaceFile(false);
       setDrawer(false);
     }
   };
   const createThread = () => {
+    setActivePanel("workspace");
     setSidebarOpen(false);
     setSelected(null);
     setPrompt("");
     setFile("");
+    setWorkspaceFile(false);
     setError("");
     setTimeout(() => input.current?.focus(), 50);
   };
@@ -580,10 +718,12 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, []);
   const activateTask = (task: Task) => {
+    setActivePanel("workspace");
     setSelected(task.id);
     setWorkspace(task.workspace);
     setEngine(task.engine);
     setFile("");
+    setWorkspaceFile(false);
     setDrawer(false);
     setSidebarOpen(false);
   };
@@ -697,6 +837,17 @@ function App() {
           {c.search}
           <kbd>Ctrl /</kbd>
         </button>
+        <button
+          className={`nav-row panel-nav ${activePanel === "ordering" ? "active" : ""}`}
+          onClick={() => {
+            setActivePanel("ordering");
+            setDrawer(false);
+            setSidebarOpen(false);
+          }}
+        >
+          <ShoppingBasket size={17} />
+          {c.ordering}
+        </button>
         <div className="side-label">
           <span>{c.projects}</span>
           <button title={c.addFolder} onClick={addWorkspace}>
@@ -711,8 +862,10 @@ function App() {
                 className={`project-row ${workspace === w.id ? "selected" : ""}`}
                 onClick={() => {
                   setWorkspace(w.id);
+                  setActivePanel("workspace");
                   setSelected(null);
                   setFile("");
+                  setWorkspaceFile(false);
                   setSidebarOpen(false);
                 }}
               >
@@ -757,6 +910,17 @@ function App() {
               {state.docker ? "Docker" : "Local"}
             </span>
           </div>
+          <button
+            className={`nav-row ${activePanel === "brain" ? "active" : ""}`}
+            onClick={() => {
+              setActivePanel("brain");
+              setDrawer(false);
+              setSidebarOpen(false);
+            }}
+          >
+            <Brain size={16} />
+            {c.brain}
+          </button>
           <button className="nav-row" onClick={() => setModal("skills")}>
             <Sparkles size={16} />
             {c.skills}
@@ -801,10 +965,14 @@ function App() {
           </button>
           <div className="breadcrumbs">
             <span>
-              {state.workspaces.find((w) => w.id === workspace)?.name ||
-                c.workspace}
+              {activePanel === "ordering"
+                ? c.ordering
+                : activePanel === "brain"
+                  ? c.brain
+                  : state.workspaces.find((w) => w.id === workspace)?.name ||
+                    c.workspace}
             </span>
-            {current && (
+            {activePanel === "workspace" && current && (
               <>
                 <ChevronRight size={13} />
                 <span className="crumb-current">{taskLabel(current)}</span>
@@ -841,6 +1009,29 @@ function App() {
               <AlignLeft size={17} />
             </button>
             <button
+              className="top-action new-document-trigger"
+              title={c.newDocument}
+              aria-label={c.newDocument}
+              disabled={!workspace}
+              onClick={() => {
+                setDocumentName("");
+                setDocumentError("");
+                setModal("new-document");
+              }}
+            >
+              <FilePlus2 size={17} />
+              <span>{c.newDocument}</span>
+            </button>
+            <button
+              className="top-action browser-trigger"
+              title={c.openBrowser}
+              aria-label={c.openBrowser}
+              onClick={openBrowser}
+            >
+              <Globe2 size={17} />
+              <span>{c.openBrowser}</span>
+            </button>
+            <button
               className="icon-button lang-button"
               onClick={() => setLang(lang === "zh" ? "en" : "zh")}
               title={c.language}
@@ -865,7 +1056,37 @@ function App() {
           </div>
         )}
         <section className="workspace-content">
-          {!current ? (
+          {activePanel === "ordering" ? (
+            <section className="internal-panel ordering-panel">
+              <header className="internal-panel-header">
+                <button
+                  className="back-link"
+                  onClick={() => setActivePanel("workspace")}
+                >
+                  <ArrowLeft size={16} /> {c.backToWorkspace}
+                </button>
+                <div>
+                  <ShoppingBasket size={18} />
+                  <h1>{c.ordering}</h1>
+                </div>
+              </header>
+              <iframe
+                src="/ordering/"
+                title={c.ordering}
+                className="internal-panel-frame"
+              />
+            </section>
+          ) : activePanel === "brain" ? (
+            <Suspense
+              fallback={<div className="viewer-loading">{c.loading}</div>}
+            >
+              <BrainPanel
+                workspace={workspace}
+                skills={state.skills}
+                onClose={() => setActivePanel("workspace")}
+              />
+            </Suspense>
+          ) : !current ? (
             <div className="home-view">
               <div className="hero">
                 <div className="hero-mark">
@@ -1038,7 +1259,7 @@ function App() {
                         {current.changes.slice(0, 3).map((change) => (
                           <button
                             key={change.path}
-                            onClick={() => showFile(change.path)}
+                            onClick={() => showFile(change.path, true)}
                           >
                             <i className={`change-dot ${change.kind}`} />
                             {change.path}
@@ -1120,7 +1341,9 @@ function App() {
         </section>
       </main>
       {drawer && (
-        <aside className={`artifact-drawer ${file ? "preview-open" : ""}`}>
+        <aside
+          className={`artifact-drawer ${file ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
+        >
           <div className="drawer-head">
             <div>
               <span className="drawer-kicker">
@@ -1132,9 +1355,24 @@ function App() {
               </b>
             </div>
             <button
+              className="icon-button drawer-expand"
+              title={drawerExpanded ? c.collapsePreview : c.expandPreview}
+              aria-label={drawerExpanded ? c.collapsePreview : c.expandPreview}
+              onClick={() => setDrawerExpanded((value) => !value)}
+            >
+              {drawerExpanded ? (
+                <Minimize2 size={16} />
+              ) : (
+                <Maximize2 size={16} />
+              )}
+            </button>
+            <button
               className="icon-button"
               aria-label={c.close}
-              onClick={() => setDrawer(false)}
+              onClick={() => {
+                setDrawer(false);
+                setDrawerExpanded(false);
+              }}
             >
               <PanelRightClose size={17} />
             </button>
@@ -1152,7 +1390,8 @@ function App() {
               <Plus size={15} />
             </button>
           </div>
-          {current?.changes.length ? (
+          <div className="drawer-file-list">
+{current?.changes.length ? (
             <>
               <div className="drawer-section-label">
                 {c.changes.toUpperCase()}
@@ -1161,7 +1400,7 @@ function App() {
                 <button
                   key={x.path}
                   className={`file-row ${file === x.path ? "active" : ""}`}
-                  onClick={() => showFile(x.path)}
+                  onClick={() => showFile(x.path, true)}
                 >
                   <FileText size={15} />
                   <span>{x.path}</span>
@@ -1175,7 +1414,13 @@ function App() {
             <button
               key={path}
               className={`file-row ${file === path ? "active" : ""}`}
-              onClick={() => showFile(path)}
+              onClick={() =>
+                showFile(
+                  path,
+                  !!current &&
+                    (current.status === "done" || current.status === "applied"),
+                )
+              }
             >
               <FileText size={15} />
               <span>{path}</span>
@@ -1187,6 +1432,7 @@ function App() {
               {c.noFiles}
             </div>
           )}
+          </div>
           {file && (
             <div className="viewer-shell">
               <Suspense
@@ -1196,12 +1442,29 @@ function App() {
                   workspace={workspace}
                   path={file}
                   task={
+                    !workspaceFile &&
                     current &&
                     (current.status === "done" || current.status === "applied")
                       ? current.id
                       : undefined
                   }
-                  onClose={() => setFile("")}
+                  onClose={() => {
+                    setFile("");
+                    setWorkspaceFile(false);
+                  }}
+                  onSaved={(path, useWorkspaceFile = false) => {
+                    setFile(path);
+                    setWorkspaceFile(useWorkspaceFile);
+                    setFiles((old) =>
+                      old.includes(path) ? old : [...old, path],
+                    );
+                    if (useWorkspaceFile) {
+                      void api
+                        .files(workspace)
+                        .then((result) => setFiles(result.files || []))
+                        .catch(() => {});
+                    }
+                  }}
                 />
               </Suspense>
             </div>
@@ -1260,7 +1523,12 @@ function App() {
                     className="search-result"
                     key={f}
                     onClick={() => {
-                      showFile(f);
+                      showFile(
+                        f,
+                        !!current &&
+                          (current.status === "done" ||
+                            current.status === "applied"),
+                      );
                       setModal(null);
                     }}
                   >
@@ -1275,6 +1543,54 @@ function App() {
             )}
           </section>
         </div>
+      )}
+      {modal === "new-document" && (
+        <ModalShell title={c.newDocument} close={() => setModal(null)}>
+          <form
+            className="new-document-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void createDocument();
+            }}
+          >
+            <p>{c.documentHint}</p>
+            <label htmlFor="new-document-name">{c.documentName}</label>
+            <input
+              id="new-document-name"
+              autoFocus
+              value={documentName}
+              onChange={(event) => {
+                setDocumentName(event.target.value);
+                setDocumentError("");
+              }}
+              placeholder="notes.md"
+              autoComplete="off"
+            />
+            {documentError && <div className="form-error">{documentError}</div>}
+            <div className="document-format-hint">.md · .txt</div>
+            <div className="new-document-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                onClick={() => setModal(null)}
+              >
+                {c.cancel}
+              </button>
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={creatingDocument || !documentName.trim()}
+              >
+                {creatingDocument ? (
+                  <LoaderCircle size={15} className="spin" />
+                ) : (
+                  <FilePlus2 size={15} />
+                )}
+                {c.createDocument}
+              </button>
+            </div>
+          </form>
+        </ModalShell>
       )}
       {modal === "settings" && (
         <ModalShell title={c.settingsTitle} close={() => setModal(null)}>
@@ -1317,6 +1633,28 @@ function App() {
                 English
               </button>
             </div>
+          </div>
+          <div className="settings-group access-mode-group">
+            <div className="settings-label">
+              <span>{c.accessMode}</span>
+              {accessSaving && <small>{c.loading}</small>}
+            </div>
+            <select
+              className="access-mode-select"
+              aria-label={c.accessMode}
+              value={accessMode}
+              disabled={accessSaving || !accessLoaded}
+              onChange={(event) =>
+                void changeAccessMode(event.target.value as AccessMode)
+              }
+            >
+              <option value="ask">{c.askMode}</option>
+              <option value="auto">{c.autoMode}</option>
+              <option value="full">{c.fullMode}</option>
+            </select>
+            <p className={`access-mode-description ${accessMode}`}>
+              {c[`${accessMode}Description`]}
+            </p>
           </div>
           <div className="settings-group">
             <div className="settings-label">

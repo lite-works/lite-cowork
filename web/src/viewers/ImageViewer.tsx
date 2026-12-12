@@ -31,7 +31,7 @@ export function ImageViewer({ bytes, path, kind }: { bytes: Uint8Array; path: st
         }
         blob = new Blob([new XMLSerializer().serializeToString(svg.documentElement)], { type: 'image/svg+xml' });
       } else {
-        blob = new Blob([bytes], { type: mime });
+        blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime });
       }
       url = URL.createObjectURL(blob);
       setSrc(url);

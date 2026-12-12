@@ -11,6 +11,11 @@ try {
             npm ci
             npm run build
         } finally { Pop-Location }
+        Push-Location ordering
+        try {
+            npm ci
+            npm run build
+        } finally { Pop-Location }
     }
     go test -count=1 -timeout=3m ./...
     go vet ./...

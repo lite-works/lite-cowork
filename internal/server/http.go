@@ -8,6 +8,8 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -53,6 +55,7 @@ func (a *App) Handler(ui fs.FS) http.Handler {
 			respond(w, nil, err)
 		}
 	})
+	mux.Handle("/ordering/", http.StripPrefix("/ordering/", http.FileServer(http.Dir(filepath.Join(resources("ordering"), "dist")))))
 	mux.Handle("/", http.FileServerFS(ui))
 	return mux
 }
@@ -63,7 +66,36 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	decode := func(v any) error { return json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(v) }
 	ok := func() { respond(w, object{"ok": true}, nil) }
+	if strings.HasPrefix(r.URL.Path, "/api/ordering/") {
+		return a.orderingHTTP(w, r)
+	}
+	if r.URL.Path == "/api/brain" {
+		return a.brainHTTP(w, r)
+	}
 	switch op {
+	case "GET /api/access", "POST /api/access":
+		return a.accessHTTP(w, r)
+	case "PUT /api/file":
+		return a.writeHTTP(w, r)
+	case "POST /api/browser":
+		var req struct{ URL string }
+		if err := decode(&req); err != nil {
+			return err
+		}
+		dest, err := url.Parse(req.URL)
+		if err != nil || dest.Host == "" || (dest.Scheme != "http" && dest.Scheme != "https") || dest.User != nil {
+			return errors.New("expected a web address")
+		}
+		exe := filepath.Join(resources("browser"), "lile-browser.exe")
+		if _, err = os.Stat(exe); err != nil {
+			return errors.New("install the Windows version to use the browser")
+		}
+		cmd := exec.Command(exe, "--browse", dest.String())
+		if err = cmd.Start(); err != nil {
+			return err
+		}
+		go cmd.Wait()
+		ok()
 	case "GET /api/state":
 		projects, err := a.projects()
 		if err != nil {
@@ -239,7 +271,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				return errors.New("wait for running tasks or cancel them before stopping")
 			}
 			a.stopping = true
-			ok()
+			respond(w, object{"ok": true, "pid": os.Getpid()}, nil)
 			go a.stop()
 		default:
 			http.NotFound(w, r)
@@ -313,12 +345,19 @@ var dockerStatus struct {
 	expires time.Time
 }
 
+// Never block the first paint on Docker Desktop startup. The UI refreshes
+// this advisory indicator periodically; task launch checks the runtime itself.
 func dockerReady() bool {
 	dockerStatus.Lock()
 	defer dockerStatus.Unlock()
 	if time.Now().After(dockerStatus.expires) {
-		dockerStatus.ok = sandbox.Available()
 		dockerStatus.expires = time.Now().Add(20 * time.Second)
+		go func() {
+			ok := sandbox.Available()
+			dockerStatus.Lock()
+			dockerStatus.ok = ok
+			dockerStatus.Unlock()
+		}()
 	}
 	return dockerStatus.ok
 }

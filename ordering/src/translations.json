@@ -1,0 +1,3265 @@
+{
+  "Dates come from the uploaded report.": "日期来自上传的报表。",
+  "Local, single-user ordering workspace. Reports provide the product data; a person reviews and exports each draft. No supplier orders are submitted.": "本地单用户订货工作区。商品数据来自报表；每份草稿由人工审核和导出，系统不会提交供应商订单。",
+  "Reviewed cases": "审核箱数",
+  "Reviewed action": "审核决策",
+  "Calculated suggestion:": "计算建议：",
+  "Saved human decision": "已保存的人工决策",
+  "Original calculated suggestion": "原始计算建议",
+  "Calculated buy value": "计算采购金额",
+  "reviewed supplier spend": "审核采购金额",
+  "No review note": "未填写审核备注",
+  "AI analysis could not complete. Review the technical details and agent connection before retrying.": "AI 分析未能完成。重试前请查看技术详情并检查智能体连接。",
+  "No offline result was substituted.": "未使用离线结果替代。",
+  "Technical details": "技术详情",
+
+
+
+
+  "Key verified for this session. Select a model and connect.": "本次会话的 Key 已验证。请选择模型并连接。",
+
+
+
+  "Allow uploaded report analysis above before asking the agent to analyze these reports.": "请先勾选上方的报表分析授权，再让智能体分析这些报表。",
+
+
+
+  "Buy": "采购",
+
+
+
+  "Transfer": "调拨",
+
+
+
+  "Wait": "暂缓",
+
+
+
+  "No action": "无需操作",
+
+
+
+  "Which products need attention first, and why?": "哪些商品需要优先处理？为什么？",
+
+
+
+  "Request failed.": "请求失败。",
+
+
+
+  "Cannot reach the local server. Check the run instructions.": "无法连接本地服务器，请检查运行说明。",
+
+
+
+  "Calculation failed.": "计算失败。",
+
+
+
+  "Agent request failed.": "分析请求失败。",
+
+
+
+  "Synthetic demo loaded. Every brand, price and sales figure is invented.": "已加载模拟演示。所有品牌、价格和销售数据均为虚构。",
+
+
+
+  "Reports validated and imported. Previous draft decisions were cleared.": "报表已通过验证并导入，之前的决策草稿已清空。",
+
+
+
+  "Reviewed draft exported as CSV. No supplier submission.": "已将审核草稿导出为 CSV，未向供应商提交订单。",
+
+
+
+  "ORDERING PILOT": "订货试点",
+
+
+
+  "Main navigation": "主导航",
+
+
+
+  "Order workspace": "订货工作台",
+
+
+
+  "Reports & data": "报表与数据",
+
+
+
+  "Reviewed draft": "已审核草稿",
+
+
+
+  "Ordering rules": "订货规则",
+
+
+
+  "YOUR STORE GROUP": "您的门店",
+
+
+
+  "Pilot store": "试点门店",
+
+
+
+  "Reference store": "参考门店",
+
+
+
+  "Primary store": "主门店",
+
+
+
+  "Additional store": "其他门店",
+
+
+
+  "Stores in current reports:": "当前报表中的门店数量：",
+
+
+
+  "Badlands inside": "内置 Badlands",
+
+
+
+  "Evidence-led recommendations": "有计算依据的建议",
+
+
+
+  "Pilot guide": "试点指南",
+
+
+
+  "Store ordering lead": "门店订货负责人",
+
+
+
+  "Local private workspace": "本地私有工作台",
+
+
+
+  "Selected store": "所选门店",
+
+
+
+  "Local pilot": "本地试点",
+
+
+
+  "A CLEARER WAY TO ORDER": "让订货更清晰",
+
+
+
+  "Your reviewed draft.": "您的审核草稿。",
+
+
+
+  "Make the next order count.": "让每一次订货都有依据。",
+
+
+
+  "Human-reviewed decisions, ready for a final check and export.": "人工审核后的决策，可进行最终检查并导出。",
+
+
+
+  "Replenish with confidence. Compare offers. Keep every decision explainable.": "安心补货，比较优惠，让每个决策都说得清楚。",
+
+
+
+  "Upload reports": "上传报表",
+
+
+
+  "Dismiss error": "关闭错误提示",
+
+
+
+  "Dismiss notice": "关闭通知",
+
+
+
+  "YOUR NEXT ORDER STARTS HERE": "从这里开始下一次订货",
+
+
+
+  "Bring your reports.": "导入您的报表。",
+
+
+
+  "Leave the busywork.": "省去繁琐比对。",
+
+
+
+  "One workspace for inventory, sales, price changes and the stock sitting at your other stores.": "在同一个工作台查看库存、销量、价格变化和其他门店的现货。",
+
+
+
+  "Explore synthetic demo": "体验模拟演示",
+
+
+
+  "Upload my reports": "上传我的报表",
+
+
+
+  "24 invented products · 3 stores · no supplier connection": "24 个虚构商品 · 3 家门店 · 无供应商连接",
+
+
+
+  "Flexible report headers": "灵活识别报表表头",
+
+
+
+  "Donor reserve checks": "调出门店库存预留检查",
+
+
+
+  "Badlands analysis workspace": "OpenRouter @preset/auto 分析工作台",
+
+
+
+  "SYNTHETIC DATA · DEMONSTRATION": "模拟数据 · 仅供演示",
+
+
+
+  "UPLOADED REPORTS · LOCAL DATA": "已上传报表 · 本地数据",
+
+
+
+  ", at a glance.": "，概览。",
+
+
+
+  "products in context.": "个商品可供分析。",
+
+
+
+  "Reports are ready for review.": "报表已就绪，可开始审核。",
+
+
+
+  "You make the final call.": "最终决策由您作出。",
+
+
+
+  "Ask Badlands": "询问 OpenRouter",
+
+
+
+  "Ordering summary": "订货摘要",
+
+
+
+  "REPLENISHMENT": "常规补货",
+
+
+
+  "products": "个商品",
+
+
+
+  "Below proposed coverage target": "低于拟定库存覆盖目标",
+
+
+
+  "LTO OPPORTUNITIES": "限时优惠机会",
+
+
+
+  "Offers from your price reports": "来自价格报表的优惠",
+
+
+
+  "REVIEWED DRAFT": "已审核草稿",
+
+
+
+  "decisions": "项决策",
+
+
+
+  "proposed supplier spend": "拟采购金额",
+
+
+
+  "HUMAN REVIEW REQUIRED": "需要人工审核",
+
+
+
+  "Export draft": "导出草稿",
+
+
+
+  "CSV only · no orders are placed": "仅导出 CSV · 不会下单",
+
+
+
+  "Ordering lists": "订货清单",
+
+
+
+  "Regular replenishment": "常规补货",
+
+
+
+  "LTO offers": "促销优惠",
+
+
+
+  "Edit ordering rules": "编辑订货规则",
+
+
+
+  "Search products": "搜索商品",
+
+
+
+  "Search product or SKU": "搜索商品或 SKU",
+
+
+
+  "Filter recommendations": "筛选建议",
+
+
+
+  "All decisions": "全部决策",
+
+
+
+  "Data checks": "数据检查",
+
+
+
+  "Product": "商品",
+
+
+
+  "On hand": "现货库存",
+
+
+
+  "2wk sales": "两周销量",
+
+
+
+  "Cases": "箱数",
+
+
+
+  "Suggested": "建议",
+
+
+
+  "Data check": "检查数据",
+
+
+
+  "No reviewed decisions yet": "暂无已审核决策",
+
+
+
+  "No matching products": "没有匹配的商品",
+
+
+
+  "Open a product in the order workspace and save a draft decision.": "在订货工作台打开商品，保存决策草稿。",
+
+
+
+  "Adjust your search, filter or report selection.": "请调整搜索内容、筛选条件或报表选择。",
+
+
+
+  "Show all products": "显示全部商品",
+
+
+
+  "products shown ·": "个商品 ·",
+
+
+
+  "d coverage +": "天覆盖 +",
+
+
+
+  "d lead +": "天交货期 +",
+
+
+
+  "d safety": "天安全库存",
+
+
+
+  "Provisional rules": "拟定规则",
+
+
+
+  "Previous": "上一页",
+
+
+
+  "Page": "第",
+
+
+
+  "of": "/",
+
+
+
+  "· 50 per page": "页 · 每页 50 项",
+
+
+
+  "Next": "下一页",
+
+
+
+  "Calculation": "计算依据",
+
+
+
+  "Badlands Agent": "OpenRouter @preset/auto",
+
+
+
+  "PRODUCT DECISION": "商品决策",
+
+
+
+  "Report product": "报表商品",
+
+
+
+  "SUGGESTED QUANTITY": "建议数量",
+
+
+
+  "cases": "箱",
+
+
+
+  "Suggested order:": "建议订货：",
+
+
+
+  "Withheld": "暂不提供",
+
+
+
+  "/ unit": "/ 单位",
+
+
+
+  "Save": "节省",
+
+
+
+  "Dates come from the uploaded report; synthetic dates in demo.": "日期来自上传报表；演示中的日期为模拟数据。",
+
+
+
+  "How we got here": "计算过程",
+
+
+
+  "In transit": "在途库存",
+
+
+
+  "units": "单位",
+
+
+
+  "Case pack": "每箱单位数",
+
+
+
+  "Buy value": "采购金额",
+
+
+
+  "Across your stores": "其他门店参考",
+
+
+
+  "Reference only": "仅供参考",
+
+
+
+  "cases available": "箱可调出",
+
+
+
+  "on hand ·": "现货 ·",
+
+
+
+  "sold / 2wk · reserve": "两周销量 · 预留",
+
+
+
+  "Upload other-store inventory and sales to evaluate a transfer. Never infer it from a public store finder.": "上传其他门店的库存和销量以评估调拨。不能通过公开门店查询推断库存。",
+
+
+
+  "Your decision": "您的决策",
+
+
+
+  "Draft only": "仅为草稿",
+
+
+
+  "Override cases": "调整箱数",
+
+
+
+  "Donor store": "调出门店",
+
+
+
+  "Choose donor": "选择调出门店",
+
+
+
+  "Reason / review note": "原因 / 审核备注",
+
+
+
+  "Decision note": "决策备注",
+
+
+
+  "Required when overriding the suggestion": "修改建议时必须填写原因",
+
+
+
+  "Save draft decision": "保存决策草稿",
+
+
+
+  "Saving never places an order or moves inventory.": "保存不会下单，也不会移动库存。",
+
+
+
+  "Evidence": "计算依据",
+
+
+
+  "· as of": "· 截至",
+
+
+
+  "Select a product to inspect its evidence.": "选择商品以查看计算依据。",
+
+
+
+  "A second pair of eyes.": "为订货多一份参考。",
+
+
+
+  "Ask about your order. Badlands uses read-only calculation tools and returns evidence-linked recommendations.": "询问订货问题。OpenRouter @preset/auto 使用只读计算工具，提供与计算依据关联的建议。",
+
+
+
+  "Analysis mode": "分析模式",
+
+
+
+  "Live Badlands · Badlands": "在线 OpenRouter · @preset/auto",
+
+
+
+  "Offline rule demo (not Badlands)": "离线规则演示（非 Badlands）",
+
+
+
+  "Offline rules · no model call": "离线规则 · 不调用模型",
+
+
+
+  "Badlands enabled · usage may be charged": "OpenRouter @preset/auto 已连接 · 使用可能计费",
+  "OpenRouter @preset/auto enabled · usage may be charged": "OpenRouter @preset/auto 已连接 · 使用可能计费",
+
+
+
+  "Badlands live disabled · credential not configured": "Badlands 在线模式未启用 · 身份验证待解决",
+
+
+
+  "Scenario coverage": "情景覆盖天数",
+
+
+
+  "days": "天",
+
+
+
+  "Question": "问题",
+
+
+
+  "Agent question": "分析问题",
+
+
+
+  "Checking evidence…": "正在检查计算依据…",
+
+
+
+  "Ask a follow-up": "继续提问",
+
+
+
+  "Analyze this list": "分析此清单",
+
+
+
+  "Uses the selected list and scenario. 90-second timeout. Live errors stay visible.": "使用所选清单和情景，90 秒超时。在线错误会明确显示。",
+
+
+
+  "LIVE BADLANDS RESPONSE": "在线 Badlands 回复",
+
+
+
+  "OFFLINE RULE DEMO — NOT BADLANDS": "离线规则演示 — 非 Badlands",
+
+
+
+  "Quantity withheld": "暂不提供数量",
+
+
+
+  "Quantities and actions validated against evidence": "数量和操作已与计算依据核对",
+
+
+
+  "Tools:": "工具：",
+
+
+
+  "none · deterministic offline mode": "无 · 确定性离线规则",
+
+
+
+  "reports ·": "份报表 ·",
+
+
+
+  "Synthetic provenance": "模拟数据来源",
+
+
+
+  "User-uploaded data": "用户上传数据",
+
+
+
+  "· rules v1": "· 规则 v1",
+
+
+
+  "Reset workspace": "重置工作台",
+
+
+
+  "CELLAR PILOT": "CELLAR 试点",
+
+
+
+  "Bring your reports together.": "集中导入您的报表。",
+
+
+
+  "Make the assumptions yours.": "按您的情况调整假设。",
+
+
+
+  "Reset this workspace?": "重置此工作台？",
+
+
+
+  "A practical ordering pilot.": "实用的订货试点。",
+
+
+
+  "Close dialog": "关闭对话框",
+
+
+
+  "Import a report bundle together. Headers can move, and blank leading rows are okay. CSV or multi-sheet XLSX, up to 5 MB each.": "请一起导入整组报表。支持列顺序变化和开头空行。可使用 CSV、多工作表 XLSX 或可选中文本 PDF；扫描版 PDF 暂不支持。每份不超过 5 MB。",
+
+
+
+  "Reorder report": "补货报表",
+
+
+
+  "Other-store reference": "其他门店参考报表",
+
+
+
+  "Current prices": "当前价格",
+
+
+
+  "Future / LTO prices": "未来价格 / 限时优惠",
+
+
+
+  "Inventory, 2wk + 3mo sales, case pack": "库存、两周及三个月销量、每箱单位数",
+
+
+
+  "Inventory + 2wk sales, donor case pack": "库存、两周销量、调出门店每箱单位数",
+
+
+
+  "Regular price, optional active LTO": "常规价格及可选的当前限时优惠",
+
+
+
+  "LTO price and report promotion dates": "优惠价格及报表提供的促销日期",
+
+
+
+  "Choose CSV or XLSX": "选择 CSV 或 XLSX",
+
+
+
+  "Minimum header guide": "最低表头要求",
+
+
+
+  "Product ID, Store, Inventory, 2 Week Sales, Report Date. Quantities also need 3 Month Sales, On Order, Units Per Case, Minimum Cases and Case Increment. Price reports need Product ID, Regular Price and Report Date. Historical sales need Sales Date, Product ID, Store and Units Sold; blank sales are not treated as zero.": "需要 Product ID（商品编号）、Store（门店）、Inventory（库存）、2 Week Sales（两周销量）、Report Date（报表日期）。数量计算还需要三个月销量、在途库存、每箱单位数、最小箱数和箱数增量。价格报表需要商品编号、常规价格和报表日期。历史销量需要 Sales Date（销售日期）、Product ID（商品编号）、Store（门店）和 Units Sold（销量）；空白销量不会被当作零。",
+
+
+
+  "Loaded sources": "已加载的数据来源",
+
+
+
+  "rows": "行",
+
+
+
+  "Load synthetic demo": "加载模拟演示",
+
+
+
+  "Validate & import": "验证并导入",
+
+
+
+  "Imports replace the active bundle and clear previous drafts. Validation failure preserves it.": "导入会替换当前报表并清空旧草稿。验证失败时保留现有数据。",
+
+
+
+  "These are proposed pilot rules, not confirmed customer policy. A rule change creates new evidence IDs; review draft decisions again.": "这些是拟定的试点规则，尚未确认为客户政策。规则变化会生成新的计算依据编号，请重新审核决策草稿。",
+
+
+
+  "Coverage days": "库存覆盖天数",
+
+
+
+  "Supplier lead days": "供应商交货天数",
+
+
+
+  "Safety days": "安全库存天数",
+
+
+
+  "Two-week sales weight": "两周销量权重",
+
+
+
+  "LTO demand uplift": "优惠需求提升系数",
+
+
+
+  "Maximum report age (days)": "报表最大时效（天）",
+
+
+
+  "Additional stock coverage after lead time": "交货期之后的额外库存覆盖天数",
+
+
+
+  "Lead time is added to the target": "目标库存包含交货期需求",
+
+
+
+  "Safety stock expressed in demand days": "以需求天数表示安全库存",
+
+
+
+  "Remaining weight uses 3mo sales / 90 days": "剩余权重使用三个月销量 / 90 天",
+
+
+
+  "Proposed scenario multiplier, not a forecast": "拟定的情景系数，并非预测",
+
+
+
+  "Older critical records withhold quantities": "关键记录过期时不提供数量",
+
+
+
+  "Retail multipack sizes do not establish wholesale units per case. Missing pack / MOQ / sales / transit data withholds precise quantities. Donors retain the same lead + coverage + safety reserve; their inbound stock is excluded.": "零售多件装规格不能确定批发每箱单位数。包装、最小订货量、销量或在途数据缺失时不提供精确数量。调出门店保留相同的交货期、覆盖期和安全库存；不计其在途库存。",
+
+
+
+  "Restore proposed defaults": "恢复拟定默认值",
+
+
+
+  "Return to workspace": "返回工作台",
+
+
+
+  "Remove the active reports and draft decisions from this workspace. Uploaded source files on your computer are untouched.": "清除此工作台中的当前报表和决策草稿，不会修改电脑上的原始文件。",
+
+
+
+  "Keep workspace": "保留工作台",
+
+
+
+  "Workspace reset.": "工作台已重置。",
+
+
+
+  "Reset reports & drafts": "重置报表与草稿",
+
+
+
+  "Start with the synthetic demo or upload reports for your stores, then review each product.": "先体验模拟演示，或上传您门店的报表，然后逐项审核商品。",
+
+
+
+  "Choose a store included in the loaded reports.": "请选择已载入报表中包含的门店。",
+
+
+
+  "Inspect suggested cases and the demand, shortage and rounding steps.": "检查建议箱数，以及需求、缺口和取整过程。",
+
+
+
+  "Check other stores and donor reserves before proposing a transfer.": "提出调拨前，检查其他门店的库存及预留量。",
+
+
+
+  "Use separate regular and LTO lists. Unconfirmed dates never become a confirmed promotion schedule.": "常规补货与限时优惠使用独立清单。未确认日期不会被当作已确认促销安排。",
+
+
+
+  "Ask the live Badlands Agent after Badlands credential and inference approval. The offline rule demo is separately labelled.": "Badlands 身份验证通过后可使用已获准的在线 Badlands 分析。离线规则演示会单独标注。",
+
+
+
+  "Save human-reviewed draft decisions, then export the CSV for a final supplier-system check.": "保存人工审核的决策草稿，再导出 CSV，在供应商系统中作最终检查。",
+
+
+
+  "Local, single-user POC. No supplier connection, real orders or public deployment. Every demo product and price is synthetic. Customer report validation and operational rules remain discovery dependencies.": "本地单用户概念验证。无供应商连接、真实订单或公开部署。演示商品及价格均为模拟数据。仍需验证客户报表并确认业务规则。",
+
+
+
+  "Product scope, schemas & delivery documentation": "产品范围、数据结构与交付文档",
+
+
+
+  "On-hand only, after donor reserve; no automatic allocation.": "仅计算扣除预留量后的现货；不自动分配。",
+
+
+
+  "Missing, stale or incompatible reference data; transfer withheld.": "参考数据缺失、过期或不兼容，暂不提供调拨数量。",
+
+
+
+  "Inventory report is stale or future-dated.": "库存报表已过期或日期在未来。",
+
+
+
+  "Current price missing, stale or future-dated.": "当前价格缺失、过期或日期在未来。",
+
+
+
+  "Promotion dates unconfirmed; precise promotional quantity withheld.": "促销日期未确认，暂不提供精确促销数量。",
+
+
+
+  "Promotion has ended.": "促销已结束。",
+
+
+
+  "Promotional price report stale or future-dated.": "促销价格报表已过期或日期在未来。",
+
+
+
+  "Enough on-hand stock until the dated future offer plus lead and safety; review before buying.": "现货足以覆盖未来优惠开始前及交货期、安全库存需求；采购前请审核。",
+
+
+
+  "Demand rate unavailable.": "无法计算日均需求。",
+
+
+
+  "Target unavailable: confirmed dates or sales are missing.": "缺少确认日期或销量，无法计算目标库存。",
+
+
+
+  "Net shortage unavailable.": "无法计算净缺口。",
+
+
+
+  "Cases withheld until blocking data issues are resolved.": "请先解决关键数据问题，再计算箱数。",
+
+
+
+  "Dates unconfirmed - review required": "日期未确认，需要审核",
+
+
+
+  "Regular coverage": "常规库存覆盖",
+
+
+
+  "Local host required.": "仅允许本机访问。",
+
+
+
+  "Session expired; reload the page.": "会话已失效，请刷新页面。",
+
+
+
+  "Wait for the analysis to finish.": "请等待分析完成。",
+
+
+
+  "Load reports first.": "请先加载报表。",
+
+
+
+  "Calculation changed; reopen the row.": "计算已变化，请重新打开商品。",
+
+
+
+  "Future offer is planning only; wait until its reported start date before using that price.": "未来优惠仅供规划；需等到报表标明的开始日期才能使用该价格。",
+
+
+
+  "This SKU already has an actionable decision in the other list. Consolidate the draft to avoid double ordering.": "此 SKU 在另一清单已有采购或调拨决策，请合并草稿以避免重复订货。",
+
+
+
+  "Resolve critical data before saving a purchase or transfer.": "请先解决关键数据问题，再保存采购或调拨。",
+
+
+
+  "Wait and no-action decisions must use zero cases.": "暂缓或无需操作时，箱数必须为零。",
+
+
+
+  "Choose a positive quantity.": "请填写大于零的数量。",
+
+
+
+  "Purchase quantity must meet MOQ and case increment.": "采购数量必须满足最小订货量和箱数增量。",
+
+
+
+  "Transfer exceeds donor reserve or reference data is unavailable.": "调拨量超过调出门店可用库存，或参考数据不可用。",
+
+
+
+  "Add a reason for an override.": "请填写修改建议的原因。",
+
+
+
+  "Load reports before requesting analysis.": "请求分析前请先加载报表。",
+
+
+
+  "An analysis is already running.": "已有分析正在运行。",
+
+
+
+  "Dataset changed during analysis; run again.": "分析期间数据已变化，请重新分析。",
+
+
+
+  "Unknown API route.": "未知 API 路径。",
+
+
+
+  "Unknown report type.": "未知报表类型。",
+
+
+
+  "Use CSV or XLSX files.": "请使用 CSV、XLSX 或可选中文本 PDF 文件。",
+
+
+
+  "Use CSV, XLS, XLSX, XLSB, ODS or selectable-text PDF files.": "请使用 CSV、XLS、XLSX、XLSB、ODS 或可选中文本 PDF 文件。",
+
+
+
+  "Could not read this PDF. Check that it is a valid, unprotected document.": "无法读取此 PDF。请确认文件有效且未受密码保护。",
+
+
+
+  "PDF exceeds the 200-page limit.": "PDF 超过 200 页限制。",
+
+
+
+  "PDF contains too much selectable text to import.": "PDF 可选中文本过多，无法导入。",
+
+
+
+  "PDF contains too many text items to import.": "PDF 文本元素过多，无法导入。",
+
+
+
+  "PDF table has duplicate columns in its header.": "PDF 表格标题中有重复列，无法明确识别。",
+
+
+
+  "PDF table has inconsistent columns between pages.": "PDF 各页表格列不一致。请拆分 PDF 或统一各页表头后重新导入。",
+
+
+
+  "PDF contains a product row with an invalid Product ID.": "PDF 商品记录中的 Product ID（商品编号）无效。",
+
+
+
+  "PDF contains a product row without a Product ID.": "PDF 商品记录缺少 Product ID（商品编号）。",
+
+
+
+  "PDF table header not found. Required: Product ID / SKU and Report Date.": "未找到 PDF 表格标题。必须包含 Product ID / SKU（商品编号）和 Report Date（报表日期）。",
+
+
+
+  "PDF table header not found. Required: Product ID / SKU and Report Date. Scanned PDFs may need OCR; OCR is not supported yet.": "未找到 PDF 表格标题。必须包含 Product ID / SKU（商品编号）和 Report Date（报表日期）。扫描版可能需要 OCR，目前暂不支持。",
+
+
+
+  "PDF table contains no selectable product rows.": "PDF 表格中没有可选中的商品记录。扫描版 PDF 暂不支持。",
+
+
+
+  "This PDF has no selectable text. Scanned/image PDFs need OCR and are not supported yet.": "此 PDF 中没有可选中文本。扫描版/图像版 PDF 需要 OCR，目前暂不支持。",
+
+
+
+  "File exceeds the 5 MB limit.": "文件超过 5 MB 限制。",
+
+
+
+  "Select a worksheet before parsing this workbook.": "请先选择要解析的工作表。",
+
+
+
+  "Use a workbook with one to twenty report sheets.": "请使用含 1 至 20 张报表工作表的文件。",
+
+
+
+  "Hidden worksheets are unsupported; unhide or remove them.": "暂不支持隐藏工作表，请先取消隐藏或移除。",
+
+
+
+  "Workbook contains no non-empty report sheets.": "工作簿中没有非空报表工作表。",
+
+
+
+  "Report bundle exceeds 100,000 records.": "报表组合超过 100,000 条记录。",
+
+
+
+  "Formula cells are unsupported; export values only.": "不支持公式单元格，请仅导出数值。",
+
+
+
+  "Complex cells are unsupported; export plain values.": "不支持复杂单元格，请导出普通值。",
+
+
+
+  "Header not found in the first 21 rows. Required: Product ID / SKU and Report Date.": "前 21 行未找到表头。必须包含 Product ID / SKU（商品编号）和 Report Date（报表日期）。",
+
+
+
+  "Choose a header row within the first 21 rows.": "请从前 21 行中选择表头行。",
+
+
+
+  "Unknown canonical field in column mapping.": "列映射包含未知字段。",
+
+
+
+  "Column mapping points outside the selected header row.": "列映射超出所选表头的范围。",
+
+
+
+  "Each source column can map to only one field.": "每个源列只能映射到一个字段。",
+
+
+
+  "Mapped columns must have a non-empty header.": "映射的源列必须有非空表头。",
+
+
+
+  "Ambiguous duplicate columns in header.": "表头中存在重复列，无法明确识别。",
+
+
+
+  "Report exceeds 100,000 records.": "报表超过 100,000 条记录。",
+
+
+
+  "Report contains no product records.": "报表中没有商品记录。",
+
+
+
+  "Choose between one and eight reports.": "请选择 1 至 8 份报表。",
+
+
+
+  "No inventory report: upload Reorder and reference reports together for quantities.": "缺少库存报表；请同时上传补货及参考报表以计算数量。",
+
+
+
+  "Offline rule demo: review data issues first, then compare the calculated purchase and transfer candidates.": "离线规则演示：先检查数据问题，再比较计算得出的采购和调拨候选商品。",
+
+
+
+  "This response is generated by deterministic rules. It is not a live Badlands Agent response.": "此回复由确定性规则生成，并非在线 Badlands 智能体回复。",
+
+
+
+  "All decisions remain human-reviewed drafts.": "所有决策均为需要人工审核的草稿。",
+
+
+
+  "No rows to analyze.": "没有可分析的记录。",
+
+
+
+  "AGENT_DISABLED: live Badlands via Badlands is disabled for this process. Identify the approved credential and verified model before enabling it. Offline demo is available separately.": "AGENT_DISABLED：当前进程未启用 Badlands 在线 Badlands。请先解决身份验证并确认可用模型。离线演示可单独使用。",
+
+
+
+  "AGENT_AUTH: BADLANDS_API_KEY is missing from this project process. No credentials are created or auto-loaded.": "AGENT_AUTH：项目进程中缺少 BADLANDS_API_KEY。应用不会创建或自动加载凭据。",
+
+
+
+  "AGENT_MODEL: choose a verified Badlands model ID after the approved /v1/models discovery. No paid model is selected automatically.": "AGENT_MODEL：请在获准的 /v1/models 查询成功后选择已验证的 Badlands 模型编号。不会自动选择付费模型。",
+
+
+
+  "DATA_APPROVAL_REQUIRED: live Badlands is limited to the synthetic demo in this POC. Approve the real-data processing policy before enabling customer uploads.": "DATA_APPROVAL_REQUIRED：此试点的在线 Badlands 仅支持模拟演示数据。处理客户数据前需要批准数据处理政策。",
+
+
+
+  "AGENT_SESSION: start a new analysis for this dataset and store.": "AGENT_SESSION：请为当前数据和门店开始新的分析。",
+
+
+
+  "AGENT_BOUNDARY: unexpected tool access; result rejected.": "AGENT_BOUNDARY：发现非预期工具访问，已拒绝结果。",
+
+
+
+  "AGENT_TOOL: calculation tool failed or an unexpected tool was used.": "AGENT_TOOL：计算工具失败或使用了非预期工具。",
+
+
+
+  "AGENT_RUNTIME: streaming ended without a terminal completed event.": "AGENT_RUNTIME：流式响应结束，但未收到完成事件。",
+
+
+
+  "AGENT_TOOL: no calculation call was observed.": "AGENT_TOOL：未观察到计算工具调用。",
+
+
+
+  "AGENT_VALIDATION: recommendation disagrees with calculation evidence or lacks a tool citation.": "AGENT_VALIDATION：建议与计算依据不一致或缺少工具引用。",
+
+
+
+  "AGENT_TIMEOUT: live Badlands exceeded 90 seconds; retry with a narrower question. No offline fallback was run.": "AGENT_TIMEOUT：在线 Badlands 超过 90 秒，请缩小问题范围后重试。未自动切换到离线模式。",
+
+
+
+  "AGENT_AUTH: Badlands rejected authentication or the selected model is unauthorized. This app does not create credentials.": "AGENT_AUTH：Badlands 拒绝身份验证或未授权所选模型。应用不会创建凭据。",
+
+
+
+  "Beer": "啤酒",
+
+
+
+  "Wine": "葡萄酒",
+
+
+
+  "Spirits": "烈酒",
+
+
+
+  "RTD": "即饮酒",
+
+
+
+  "Unclassified": "未分类",
+
+
+
+  "coverage": "库存覆盖天数",
+
+
+
+  "lead": "供应商交货天数",
+
+
+
+  "safety": "安全库存天数",
+
+
+
+  "recentWeight": "两周销量权重",
+
+
+
+  "uplift": "优惠需求提升系数",
+
+
+
+  "maxAge": "报表最大时效",
+
+
+
+  "Add CSV/TSV, XLS/XLSX/XLSB/ODS workbooks, PDF reports, or scanned PNG/JPEG images in any order. We detect common delimited-text separators, check each worksheet's columns and records, identify report types and tell you what is missing before importing. Scans use local OCR and require your review.": "CSV/TSV、XLS/XLSX/XLSB/ODS 工作簿、PDF 报表或扫描版 PNG/JPEG 图片均可一起添加，无需排序。我们会识别常见文本分隔符，在本机逐工作表检查列名和数据、识别报表类型，并在导入前告知缺少哪些资料。扫描件将在本机进行 OCR 识别，识别结果需由您核对。",
+
+
+
+  "Dated sales rows were recognized from their columns.": "根据表格列识别为带日期的历史销量记录。",
+
+
+
+  "Historical sales": "历史销量",
+
+
+
+  "Optional event calendars use Store, Calendar Available From, Coverage From, Coverage To, Coverage Complete, Event Date and Event Type. Each snapshot must declare complete coverage; do not backdate its availability. Blank event fields declare a covered date range with no event.": "可选活动日历使用 Store、Calendar Available From、Coverage From、Coverage To、Coverage Complete、Event Date 和 Event Type 字段。每个快照都必须声明覆盖完整；请勿将可用日期回填到更早时间。活动字段留空表示该日期范围已覆盖且没有活动。",
+
+
+
+  "Store event calendar": "门店活动日历",
+
+
+
+  "Loaded event calendar declarations": "已加载活动日历声明",
+
+
+
+  "Coverage dates must be complete and each snapshot availability date must reflect when it was actually known. Uncovered dates remain unknown.": "覆盖日期必须完整；每个快照可用日期必须反映信息实际已知的时间。未覆盖日期保持未知。",
+
+
+
+  "Calendar rows with known coverage": "日历覆盖已知的评分行",
+
+
+
+  "Unknown calendar rows": "日历覆盖未知的评分行",
+
+
+
+  "Status": "状态",
+
+
+
+  "outer windows": "外层窗口",
+
+
+
+  "Calendar model MAE": "活动日历模型 MAE",
+
+
+
+  "Calendar model WAPE": "活动日历模型 WAPE",
+
+
+
+  "Pooled LightGBM + store event calendar": "合并 LightGBM + 门店活动日历",
+
+
+
+  "Historical sales summary": "历史销量摘要",
+
+
+
+  "Seasonal cycle": "季节周期",
+
+
+
+  "Weekly (7 days)": "每周（7 天）",
+
+
+
+  "Annual (365 days)": "每年（365 天）",
+
+
+
+  "Automatic mode compares weekly and annual cycles on common origins. It needs two complete clean years and enough untouched outer windows; each outer fold freezes its own selected cycle, and the order proposal uses the final selected cycle.": "自动模式在相同起点上比较每周和年度周期。它需要两个完整、干净的年度历史和足够的未触碰外层窗口；每个外层窗口都会固定其所选周期，订货建议使用最终选出的周期。",
+  "Annual seasonal-naive forecasts align on calendar dates. For a Feb 29 target without a prior-year Feb 29, the forecast averages prior-year Feb 28 and Mar 1. Annual ETS still uses a fixed 365-day index.": "年度季节性朴素预测会按日历日期对齐。如果目标日为 2 月 29 日，而前一年没有 2 月 29 日，则使用前一年 2 月 28 日和 3 月 1 日的平均值。年度 ETS 仍使用固定的 365 天索引。",
+
+  "Automatic (weekly or annual)": "自动（每周或年度）",
+
+  "Selected seasonal cycle": "选定的季节周期",
+
+
+
+  "Run rolling-origin backtest": "运行滚动起点评估",
+  "The selected store exceeds forecast limits of 4,000 product series or 1,500,000 dated sales rows. Narrow the forecast scope and retry.": "所选门店的预测范围超出限制：最多 4,000 个商品序列或 1,500,000 条带日期的销售记录。请缩小预测范围后重试。",
+  "Forecast exceeded its 60-second time limit. Narrow the history or series and retry.": "预测超过 60 秒时限。请缩小历史数据或商品范围后重试。",
+
+
+
+  "Forecast order horizon": "预测订货周期",
+
+
+
+  "days (lead, coverage and safety).": "天（交货期、覆盖期和安全期）。",
+
+
+
+  "Candidate validation results": "候选模型验证结果",
+
+
+
+  "Proposals require clean history, a same-horizon backtest, fresh inventory and human review. A minimum backtest is not proof of accuracy; forecast calculations are not supplier orders.": "建议数量要求历史记录完整、按相同周期完成回测、库存数据未过期，并由人工复核。达到最低回测条件不代表准确性已获证明；预测计算不是供应商订单。",
+
+
+
+  "The final model is selected only from inner folds. Outer evaluation tests that selection procedure on later untouched windows and checks it against both baselines. Candidate rows are screening scores; proposal MAE and bias are inner-fold selection metrics. Weekly forecasts need eight outer windows; annual forecasts need enough windows to span a year.": "最终模型只根据内层区间选择。外层评估在之后未参与选择的区间检验整个选模流程，并将其与两种基线比较。候选模型行显示筛选分数；订货建议中的 MAE 和偏差是内层选模指标。每周预测至少需要八个外层区间；年度预测需要足够区间覆盖一年。",
+
+
+
+  "Nested ETS-family evaluation": "嵌套 ETS 模型族评估",
+  "The fixed ETS settings are scored on common inner folds and are eligible for nested order-model selection. This separate family evaluation selects an ETS setting using only earlier inner folds, then compares it with paired baselines on the untouched outer windows. Any ETS order proposal must still pass the same outer accuracy and bias gates.": "固定的 ETS 参数组使用相同的内层滚动窗口评分，并可参与嵌套订货模型选择。此独立模型族评估仅根据较早的内层窗口选择 ETS 参数组，再在未触碰的外层窗口上与配对基线比较。任何 ETS 订货建议仍须通过相同的外层准确度和偏差门槛。",
+
+  "Each outer window selects one of the fixed ETS settings using only earlier inner folds, then scores it on the untouched outer window. Baselines use the same outer windows. This diagnostic never selects an order model.": "每个外层窗口只使用更早的内层区间，从固定 ETS 参数中选择一个，再在未触碰的外层窗口评分。基准使用相同外层窗口。本诊断绝不会选择订货模型。",
+
+  "Outer windows": "外层窗口",
+
+  "ETS settings selected": "选中的 ETS 参数",
+
+  "Nested ETS horizon MAE": "嵌套 ETS 周期 MAE",
+
+  "Nested ETS horizon bias": "嵌套 ETS 周期偏差",
+
+  "Paired run-rate baseline MAE": "配对均值基准 MAE",
+
+  "Paired seasonal-naive baseline MAE": "配对季节朴素基准 MAE",
+
+  "Historical sales feed the rolling-origin validation and conditional order proposals below. Missing dates are not zero sales.": "历史销量用于下方滚动起点评估和条件式订货建议。缺失日期不代表零销量。",
+
+
+
+  "Horizon MAE (units/order window)": "订货周期 MAE（件 / 周期）",
+
+
+
+  "Horizon bias (units/order window)": "订货周期偏差（件 / 周期）",
+
+
+
+  "Inner-fold selection origins": "内层选模有效区间数",
+
+
+
+  "Inner-fold selection horizon MAE (units/order window)": "内层选模订货周期 MAE（件 / 周期）",
+
+
+
+  "Inner-fold selection horizon bias (units/order window)": "内层选模订货周期偏差（件 / 周期）",
+
+
+
+  "Outer selection origins": "外层模型选择起点数",
+
+
+
+  "Outer selection horizon MAE": "外层选择周期 MAE",
+
+
+
+  "Outer selection horizon bias": "外层选择周期偏差",
+
+
+
+  "Forecast-based order proposals": "按预测生成的订货建议",
+
+
+
+  "Suggested cases subtract on-hand and in-transit units, then apply the recorded case pack, MOQ and increment. Review every proposal before use.": "建议箱数先扣除现有库存和在途数量，再按记录的每箱数量、最低订货量和增量取整。使用前请逐项复核。",
+
+
+
+  "Forecast status": "预测状态",
+
+
+
+  "Selected model": "选用模型",
+
+
+
+  "Forecast demand (units)": "预测需求（件）",
+
+
+
+  "Shortage units": "缺口件数",
+
+
+
+  "Case pack (units)": "每箱件数",
+
+
+
+  "MOQ (cases)": "最低订货箱数",
+
+
+
+  "Case increment": "订货箱数增量",
+
+
+
+  "Order cases": "建议箱数",
+
+
+
+  "Reason / evidence": "原因 / 依据",
+
+
+
+  "withheld": "暂不提供数量",
+
+
+
+  "Ready for human review": "待人工复核",
+
+  "Optional high-demand scenario (empirical P80)": "可选高需求情景（经验 P80）",
+
+  "Optional event-calendar order scenario": "可选节日日历订货情景",
+
+  "This scenario uses earlier out-of-fold errors for matching store event types. It is gated by later event-day holdouts and does not change base cases.": "此情景使用本店相同事件类型的较早折外预测误差，并须通过后续事件日留出验证；它不会改变基础订货箱数。",
+
+  "Added event demand (units)": "事件带来的额外需求（件）",
+
+  "Event types:": "事件类型：",
+
+  "Event days:": "事件天数：",
+
+  "Event calibration": "事件校准",
+
+  "Event holdout": "事件留出验证",
+
+  "origins": "预测起点",
+
+  "Event scenario withheld.": "事件情景暂不提供。",
+
+  "No clean event-day forecast residuals are available for calibration.": "没有可用于校准的清洁事件日预测残差。",
+
+  "Event-day calibration exceeded its 250,000-row resource limit.": "事件日校准数据超过 250,000 行资源上限。",
+
+  "Sales history includes forecast origins after the current planning date.": "销售历史包含晚于当前订货日期的预测起点。",
+
+  "No event type passed the calibration and holdout gates.": "没有事件类型通过校准与留出验证门槛。",
+
+  "The event calendar origin does not match the current order horizon.": "事件日历预测起点与当前订货周期不匹配。",
+
+  "Event calendar coverage is unknown for a date in the order horizon.": "订货周期内至少一天的事件日历覆盖情况未知。",
+
+  "Multiple event types overlap on one forecast date; their combined effect is unvalidated.": "同一预测日期有多个事件类型重叠，其合并影响尚未验证。",
+
+  "The event type has insufficient earlier support or failed its untouched holdout gate.": "该事件类型的历史样本不足，或未通过未触碰留出期验证。",
+
+  "No known event date falls inside the order horizon.": "订货周期内没有已知事件日期。",
+
+  "The event scenario projects a shortage before a new order can arrive; expedite or transfer first.": "事件情景显示新订单到货前可能缺货，请先考虑加急或调拨。",
+
+  "Insufficient earlier event support for a current forecast.": "当前预测缺少足够的较早事件样本。",
+
+  "Insufficient untouched event-day holdout support.": "未触碰事件日留出样本不足。",
+
+  "Event holdout metrics are unavailable because actual demand is zero.": "事件留出期实际需求为零，无法计算误差指标。",
+
+  "The event scenario did not improve event-day holdout WAPE.": "事件情景未改善事件日留出期 WAPE。",
+
+  "The event scenario failed the 25% baseline event-day WAPE bias guard.": "事件情景未通过基准事件日 WAPE 的 25% 偏差门槛。",
+
+  "This pooled empirical scenario uses completed past horizons; it is not a service-level guarantee and does not change base cases.": "此经验情景汇总已完成的历史预测窗口，不构成服务水平保证，也不会改变基础订货数量。",
+
+  "Scenario order:": "情景订货量：",
+
+  "Scenario demand (units)": "情景需求（件）",
+
+  "Added demand margin (units)": "额外需求缓冲（件）",
+
+  "Calibration support": "校准样本",
+
+  "calibration origins": "校准预测起点",
+
+  "calibration windows": "校准预测窗口",
+
+  "Held-out capture": "留出期覆盖率",
+
+  "Scenario withheld.": "情景暂不提供。",
+
+  "A current origin-local 56-day clean-history velocity tier is unavailable.": "缺少当前预测起点本店该商品过去 56 天的完整清洁历史，无法确定销量速度分层。",
+
+  "The selected model and current velocity tier lack minimum prequential calibration and holdout support.": "所选模型及当前销量速度分层未达到预序贯校准和留出评估的最低样本要求。",
+
+  "The scenario failed its 70% minimum historical holdout capture screen.": "该情景未达到历史留出期至少 70% 的覆盖筛查标准。",
+
+  "Historical calibration windows overlap, so the residual margin is withheld.": "历史校准窗口存在重叠，因此暂不提供残差缓冲。",
+
+  "Fewer than the required 30 complete, earlier horizon residual windows are available.": "可用的完整历史预测窗口少于 30 个，因此暂不提供情景。",
+
+  "The base order proposal is withheld; the paired scenario is unavailable.": "基础订货建议已暂缓，因此配对情景也暂不可用。",
+
+  "Historical calibration evidence is unavailable for this optional scenario.": "缺少该可选情景所需的历史校准依据。",
+
+  "The high-demand scenario projects a shortage before an order can arrive; expedite or transfer first.": "高需求情景显示新订单到货前可能缺货，请先考虑加急或调拨。",
+
+  "The base forecast is zero, so a seasonal allocation for the positive residual margin is unavailable.": "基础预测为零，无法按季节分布分配正向残差缓冲，因此暂不提供情景。",
+
+
+
+  "No order quantity is suggested.": "当前不提供建议订货数量。",
+
+
+
+  "Human review required before saving a draft.": "保存决策草稿前必须由人工复核。",
+
+
+
+  "Withheld rows have no suggested order quantity. Their full reason appears beside the status and in the final evidence column. These are conditional review proposals, not supplier orders.": "暂不提供数量的行不会生成订货建议，完整原因会显示在状态旁及最右侧依据列。这些只是有条件的复核建议，并非供应商订单。",
+
+
+
+  "Horizontal scroll progress": "横向滚动进度",
+
+
+
+  "Previous column": "上一列",
+
+
+
+  "Next column": "下一列",
+
+
+
+  "Scroll horizontally to view every column; SKU stays pinned.": "可横向滚动查看全部列；SKU 列保持固定。",
+
+
+
+  "Use the previous and next column buttons or scroll horizontally; SKU stays pinned.": "使用上一列和下一列按钮或横向滚动查看；SKU 列保持固定。",
+
+
+
+  "At least three eligible rolling-origin folds are required.": "至少需要三个符合条件的滚动回测区间。",
+
+
+
+  "No candidate has three common folds and bias within 25% of its horizon MAE.": "没有模型同时满足三个共同回测区间和偏差不超过周期 MAE 的 25%。",
+
+
+
+  "History has missing dates, unknown flags, stockout days or promotion days; quantity withheld.": "历史存在缺失日期、未知标记、缺货日或促销日，暂不提供数量。",
+
+
+
+  "Insufficient complete training history for the selected seasonal cycle.": "符合所选季节周期的完整训练历史不足。",
+
+
+
+  "A single matching store/SKU inventory row is required.": "必须存在唯一匹配的门店 / SKU 库存记录。",
+
+
+
+  "On-hand, in-transit, case pack, MOQ and increment are all required.": "现有库存、在途数量、每箱数量、最低订货量和订货增量均为必填。",
+
+
+
+  "shortage units": "短缺件数",
+
+
+
+  "units/case": "件 / 箱",
+
+
+
+  "horizon MAE": "周期 MAE",
+
+
+
+  "bias": "偏差",
+
+
+
+  "days per holdout": "天回测期",
+
+
+
+  "Filter by SKU": "按商品编号筛选",
+  "Forecast result pages": "预测结果分页",
+  "Previous page": "上一页",
+  "Next page": "下一页",
+  "matching SKUs": "个匹配商品",
+
+
+
+  "SKU": "SKU",
+
+
+
+  "Validation status": "验证状态",
+
+
+
+  "no-eligible-model": "没有符合条件的模型",
+
+  "Model": "模型",
+
+
+
+  "Clean origins": "有效起点数",
+
+
+
+  "MAE (units/day)": "MAE（件 / 天）",
+
+
+
+  "RMSE (units/day)": "RMSE（件 / 天）",
+
+
+
+  "Bias (units/day)": "偏差（件 / 天）",
+
+
+
+  "Horizon RMSE (units/order window)": "订货周期 RMSE（件 / 周期）",
+
+
+
+  "Outer selection horizon RMSE": "外层选择周期 RMSE",
+
+
+
+  "Outer run-rate baseline MAE": "外层固定速率基线 MAE",
+
+
+
+  "Outer seasonal-naive baseline MAE": "外层季节朴素基线 MAE",
+
+
+
+  "Missing dates": "缺失日期数",
+
+
+
+  "Unknown flag days": "标记未知天数",
+
+
+
+  "Stockout days": "缺货天数",
+
+
+
+  "Promotion days": "促销天数",
+
+
+
+  "run-rate-28": "28 天平均速率",
+
+
+
+  "seasonal-naive": "季节性朴素法",
+
+
+
+  "ADIDA": "ADIDA（仅供诊断）",
+
+
+
+  "ADIDA (diagnostic only)": "ADIDA（仅供诊断）",
+
+
+
+  "IMAPA (maximum aggregation 56 days)": "IMAPA（最多聚合 56 天）",
+
+
+
+  "Equal-weight forecast family blend": "模型家族等权组合",
+
+
+
+  "SBA": "SBA 间歇需求法",
+
+
+
+  "SBA-0.05": "SBA 间歇需求法（α=0.05）",
+
+
+
+  "SBA-0.2": "SBA 间歇需求法（α=0.2）",
+
+
+
+  "TSB": "TSB 需求概率法",
+
+
+
+  "TSB-a05-b05": "TSB（需求量α=0.05，发生概率β=0.05）",
+
+
+
+  "TSB-a05-b10": "TSB（需求量α=0.05，发生概率β=0.1）",
+
+
+
+  "TSB-a05-b20": "TSB（需求量α=0.05，发生概率β=0.2）",
+
+
+
+  "TSB-a10-b05": "TSB（需求量α=0.1，发生概率β=0.05）",
+
+
+
+  "TSB-a10-b20": "TSB（需求量α=0.1，发生概率β=0.2）",
+
+
+
+  "TSB-a20-b05": "TSB（需求量α=0.2，发生概率β=0.05）",
+
+
+
+  "TSB-a20-b10": "TSB（需求量α=0.2，发生概率β=0.1）",
+
+
+
+  "TSB-a20-b20": "TSB（需求量α=0.2，发生概率β=0.2）",
+
+
+
+  "weekday-TSB-a05-b05": "按星期季节性 TSB（α=0.05，β=0.05）",
+
+
+
+  "weekday-TSB-a10-b10": "按星期季节性 TSB（α=0.1，β=0.1）",
+
+
+
+  "weekday-TSB-a20-b20": "按星期季节性 TSB（α=0.2，β=0.2）",
+
+
+
+  "scored": "已完成评分",
+
+
+
+  "insufficient-clean-history": "连续且标记完整的历史不足",
+
+
+
+  "insufficient-origins": "符合条件的时间窗口不足",
+
+
+
+  "too-few-origins": "评分用回测起点不足",
+
+
+
+  "not-enough-events": "正销量事件不足",
+
+
+
+  "dated observations": "条日期记录",
+
+
+
+  "dated observation": "条日期记录",
+
+
+
+  "store / SKU series": "组门店 / 商品序列",
+
+
+
+  "stores": "家门店",
+
+
+
+  "store": "家门店",
+
+
+
+  "units sold": "件销量",
+
+
+
+  "stockout-flagged days": "条标记缺货记录",
+
+
+
+  "stockout-flagged day": "条标记缺货记录",
+
+
+
+  "Store / product": "门店 / 商品",
+
+
+
+  "Observed date range": "观测日期范围",
+
+
+
+  "Rows": "记录数",
+
+
+
+  "Units": "销量",
+
+
+
+  "Units per recorded date": "每个有记录日期的销量",
+
+
+
+  "Stockout flags": "缺货标记（已缺货 / 已知）",
+
+
+
+  "Promotion flags": "促销标记（促销中 / 已知）",
+
+
+
+  "Showing the 50 highest-volume store / SKU series.": "仅显示销量最高的 50 组门店 / 商品序列。",
+
+
+
+  "View store / SKU details": "查看门店 / 商品明细",
+
+
+
+  "Scroll horizontally to view every column.": "横向滚动可查看全部列。",
+
+
+
+  "Dates:": "日期格式：",
+
+
+
+  "Drop your reports here, all together.": "把所有报表一起拖到这里",
+
+
+
+  "Or choose files. We identify each report and check its format.": "也可以点击选择多个文件。我们会逐一识别类型、检查格式。",
+
+
+  "CSV/TSV, multi-sheet XLS/XLSX/XLSB/ODS, PDF, or single-page PNG/JPEG scan · 5 MB per file · 20 files / 20 MB total": "CSV/TSV、多工作表 XLS/XLSX/XLSB/ODS、PDF 或单页 PNG/JPEG 扫描件 · 每个文件最多 5 MB · 最多 20 个文件 / 共 20 MB",
+
+  "Upload report files": "上传报表文件",
+
+
+
+  "Backtest identity, date range or order horizon does not match the supplied history.": "回测门店、商品、日期范围或订货周期与所提供的历史记录不匹配。",
+
+
+
+  "Outer evaluation metrics are incomplete or inconsistent with the scored horizon windows.": "外层评估指标不完整，或与评分的预测窗口数不一致。",
+
+
+
+  "The outer model-selection evaluation failed the 25% horizon-bias guard.": "外层模型选择评估未通过 25% 预测周期偏差限制。",
+
+
+
+  "The outer model-selection evaluation did not beat both same-window ordering baselines.": "外层模型选择评估未能同时优于同窗口的两种订货基线。",
+
+
+
+  "Use CSV, TSV, XLS, XLSX, XLSB, ODS or selectable-text PDF files.": "请使用 CSV、TSV、XLS、XLSX、XLSB、ODS 或可选中文本 PDF 文件。",
+
+
+
+  "Checking report formats…": "正在识别和检查报表…",
+
+
+
+  "File check complete": "文件检查完成",
+
+
+
+  "Checked locally; files stay on this computer.": "在本机检查，文件不会发送到外部服务。",
+
+
+
+  "Remove file": "移除文件",
+
+
+
+  "Format verified": "格式已验证",
+
+
+
+  "Confirm report type": "请确认报表类型",
+
+
+
+  "Map report columns": "映射报表列",
+
+
+
+  "Format needs attention": "格式需要修正",
+
+
+
+  "Report type": "报表类型",
+
+
+
+  "Header row": "表头行",
+
+
+
+  "Row": "第",
+
+
+
+  "Choose a report type, then map each field to the matching source column. Required fields must be mapped.": "请选择报表类型，再将字段映射到对应的源列。必填字段必须完成映射。",
+
+
+
+  "Select source column": "选择源列",
+
+
+
+  "Do not map": "不映射",
+
+
+
+  "Mapped values must use the expected sellable-unit quantities and CAD price per sellable unit. Confirm before applying a saved profile.": "映射值必须符合预期的可销售单位数量和每个可销售单位的加元价格。应用已保存模板前请确认。",
+
+
+
+  "Use saved profile": "使用已保存模板",
+
+
+
+  "Saved profile layout differs. Map and review this sheet again.": "已保存模板的版式不匹配。请重新映射并审核此工作表。",
+
+
+
+  "I verified this report uses sellable-unit quantities and CAD per sellable unit.": "我已确认此报表使用可销售单位数量及每个可销售单位的加元价格。",
+
+
+
+  "Profile name": "模板名称",
+
+
+
+  "Save reviewed profile": "保存已审核模板",
+
+
+
+  "Saved mapping profiles could not be read. Their file was preserved and new profiles are disabled.": "无法读取已保存的映射模板。模板文件已保留，已禁用保存新模板。",
+
+
+
+  "Store field": "门店",
+
+
+
+  "Review the header row and map columns before importing.": "导入前请核对表头行并映射各列。",
+
+
+
+  "onHand": "现货库存",
+
+
+
+  "inTransit": "在途库存",
+
+
+
+  "sales14": "两周销量",
+
+
+
+  "sales90": "三个月销量",
+
+
+
+  "casePack": "每箱单位数",
+
+
+
+  "moq": "最小订货箱数",
+
+
+
+  "increment": "箱数增量",
+
+
+
+  "sku": "商品编号",
+
+
+
+  "asOf": "报表日期",
+
+
+
+  "unitsSold": "售出数量",
+
+
+
+  "name": "商品名称",
+
+
+
+  "category": "商品类别",
+
+
+
+  "stockout": "缺货标记",
+
+
+
+  "promotion": "促销标记",
+
+
+
+  "calendarAvailableFrom": "快照可用日期",
+
+
+
+  "coveredStart": "完整覆盖开始日期",
+
+
+
+  "coveredEnd": "完整覆盖结束日期",
+
+
+
+  "coverageComplete": "已确认覆盖完整",
+
+
+
+  "eventDate": "活动日期",
+
+
+
+  "eventType": "活动类型或名称",
+
+
+
+  "Calendar profiles describe store-local event dates and explicitly covered date ranges.": "日历配置文件描述门店本地活动日期及明确声明的完整覆盖范围。",
+
+
+
+  "I verified this calendar's store, snapshot date, coverage dates and event labels.": "我已核对该日历的门店、快照日期、覆盖日期和活动标签。",
+
+
+
+  "The store event calendar model uses only calendar snapshots available at each historical forecast origin. Dates outside a declared complete coverage interval are marked unknown. It is paired on the same scored rows and never changes order proposals.": "门店活动日历模型只使用各历史预测起点当时已可用的日历快照。未明确声明完整覆盖的日期会标记为未知。该模型与基准在相同评分行上配对比较，绝不更改订货建议。",
+
+
+
+  "Calendar coverage ends before it starts.": "日历覆盖结束日期早于开始日期。",
+
+
+
+  "Every calendar row must explicitly confirm complete coverage with true/yes/1.": "每条日历记录都必须用 true/yes/1 明确确认覆盖完整。",
+
+
+
+  "Event date and type must both be filled or both blank.": "活动日期和类型必须同时填写或同时留空。",
+
+
+
+  "Event date falls outside its declared coverage.": "活动日期超出所声明的覆盖范围。",
+
+
+
+  "Invalid event type.": "活动类型无效。",
+
+
+
+  "Duplicate calendar declaration.": "日历声明重复。",
+
+
+
+  "price": "价格",
+
+
+
+  "promo": "促销价格",
+
+
+
+  "start": "开始日期",
+
+
+
+  "end": "结束日期",
+
+
+
+  "Auto-detected": "自动识别",
+
+
+
+  "Choose report type": "请选择报表类型",
+
+
+
+  "Data warnings": "数据提醒",
+
+
+
+  "OCR extracted these scanned tables on this computer. Compare every value with the original file before importing.": "OCR 已在本机识别扫描报表。导入前请将每个值与原文件逐项核对。",
+
+
+
+  "I reviewed all OCR-extracted values against the original files.": "我已对照原文件检查全部 OCR 识别结果。",
+
+
+
+  "Waiting for file check…": "等待检查文件…",
+
+
+
+  "Missing reports": "缺少的报表",
+
+
+
+  "All report types found": "已找到全部报表类型",
+
+
+
+  "You can import available reports. Missing data limits ordering, transfers or LTO suggestions. Add more files to complete this bundle.": "可以先导入已有报表。缺失数据会限制订货、门店调拨或促销建议；继续添加文件即可补全这一批报表。",
+
+
+
+  "Review the file checks, then import this bundle.": "请核对文件检查结果，再导入这一批报表。",
+
+
+
+  "Import available reports": "导入已有报表",
+
+
+
+  "Import checked reports": "导入已检查报表",
+
+
+
+  "Choose between one and twenty reports.": "请选择 1 至 20 个报表文件。",
+
+
+
+  "The report bundle exceeds the 20 MB total limit.": "这一批报表超过了 20 MB 的总大小限制，请减少文件后重试。",
+
+
+  "The report bundle exceeds the 160 MB total limit.": "这一批报表超过了 160 MB 的总大小限制，请减少文件后重试。",
+
+
+  "History reports exceed 1,500,000 records.": "历史销售报表超过 1,500,000 条记录的上限。",
+
+
+  "Non-history reports exceed 250,000 records.": "非历史销售报表超过 250,000 条记录的上限。",
+
+
+
+  "File name exceeds 120 characters. Rename this file and try again.": "文件名超过 120 个字符，请缩短文件名后重试。",
+
+
+
+  "Could not read this Excel file. Export a valid values-only workbook.": "无法读取此 Excel 文件，请重新导出有效的纯数值工作簿。",
+
+
+
+  "Could not read this CSV file. Check its quoting and separators.": "无法读取此 CSV 文件，请检查引号和分隔符。",
+
+
+
+  "Could not read this report.": "无法读取此报表，请检查文件后重试。",
+
+
+
+  "Selected report type does not match the file columns.": "所选报表类型与文件列名不符，请检查文件或重新选择类型。",
+
+
+
+  "File name and report columns disagree. Check the file or confirm its report type.": "文件名提示的报表类型与列名不符，请检查文件或确认它的实际类型。",
+
+
+
+  "Report type confirmed by you; columns and records checked locally.": "已按您确认的类型在本机检查列名和数据。",
+
+
+
+  "Recognized from report columns and the file or worksheet name.": "根据报表列名及文件名或工作表名称识别。",
+
+
+
+  "Single-store inventory with replenishment and case-order columns.": "识别到单门店库存，以及补货和整箱订货所需列。",
+
+
+
+  "Regular prices without promotion columns.": "识别到常规价格，不含促销列。",
+
+
+
+  "All promotions begin after their report snapshot date.": "所有促销开始日期都晚于相应报表日期，识别为未来价格。",
+
+
+
+  "Regular or active prices at the report snapshot date.": "报表日期对应的常规价格或已生效促销，识别为当前价格。",
+
+
+
+  "These inventory columns fit both Reorder and other-store reference reports. Confirm this file's role.": "这些库存列同时适用于补货表和其他门店参考表，请确认此文件的用途。",
+
+
+
+  "These price columns do not distinguish current from future prices. Confirm this file's role.": "这些价格列无法区分当前价格与未来价格，请确认此文件的用途。",
+
+
+
+  "Automatic Badlands diagnosis": "Badlands 自动诊断",
+
+
+
+  "Badlands diagnosis complete": "Badlands 已完成诊断",
+
+
+
+  "Badlands is checking data issues": "Badlands 正在检查数据问题",
+
+
+
+  "Badlands diagnosis queued": "Badlands 诊断已排队",
+
+
+
+  "Agent permission needed": "需要确认智能体权限",
+
+
+
+  "Badlands diagnosis could not complete": "Badlands 未能完成诊断",
+
+
+
+  "Inspected data issues": "已检查数据问题",
+
+
+
+  "Read source records": "已读取源记录",
+
+
+
+  "Recalculated products": "已重新计算商品",
+
+
+
+  "Checked report provenance": "已检查报表来源",
+
+
+
+  "View diagnosis and next steps": "查看诊断原因与下一步",
+
+
+
+  "Inspect product": "查看商品",
+
+
+
+  "The agent reads affected records and reruns calculations to explain the blockers and next steps.": "智能体会读取有问题的商品记录、重跑计算，并解释阻塞原因和下一步处理方式。",
+
+
+
+  "Retry diagnosis": "重试诊断",
+
+
+
+  "Review agent permissions": "查看智能体权限",
+
+
+
+  "Live Badlands · local runtime": "在线 Badlands · 本机 runtime",
+
+
+
+  "Badlands runtime enabled · existing login": "Badlands runtime 已启用 · 使用现有登录",
+
+
+
+  "Badlands runtime disabled for this process": "此应用尚未启用 Badlands runtime",
+
+
+
+  "Agent permissions": "智能体权限",
+
+
+
+  "Read relevant report records, inspect data issues and rerun calculation tools. Return evidence-linked repair guidance.": "允许读取相关报表记录、检查数据问题和重跑计算工具，并返回带计算依据的修复建议。",
+
+
+
+  "Allow uploaded report analysis": "允许分析上传报表",
+
+
+
+  "Allow relevant uploaded inventory and price records to be sent to Badlands's configured model service for diagnosis.": "允许将上传报表中相关的库存和价格记录发送给 OpenRouter @preset/auto 配置的模型服务进行诊断。",
+
+
+
+  "Automatic Badlands diagnosis is disabled for this process.": "此应用尚未启用 Badlands 自动诊断。",
+
+
+
+  "Allow uploaded report analysis before Badlands can inspect these records.": "请先允许分析上传报表，Badlands 才能检查这些记录。",
+
+
+
+  "Diagnostic queue is full. Wait for the current check, then retry.": "诊断队列已满，请等待当前检查完成后重试。",
+
+
+
+  "Badlands diagnosis failed.": "Badlands 诊断失败。",
+
+
+
+  "Diagnostic is no longer available. Reports may have changed.": "此诊断已失效，报表可能已更换。",
+
+
+
+  "AGENT_DISABLED: live Badlands is disabled for this process. Enable the configured runtime before using live analysis. Offline demo is available separately.": "AGENT_DISABLED：此应用尚未启用在线 Badlands。请先启用已配置的 runtime；离线演示可以单独使用。",
+
+
+
+  "AGENT_AUTH: the configured Badlands runtime needs a valid login or authorized model. This app does not create credentials.": "AGENT_AUTH：已配置的 Badlands runtime 需要有效登录或可用模型。",
+
+
+
+  "AGENT_TOOL: diagnostic did not inspect issues and source records.": "AGENT_TOOL：智能体未完成问题清单和源记录检查，诊断结果未被接受。",
+
+
+
+  "AGENT_CANCELLED: diagnostic cancelled because the active reports changed.": "AGENT_CANCELLED：当前报表已更换，诊断已取消。",
+
+
+
+  "Configure agent connection": "配置智能体连接",
+
+
+
+  "Use the existing Badlands login or connect Badlands. Connecting a model enables automatic diagnosis; model usage may be charged.": "使用已有 Badlands 登录，或连接 Badlands。连接模型后将启用自动诊断，模型调用可能产生费用。",
+
+
+
+  "Use Badlands runtime": "使用 Badlands runtime",
+
+
+
+  "Badlands API key": "Badlands API key",
+
+
+
+  "Verify key and list models": "验证 key 并获取模型",
+
+
+
+  "Use key from ~/.env": "使用 ~/.env 中的 key",
+  "Use key from project .env": "使用项目 .env 中的 key",
+  "BADLANDS_CONFIG: choose one credential source.": "请选择一种 key 来源。",
+  "BADLANDS_CONFIG: project .env loading is available only in development.": "仅开发环境支持从项目 .env 加载 key。",
+  "BADLANDS_CONFIG: cannot read BADLANDS_API_KEY from project .env. Enter your Badlands API key above, then select Verify key and list models.": "无法从项目 .env 读取 BADLANDS_API_KEY。请在上方输入 Badlands API key，然后点击「验证 key 并获取模型」。",
+  "BADLANDS_CONFIG: BADLANDS_API_KEY was not found in project .env. Enter your Badlands API key above, then select Verify key and list models.": "项目 .env 中未找到 BADLANDS_API_KEY。请在上方输入 Badlands API key，然后点击「验证 key 并获取模型」。",
+
+
+
+  "Keys stay in local server memory for this session. They are never returned to the browser or saved to a file.": "Key 仅保存在本次会话的本地服务内存中，不会回传浏览器或写入文件。",
+
+
+
+  "Badlands model": "Badlands 模型",
+
+
+
+  "Choose an accessible model": "选择可用模型",
+
+
+
+  "Connect Badlands": "连接 Badlands",
+
+
+
+  "Checking agent connection…": "正在检查智能体连接…",
+
+
+
+  "BADLANDS_CONFIG: cannot read BADLANDS_API_KEY from ~/.env. Enter your Badlands API key above, then select Verify key and list models.": "无法从 ~/.env 读取 BADLANDS_API_KEY。请在上方输入 Badlands API key，然后点击「验证 key 并获取模型」。",
+
+
+
+  "BADLANDS_CONFIG: enter a valid Badlands API key.": "BADLANDS_CONFIG：请输入有效的 Badlands API key。",
+
+
+
+  "BADLANDS_CONFIG: model discovery could not reach Badlands. Try again later.": "BADLANDS_CONFIG：暂时无法连接 Badlands 获取模型，请稍后重试。",
+
+
+
+  "BADLANDS_CONFIG: Badlands returned an invalid model catalog.": "BADLANDS_CONFIG：Badlands 返回的模型列表格式无效。",
+
+
+
+  "BADLANDS_CONFIG: no accessible models were returned.": "BADLANDS_CONFIG：未找到可访问的模型。",
+
+
+
+  "BADLANDS_CONFIG: verify the key and select an accessible model first.": "BADLANDS_CONFIG：请先验证 key 并选择一个可访问的模型。",
+
+
+
+  "BADLANDS_CONFIG: BADLANDS_API_KEY was not found in ~/.env. Enter your Badlands API key above, then select Verify key and list models.": "~/.env 中未找到 BADLANDS_API_KEY。请在上方输入 Badlands API key，然后点击「验证 key 并获取模型」。",
+
+
+
+  "Configure Badlands runtime or Badlands in the agent panel. Data blockers are diagnosed automatically when the connection and report permissions are enabled.": "在智能体面板中配置 Badlands runtime 或 Badlands；启用连接和报表权限后，数据问题会自动诊断。",
+
+
+
+  "DATA_APPROVAL_REQUIRED: allow uploaded report analysis in the agent permissions before using these records with live Badlands.": "DATA_APPROVAL_REQUIRED：请先在智能体权限中允许分析上传报表，再使用在线 Badlands 处理这些记录。",
+
+
+
+  "Language preference could not be saved. Try again.": "无法保存语言偏好，请重试。",
+
+
+
+  "A verified Badlands API key is required. Data blockers are diagnosed automatically after connection and separate report permissions are enabled.": "必须先验证并连接 Badlands API Key。连接并单独授权报表分析后，数据问题会自动诊断。",
+
+
+
+  "Show key": "显示 Key",
+
+
+
+  "Hide key": "隐藏 Key",
+
+
+
+  "Connection does not grant report analysis permission or place orders.": "连接不代表授权分析上传报表，也不会下单。",
+
+
+
+  "Required setup": "必需设置",
+
+
+
+  "Connect your agent API": "连接 OpenRouter @preset/auto",
+
+
+
+  "Connect your agent API to continue. Model usage may be charged.": "请连接 OpenRouter @preset/auto 后继续，模型调用可能产生费用。",
+
+
+
+  "An API key is required before you can open reports, calculate suggestions or export drafts. Verify your key, choose a model, then connect.": "打开报表、计算建议或导出草稿前，必须先验证并连接 OpenRouter @preset/auto。",
+  "Connect OpenRouter @preset/auto": "连接 OpenRouter @preset/auto",
+  "Connect OpenRouter @preset/auto to continue. Model usage may be charged.": "请连接 OpenRouter @preset/auto 后继续，模型调用可能产生费用。",
+  "Your existing OpenRouter connection is checked before the ordering workspace opens.": "打开订货工作区前，会先验证现有的 OpenRouter 连接。",
+  "Verify and connect OpenRouter @preset/auto": "验证并连接 OpenRouter @preset/auto",
+  "Verifying OpenRouter @preset/auto…": "正在验证 OpenRouter @preset/auto…",
+  "Checking the approved model catalog…": "正在检查已批准的模型目录…",
+  "Verify the approved OpenRouter @preset/auto connection before opening reports, calculating suggestions or exporting drafts.": "打开报表、计算建议或导出草稿前，请先验证并连接已批准的 OpenRouter @preset/auto。",
+  "OpenRouter @preset/auto": "OpenRouter @preset/auto",
+  " OpenRouter @preset/auto analysis workspace": "OpenRouter @preset/auto 分析工作台",
+  "Ask OpenRouter @preset/auto ": "询问 OpenRouter @preset/auto",
+  "Automatic OpenRouter @preset/auto diagnosis": "OpenRouter @preset/auto 自动诊断",
+  "OpenRouter @preset/auto diagnosis complete": "OpenRouter @preset/auto 诊断已完成",
+  "OpenRouter @preset/auto is checking data issues": "OpenRouter @preset/auto 正在检查数据问题",
+  "OpenRouter @preset/auto diagnosis queued": "OpenRouter @preset/auto 诊断已排队",
+  "OpenRouter @preset/auto diagnosis could not complete": "OpenRouter @preset/auto 未能完成诊断",
+  " OpenRouter @preset/auto": "OpenRouter @preset/auto",
+  "Ask about your order. OpenRouter @preset/auto uses read-only calculation tools and returns evidence-linked recommendations.": "询问订货问题。OpenRouter @preset/auto 使用只读计算工具，提供与计算依据关联的建议。",
+  "Allow relevant uploaded inventory and price records to be sent to OpenRouter @preset/auto's configured model service for diagnosis.": "允许将上传报表中相关的库存和价格记录发送给 OpenRouter @preset/auto 配置的模型服务进行诊断。",
+  "An OpenRouter @preset/auto connection is required. Data blockers are diagnosed automatically after connection and separate report permissions are enabled.": "必须先连接 OpenRouter @preset/auto。连接并单独授权报表分析后，系统会自动诊断数据问题。",
+
+
+
+  "Your reports and drafts stay on this computer. Reconnect after closing the app; your key is not saved.": "报表和草稿保留在这台电脑上。Key 不会保存，关闭应用后需要重新连接。",
+
+
+
+  "Starting local workspace…": "正在启动本地工作区…",
+
+
+
+  "Disconnect agent": "断开智能体连接",
+
+
+
+  "AGENT_KEY_REQUIRED: connect a verified Badlands API key to use this workspace.": "必须先验证并连接 Badlands API Key，才能使用工作区。",
+
+
+
+  "BADLANDS_CONFIG: this verification was replaced. Verify the current key again.": "本次验证已被替换，请重新验证当前 Key。",
+
+
+
+  "Run pooled forecast experiment (diagnostic only)": "运行合并预测实验（仅供诊断）",
+
+
+
+  "Pooled model experiment": "合并模型实验",
+
+
+
+  "Experimental pooled LightGBM results compare the same store / SKU rows and untouched time windows against simple baselines. They are diagnostics only and never change order proposals.": "实验性合并 LightGBM 结果会在相同门店 / SKU 数据及未参与训练的时间窗口上与简单基线对比，仅供诊断，绝不会更改订货建议。",
+
+
+
+  "This local model has not been validated on representative liquor-store histories. Do not treat these metrics as proof of forecast accuracy or an ordering recommendation.": "此本地模型尚未使用有代表性的酒类商店历史数据验证。请勿将这些指标视为预测准确性的证明或订货建议。",
+
+
+
+  "Aggregate comparison": "总体对比",
+
+
+
+  "Forecast model": "预测模型",
+
+
+
+  "Historical out-of-sample error profile": "历史样本外误差分布",
+
+
+
+  "This summarizes selected-model forecast errors by horizon day and within-store velocity tier. It is not a prediction interval, coverage guarantee, or ordering input.": "此表按预测天数和门店内销量速度分层汇总所选模型的样本外预测误差。它不是预测区间、覆盖率保证或订货计算输入。",
+
+
+
+  "Velocity tiers use per-origin terciles of trailing 56-day clean mean sales from all series with available pre-origin history. Future holdout values do not set the tiers; ties remain in the lower tier. Quantiles require at least 20 residual rows per tier and horizon day.": "销量速度分层使用每个起点之前所有具备 56 天连续干净历史的系列计算三分位数。未来留出数据不会影响分层；相同边界值归入较低层。每个层级和预测天数至少需要 20 条误差记录才显示分位数。",
+
+
+
+  "Matched outer residual rows": "已匹配的外层误差行数",
+
+
+
+  "Unmatched rows": "未匹配行数",
+
+
+
+  "Profile status": "分布状态",
+
+
+
+  "Velocity tier": "销量速度层级",
+
+
+
+  "Forecast day": "预测日",
+
+
+
+  "Residual rows": "误差行数",
+
+
+
+  "Outer origins": "外层起点数",
+
+
+
+  "Mean forecast error": "平均预测误差",
+
+
+
+  "P50 absolute error": "绝对误差 P50",
+
+
+
+  "P80 absolute error": "绝对误差 P80",
+
+
+
+  "P90 absolute error": "绝对误差 P90",
+
+
+
+  "Prequential upper-demand capture diagnostic": "逐时序需求上界捕获诊断",
+
+
+
+  "Upper-demand table scroll progress": "需求上界表格横向滚动进度",
+
+
+
+  "Each outer-origin upper demand uses the prior 80th percentile of signed under-forecast errors for the same selected model, store velocity tier and forecast day. The row floor counts prior and test origin dates; it is a display threshold, not a statistical guarantee. The pooled empirical profile is descriptive only and never changes order quantities.": "每个外层起点的需求上界使用同一所选模型、门店销量速度层级和预测日的历史低估误差第 80 百分位。样本门槛按校准和测试起点日期计数；它只是显示门槛，不是统计保证。合并经验分布仅用于描述，不会更改订货量。",
+
+
+
+  "Minimum prior origins": "最少历史校准起点数",
+
+
+
+  "Minimum prior and test origins": "历史校准 / 测试最低起点数",
+
+
+
+  "Model / velocity / day": "模型 / 销量速度 / 预测日",
+
+
+
+  "Model / velocity / forecast horizon": "模型 / 销量速度 / 预测周期",
+
+
+
+  "Cumulative horizon capture diagnostic": "累计预测周期捕获率诊断",
+
+
+
+  "Cumulative horizon table scroll progress": "累计预测周期表格滚动位置",
+
+
+
+  "Full-horizon capture uses cumulative actual and forecast units for each complete outer window. Its 80th-percentile residual margin uses only earlier completed horizons for the same store, selected model and origin-local velocity tier. Incomplete or overlapping windows are excluded. SKU windows are pooled for calibration, so this is an empirical diagnostic, not a coverage guarantee or ordering input.": "完整外层窗口按实际销量和预测销量累计计算整个预测周期的捕获率。其第 80 百分位残差缓冲只使用同一门店、所选模型和起点本地销量层级中更早且已完成的周期。不完整或重叠窗口会被排除。校准时会汇总多个 SKU 的窗口，因此这只是经验诊断，不是覆盖率保证或订货输入。",
+
+
+
+  "Incomplete horizon windows": "不完整预测周期窗口",
+
+
+
+  "Complete test windows": "完整测试窗口",
+
+
+
+  "Mean cumulative upper demand (units)": "累计需求上界平均值（单位）",
+
+
+
+  "Scored test origins": "已评分测试起点",
+
+
+
+  "Test rows": "测试记录数",
+
+
+
+  "Observed upper capture": "实际需求上界捕获率",
+
+
+
+  "Mean upper demand (units)": "平均需求上界（单位）",
+
+
+
+  "Mean historical upper demand (units)": "历史平均需求上界（单位）",
+
+
+
+  "Series with at least five test origins": "至少有五个测试起点的系列数",
+
+
+
+  "Per-series capture P10 / P50 / P90": "各系列捕获率 P10 / P50 / P90",
+
+
+
+  "too-few-calibration-origins": "历史校准起点不足",
+
+
+
+  "too-few-test-origins": "测试起点不足",
+
+
+
+  "Too few calibration origins": "历史校准起点不足",
+
+
+
+  "Too few test origins": "测试起点不足",
+
+
+
+  "No prequential upper-demand rows are available for this history.": "此历史没有可用的逐时序需求上界记录。",
+
+
+
+  "Use arrows or scroll horizontally to view all error metrics; velocity tier stays fixed.": "使用箭头或横向滚动查看全部误差指标；销量速度层级列保持固定。",
+
+
+
+  "Scroll horizontally to view every column; store / product stays pinned.": "横向滚动可查看全部列；门店 / 产品列保持固定。",
+
+
+
+  "Store": "门店",
+
+
+
+  "Series": "系列",
+
+
+
+  "Too few windows": "窗口数不足",
+
+
+
+  "Insufficient clean history": "连续且标记完整的历史不足",
+
+
+
+  "low-velocity": "低销量速度",
+
+
+
+  "medium-velocity": "中销量速度",
+
+
+
+  "high-velocity": "高销量速度",
+
+
+
+  "too-few-samples": "样本不足",
+
+
+
+  "no-scored-residuals": "没有可评分的样本外误差",
+
+
+
+  "no-matching-training-history": "没有匹配的训练历史",
+
+
+
+  "No matched out-of-sample residual profile is available.": "没有可用的匹配样本外误差分布。",
+
+
+
+  "Rows scored": "评分行数",
+
+
+
+  "WAPE": "加权绝对百分比误差",
+
+
+
+  "Bias percent": "偏差百分比",
+
+
+
+  "Pooled LightGBM": "合并 LightGBM",
+
+
+
+  "Pooled LightGBM (SKU identity off)": "合并 LightGBM（不含 SKU 身份）",
+
+
+
+  "Pooled LightGBM + SKU identity": "合并 LightGBM + SKU 身份",
+
+
+
+  "SKU identity is evaluated as a paired feature ablation on identical rows, folds and targets. Only SKU identities present in training rows are scored; this does not test cold-start or unseen SKUs.": "SKU 身份采用配对特征消融进行评估，使用完全相同的数据行、折次和目标。只评分训练数据中出现过的 SKU 身份；此实验不评估冷启动或未见 SKU。",
+
+
+
+  "SKU identity MAE": "SKU 身份 MAE",
+
+
+
+  "SKU identity WAPE": "SKU 身份加权误差",
+
+
+
+  "Each row compares both paired LightGBM variants with the baselines on that series' same clean outer windows. Series below the minimum window count are exploratory only. This experiment never changes order proposals.": "每行会在该系列相同的干净外层窗口中，对比两个配对 LightGBM 版本和基线。低于最小窗口数的系列仅供探索。本实验不会更改订货建议。",
+
+
+
+  "Run-rate-28 baseline": "28 天滚动日均销量基线",
+
+
+
+  "Seasonal-naive-7 baseline": "7 天季节朴素基线",
+
+
+
+  "Per-window diagnostic metrics": "逐窗口诊断指标",
+
+
+
+  "Outer origin": "外层起点",
+
+
+
+  "Eligible series": "符合条件的系列数",
+
+
+
+  "Identity-excluded series": "因无训练身份而排除的系列数",
+
+
+
+  "Pooled model MAE": "合并模型 MAE",
+
+
+
+  "Pooled model WAPE": "合并模型 WAPE",
+
+
+
+  "Run-rate MAE": "28 天滚动日均销量 MAE",
+
+
+
+  "Run-rate WAPE": "28 天滚动日均销量 WAPE",
+
+
+
+  "Seasonal-naive MAE": "季节朴素 MAE",
+
+
+
+  "Seasonal-naive WAPE": "上周同一星期几 WAPE",
+
+
+
+  "diagnostic-only": "仅供诊断",
+
+
+
+  "limits-exceeded": "超过本地实验资源限制",
+
+
+
+  "The local forecasting experiment is unavailable.": "本地预测实验当前不可用。",
+
+
+
+  "The diagnostic forecast could not be built from this history.": "无法根据这段历史数据构建诊断预测。",
+
+
+
+  "known clean daily observations": "已知的清洁日销量记录",
+
+
+
+  "smooth": "平稳型",
+
+
+
+  "erratic": "波动型",
+
+
+
+  "intermittent": "间歇型",
+
+
+
+  "lumpy": "稀疏高波动型",
+
+
+
+  "zero-demand": "完整记录期内零销量",
+
+
+
+  "Demand patterns use the latest contiguous clean daily run; annual indices require at least 24 complete clean months. ADI/CV² classes describe demand shape and do not establish liquor-store accuracy or select an ordering model.": "需求模式使用最近一段连续且干净的日销量记录；年度指数至少需要 24 个完整且干净的月份。ADI/CV² 分类用于描述需求形态，不能证明酒类商店预测准确，也不会自动选择订货模型。",
+
+
+
+  "Reported-date coverage": "报表日期覆盖率",
+
+
+
+  "Clean-date coverage": "干净日期覆盖率",
+
+
+
+  "Recent 28-day change": "最近 28 天变化",
+
+
+
+  "Demand pattern": "需求模式",
+
+
+
+  "Pattern window": "模式分析区间",
+
+
+
+  "Annual index window": "年度指数区间",
+
+
+
+  "ADI": "平均需求间隔 ADI",
+
+
+
+  "CV²": "需求量变异系数平方 CV²",
+
+
+
+  "Weekday peak": "最高星期指数",
+
+
+
+  "Annual peak month": "年度最高月份指数",
+
+
+
+  "Seasonal indices": "季节指数",
+
+
+
+  "View indices": "查看指数",
+
+
+
+  "Weekly": "每周",
+
+
+
+  "Annual": "每年",
+
+
+
+  "no-prior-demand": "前 28 天无正销量，无法计算百分比变化",
+
+
+
+  "Per-store / SKU diagnostic metrics": "按门店 / SKU 显示诊断指标",
+
+  "Use arrows or scroll horizontally to compare every forecast metric. The demand pattern stays visible.": "使用箭头或横向滚动比较全部预测指标；需求形态列保持可见。",
+
+  "Demand-pattern scorecard": "按需求形态分层评分",
+
+  "Each outer window classifies every scored series using only sales from the preceding 56 consecutive complete sales days without stockout or promotion marks. Compare paired model, event-calendar and baseline scores by demand pattern; groups below the outer-window minimum are exploratory. This diagnostic never changes order proposals.": "每个外层窗口仅使用此前连续 56 个完整销售日的销量为该系列分类（这些日期均无缺货或促销标记）。按需求形态比较同批次的模型、活动日历和基准预测；未达到外层窗口最低数的分组仅供探索。本诊断不会改变订货建议。",
+
+  "WAPE is weighted absolute percentage error; positive bias means over-forecast and negative bias means under-forecast.": "WAPE 指加权绝对百分比误差；偏差为正表示预测偏高，为负表示预测偏低。",
+
+  "Pooled model bias": "合并模型偏差",
+
+  "Calendar model bias": "活动日历模型偏差",
+
+  "Each row compares LightGBM with both baselines on that series' same clean outer windows. Series below the minimum window count are exploratory only. This experiment never changes order proposals.": "每行在该系列相同的干净外层窗口中比较 LightGBM 与两个基线。窗口数不足的系列仅供探索。本实验不会改变订货建议。",
+
+
+  "Eligible outer windows": "有效外层窗口",
+
+
+
+  "Window status": "窗口状态",
+
+
+
+  "meets-window-minimum": "达到最低窗口数",
+
+
+
+  "too-few-windows": "窗口数不足",
+
+
+
+  "Promotion exposure and uplift diagnostic": "促销覆盖与提升系数诊断",
+
+
+
+  "Product series with promotion history": "有促销历史的商品系列",
+
+
+
+  "Interpretation": "结果解读",
+
+
+
+  "Campaign support": "活动样本",
+
+
+
+  "Exclusion reasons": "排除原因",
+
+
+
+  "Retrospective error comparison": "回顾性误差对比",
+
+
+
+  "Detailed product series shown": "显示详细数据的商品系列",
+
+
+
+  "Showing up to 500 product series, ordered by campaign count.": "最多显示 500 个商品系列，并按活动数量排序。",
+
+
+
+  "This retrospective comparison groups adjacent flagged days into campaigns and requires observed clean boundaries plus 28 clean pre-event days. It compares a frozen prior rate with the configured generic uplift. The error comparison is descriptive, does not establish causal promotion lift or separate holiday effects, and never changes order quantities. Historical promotional price depth is not available, so discount-size response cannot be calibrated.": "此回顾性比较将连续标记的日期归为促销活动，并要求活动边界有明确记录且活动前有 28 天连续干净数据。它比较冻结的活动前销量率与已配置的通用提升系数。误差比较仅供描述，不证明促销带来的因果提升，也不区分节假日影响，且绝不会更改订货数量。目前没有历史促销折扣深度数据，因此无法校准不同折扣幅度对应的销量反应。",
+
+
+
+  "Known promotion days": "已知促销日",
+
+
+
+  "Candidate campaigns": "候选促销活动",
+
+
+
+  "Complete campaigns": "完整促销活动",
+
+
+
+  "Eligible campaigns": "可评分促销活动",
+
+
+
+  "Scored event days": "已评分活动日",
+
+
+
+  "Excluded campaigns": "排除的促销活动",
+
+
+
+  "Unobserved or gapped campaign boundary": "活动边界未观测或日期有间隔",
+
+
+
+  "Stockout or unknown campaign flags": "活动期间缺货或标记未知",
+
+
+
+  "Incomplete clean pre-event history": "活动前干净历史不完整",
+
+
+
+  "Mean frozen pre-event demand": "活动前冻结日均需求",
+
+
+
+  "units/day": "单位/天",
+
+
+
+  "No-uplift MAE/day": "基线 MAE/天",
+
+
+
+  "No-uplift bias/day": "基线偏差/天",
+
+
+
+  "Configured uplift": "已配置提升系数",
+
+
+
+  "Generic-uplift MAE/day": "通用提升 MAE/天",
+
+
+
+  "Generic-uplift bias/day": "通用提升偏差/天",
+
+
+
+  "MAE difference (uplift minus baseline)": "MAE差值（提升－基线）",
+
+
+
+  "Use arrows or scroll horizontally to compare store / SKU event support and see the full metric labels; SKU stays pinned.": "使用箭头或水平滚动查看门店 / SKU 活动支持情况及完整指标名称；SKU 列保持固定。",
+
+
+
+  "No promotion days are available in the selected store history.": "所选门店历史中没有可用的促销日。",
+
+
+
+  "no-promotion-days": "没有促销日",
+
+
+
+  "no-complete-events": "没有完整促销活动",
+
+
+
+  "no-scoreable-events": "没有可评分的促销活动",
+
+  "Run calendar placebo experiment": "运行日历安慰剂实验",
+
+  "Calendar placebo experiment": "日历安慰剂实验",
+
+  "This fixed-seed experiment refits 19 shuffled event calendars on the same historical windows. It is a diagnostic falsification check, not causal evidence or an ordering input.": "此实验使用固定随机种子，在相同历史窗口上重新拟合 19 组打乱后的活动日历。这是用于证伪检查的诊断结果，不代表因果证据，也不会影响订货量。",
+
+  "model fits": "次模型拟合",
+
+  "Cancel experiment": "取消实验",
+
+  "The experiment exceeded its 20-minute limit. No partial result was retained.": "实验超过 20 分钟限制。未保留部分结果。",
+
+  "This history cannot support a complete calendar placebo result.": "当前历史数据不足以生成完整的日历安慰剂结果。",
+
+  "The local forecasting experiment failed. No partial result was retained.": "本地预测实验失败。未保留部分结果。",
+
+  "This experiment is no longer available. Reports may have changed.": "此实验已不可用，报表可能已更改。",
+
+  "This experiment is no longer running.": "此实验已不在运行。",
+
+  "A calendar placebo experiment is already running.": "日历安慰剂实验已在运行。",
+
+  "Import a store event calendar before running this experiment.": "请先导入门店活动日历，再运行此实验。",
+
+  "Import historical sales before running this experiment.": "请先导入历史销售数据，再运行此实验。",
+
+  "Actual mean WAPE gain": "实际平均 WAPE 提升",
+
+  "Empirical p-value": "经验 p 值",
+
+  "calendar shuffles": "组日历打乱方案",
+
+  "A complete result is required; partial runs have no p-value.": "必须完成全部实验；部分运行不会显示 p 值。",
+
+  "queued": "排队中",
+
+  "running": "运行中",
+
+  "completed": "已完成",
+
+  "cancelled": "已取消",
+
+  "failed": "失败",
+
+  "baseline": "无日历基线",
+
+  "calendar": "实际日历",
+
+  "placebo": "安慰剂日历",
+
+  "Shuffle": "打乱方案",
+
+  "Inventory SKUs without dated sales history": "没有日期销量历史的库存 SKU",
+
+  "Absence of dated sales rows does not mean zero demand. This audit lists current inventory SKUs that have no matching store/SKU sales history; quantities remain withheld pending evidence.": "没有日期销量记录不等于需求为零。本审计列出当前库存中没有匹配门店 / SKU 销售历史的商品；在获得证据前不提供订货数量。",
+
+  "inventory SKUs have no recorded sales history;": "个库存 SKU 没有销售记录；",
+
+  "have at least one dated sales row.": "个至少有一条日期销量记录。",
+
+  "current inventory SKUs": "当前库存 SKU",
+
+  "No recorded sales history": "没有记录的销售历史",
+
+  "Inventory SKUs without dated sales": "没有日期销量的库存 SKU",
+
+  "SKUs with at least one dated sales row": "至少有一条日期销量记录的 SKU",
+
+  "Inventory row status": "库存行状态",
+
+  "single-row": "单条库存行",
+
+  "multiple-rows": "多条库存行",
+
+  "Inventory as of": "库存报表日期",
+
+  "Inventory rows": "库存记录行数",
+
+  "Conflicting inventory rows": "库存行重复，数量有冲突",
+
+  "All current inventory SKUs have at least one dated sales row.": "所有当前库存 SKU 至少都有一条日期销量记录。",
+
+  "Showing the first 50 SKUs.": "仅显示前 50 个 SKU。",
+
+  "Name": "商品名称",
+
+  "ETS-damped-a10-b05-g05-p80": "阻尼趋势加法季节 ETS（固定参数：α=0.1，β=0.05，γ=0.05，φ=0.8）",
+
+  "ETS-damped-a20-b10-g10-p90": "阻尼趋势加法季节 ETS（固定参数：α=0.2，β=0.1，γ=0.1，φ=0.9）",
+
+  "ETS-damped-a40-b20-g20-p95": "阻尼趋势加法季节 ETS（固定参数：α=0.4，β=0.2，γ=0.2，φ=0.95）",
+
+  "Unseen-SKU identity is a separate leave-SKU-out diagnostic: selected SKU labels are removed from every training row across stores, while the SKU keeps its preceding 56 clean days of features. This is a warm-start transfer check, not a zero-history cold start or an ordering recommendation.": "未见 SKU 身份是单独的留 SKU 诊断：选中的 SKU 标签会从所有门店的训练行中移除，同时该 SKU 保留预测前连续 56 个干净日的特征。这是有历史上下文的迁移检查，不是零历史冷启动，也不是订货建议。",
+
+  "Pooled LightGBM on held-out SKU identities": "合并 LightGBM（留出 SKU 身份）",
+
+  "Run-rate-28 on held-out SKU identities": "留出 SKU 的 28 天均值基准",
+
+  "Seasonal-naive-7 on held-out SKU identities": "留出 SKU 的 7 天季节朴素基准",
+
+  "Unseen SKU identities evaluated": "已评估的未见 SKU 身份数",
+
+  "Cold-start transfer model (diagnostic only)": "冷启动迁移模型（仅供诊断）",
+
+  "Same-store peer-rate baseline (cold-start)": "同店同行销量基准（冷启动）",
+
+  "Zero-demand baseline (cold-start)": "零需求基准（冷启动）",
+
+  "Cold-start transfer support": "冷启动迁移评估支持度",
+
+  "SKU identities": "个 SKU 身份",
+
+  "This erases the held-out SKU's sales history and uses only same-store peer and calendar context. It evaluates transfer to an established SKU with erased history, not a new-item launch forecast or order quantity.": "本评估会抹去留出 SKU 的全部销售历史，仅使用同店同行与日历信息。它评估的是对历史被抹去的既有 SKU 的迁移能力，不代表新上架预测，也不会给出订货量。",
+
+  "Cold-start transfer has fewer than the required outer windows; treat it as exploratory.": "冷启动迁移评估的外层窗口少于最低要求，请仅作探索性参考。",
+
+  "Cold-start transfer was withheld because there was not enough clean peer history and paired holdout support.": "由于干净的同行历史或配对留出样本不足，系统暂不显示冷启动迁移评估。",
+
+  "paired held-out daily rows": "配对留出日记录",
+
+  "Store / category diagnostic metrics": "按门店 / 类别显示诊断指标",
+
+  "Category rows aggregate the same clean outer-window predictions by store and category. SKU count and eligible windows show support; groups below the configured window minimum are exploratory. This diagnostic does not select a model or change order proposals.": "类别行按门店和类别汇总相同的干净外层窗口预测。SKU 数量和有效窗口数用于说明样本支持度；低于配置窗口下限的分组仅供探索。本诊断不会选择模型或改变订货建议。",
+
+  "Category": "类别",
+
+  "Distinct SKUs": "不同 SKU 数量",
+
+  "Scored daily rows": "评分日行数",
+
+  "CSV/TSV files may be up to 150 MB; other report files are limited to 5 MB.": "CSV/TSV 文件最大 150 MB；其他报表文件最大 5 MB。",
+
+  "XLSX files may be up to 150 MB; files over 5 MB must contain a single dated sales history worksheet.": "XLSX 文件最大 150 MB；超过 5 MB 的文件必须只包含一个带日期的销量历史工作表。",
+
+  "XLSX files over 5 MB may be up to 150 MB only for a single-sheet dated sales history report.": "超过 5 MB 的 XLSX 文件仅限单工作表带日期销量历史报表，最大 150 MB。",
+
+  "XLSX files over 5 MB must contain one dated sales history worksheet. Split other worksheets into separate files.": "超过 5 MB 的 XLSX 文件必须只包含一个带日期的销量历史工作表。请将其他工作表拆分为单独文件。",
+
+  "XLSX files over 5 MB are supported only for dated sales history reports.": "超过 5 MB 的 XLSX 文件仅支持带日期的销量历史报表。",
+  "CSV/TSV, multi-sheet XLS/XLSX/XLSB/ODS, PDF, or single-page PNG/JPEG scan · CSV/TSV up to 150 MB; single-sheet XLSX history up to 150 MB; other files 5 MB · 20 files / 160 MB total": "CSV/TSV、多工作表 XLS/XLSX/XLSB/ODS、PDF 或单页 PNG/JPEG 扫描件 · CSV/TSV 最多 150 MB；单工作表 XLSX 销量历史最多 150 MB；其他文件最多 5 MB · 最多 20 个文件 / 总计 160 MB",
+  "Report exceeds 250,000 records.": "报表超过 250,000 条记录。",
+
+  "Report bundle exceeds 250,000 records.": "报表组合超过 250,000 条记录。",
+  "Dated inbound receipts": "有预计日期的在途收货",
+  "Loaded dated inbound receipt lines": "已载入有日期的在途收货行",
+  "Pre-order arrival shortage (units)": "新订单到货前缺口（可售单位）",
+  "Receipt units must reconcile to the inventory report's in-transit total; dated arrivals are credited on their expected day.": "收货数量必须与库存报表的在途总量一致；有日期的到货量会在预计到货日计入库存。",
+  "receiptRef": "采购单/收货行编号",
+  "expectedReceiptDate": "预计收货日期",
+  "receiptUnits": "预计收货数量（可售单位）",
+  "Sales history is stale or future-dated.": "销量历史已过期或日期在未来。",
+  "Inventory snapshot predates the latest sales history.": "库存快照早于最新销量历史。",
+  "Dated inbound receipts are missing or do not reconcile exactly with reported in-transit units.": "缺少有日期的在途收货记录，或其数量与报表中的在途总量不一致。",
+  "An inbound receipt is overdue, invalid or dated before the inventory snapshot.": "在途收货记录已逾期、无效，或日期早于库存快照。",
+  "Projected demand exceeds on-hand stock and dated arrivals before a new order can arrive; expedite or transfer first.": "新订单到货前的预测需求超过现有库存及有日期的到货量；请先催货或调拨。"
+
+}

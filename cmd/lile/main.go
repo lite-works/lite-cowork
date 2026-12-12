@@ -85,6 +85,15 @@ func openWindow(c client) error {
 		return err
 	}
 	target := c.url + "/#local=" + bootstrap.Token
+	if self, err := os.Executable(); err == nil {
+		exe := filepath.Join(filepath.Dir(self), "browser", "lile-browser.exe")
+		if _, err = os.Stat(exe); err == nil {
+			cmd := exec.Command(exe, "--app", target)
+			if cmd.Start() == nil {
+				return nil
+			}
+		}
+	}
 	for _, dir := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("PROGRAMFILES"), os.Getenv("LOCALAPPDATA")} {
 		if dir == "" {
 			continue
@@ -203,6 +212,10 @@ func command() error {
 				return
 			}
 			w.Header().Set("X-Frame-Options", "DENY")
+			if strings.HasPrefix(r.URL.Path, "/ordering/") {
+				w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+				w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'")
+			}
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			wrapped.ServeHTTP(w, r)
@@ -228,7 +241,26 @@ func command() error {
 		}
 	}
 	switch command {
-	case "stop", "check":
+	case "stop":
+		var ack struct {
+			OK  bool `json:"ok"`
+			PID int  `json:"pid"`
+		}
+		if err := c.call("stop", struct{}{}, &ack); err != nil {
+			return err
+		}
+		if !ack.OK {
+			return errors.New("host did not confirm shutdown")
+		}
+		// The listener closes before the worker and SQLite handles. Wait for
+		// the actual host to exit before an upgrade may replace its binaries.
+		if ack.PID > 0 {
+			if err := waitForExit(ack.PID); err != nil {
+				return err
+			}
+		}
+		return json.NewEncoder(os.Stdout).Encode(ack)
+	case "check":
 		return c.call(command, map[string]string{}, os.Stdout)
 	case "list":
 		return c.call("state", nil, os.Stdout)

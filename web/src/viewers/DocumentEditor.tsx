@@ -1,0 +1,249 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AlertCircle, Check, FileText, LoaderCircle, Save, X } from 'lucide-react';
+import { api } from '../api';
+import './editor-toolbar.css';
+
+const OfficeDocumentEditor = lazy(() => import('./OfficeEditor').then(module => ({ default: module.OfficeDocumentEditor })));
+const PdfEditor = lazy(() => import('./PdfEditor').then(module => ({ default: module.PdfEditor })));
+const WritingEditor = lazy(() => import('./WritingEditor').then(module => ({ default: module.WritingEditor })));
+
+type EditorValue = string | Uint8Array;
+type AccessMode = 'ask' | 'auto' | 'full';
+
+function baseName(path: string) {
+  return path.split(/[\\/]/).pop() || 'document';
+}
+
+function stem(name: string) {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? name.slice(0, dot) : name;
+}
+
+function textKind(kind: string) {
+  return !['docx', 'pptx', 'xlsx', 'pdf'].includes(kind);
+}
+
+function initialValue(source: Uint8Array, kind: string): EditorValue {
+  return textKind(kind) ? new TextDecoder('utf-8').decode(source) : source.slice();
+}
+
+function asBytes(value: EditorValue) {
+  return typeof value === 'string' ? new TextEncoder().encode(value) : value.slice();
+}
+
+function sameValue(left: EditorValue, right: EditorValue) {
+  if (typeof left !== typeof right) return false;
+  if (typeof left === 'string' && typeof right === 'string') return left === right;
+  const a = left as Uint8Array;
+  const b = right as Uint8Array;
+  return a.length === b.length && a.every((byte, index) => byte === b[index]);
+}
+
+function mimeFor(kind: string) {
+  if (kind === 'docx') return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (kind === 'pptx') return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  if (kind === 'xlsx') return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  if (kind === 'pdf') return 'application/pdf';
+  if (kind === 'csv') return 'text/csv;charset=utf-8';
+  if (kind === 'md' || kind === 'markdown') return 'text/markdown;charset=utf-8';
+  return 'text/plain;charset=utf-8';
+}
+
+function copyFilename(input: string, kind: string) {
+  const name = input.trim().split(/[\\/]/).pop() || `document-edited.${kind}`;
+  return name.toLowerCase().endsWith(`.${kind}`) ? name : `${name}.${kind}`;
+}
+
+function fileData(value: EditorValue, kind: string) {
+  return new Blob([asBytes(value).buffer as ArrayBuffer], { type: mimeFor(kind) });
+}
+
+async function sha256(bytes: Uint8Array) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes.slice().buffer as ArrayBuffer);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function responseError(response: Response) {
+  let message = `${response.status} ${response.statusText}`;
+  try { message = (await response.json()).error || message; } catch { /* Keep the HTTP status. */ }
+  return new Error(message);
+}
+
+function controlName(input: string, kind: string, readOnly: boolean) {
+  const fallback = `${stem(baseName(input))}-${readOnly ? 'copy' : 'edited'}.${kind}`;
+  return fallback;
+}
+
+export function DocumentEditor({
+  workspace,
+  path,
+  kind,
+  source,
+  readOnly = false,
+  viewer,
+  onSaved,
+  onInPlaceSaved,
+  onDirtyChange,
+}: {
+  workspace: string;
+  path: string;
+  kind: string;
+  source: Uint8Array;
+  readOnly?: boolean;
+  viewer: ReactNode;
+  onSaved: (path: string, useWorkspaceFile: boolean) => void;
+  onInPlaceSaved: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const baseValue = useMemo(() => initialValue(source, kind), [source, kind]);
+  const [value, setValue] = useState<EditorValue>(() => initialValue(source, kind));
+  const [copyName, setCopyName] = useState(() => controlName(path, kind, readOnly));
+  const [accessMode, setAccessMode] = useState<AccessMode>('ask');
+  const [accessReady, setAccessReady] = useState(false);
+  const [confirmedOverwrite, setConfirmedOverwrite] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const dirty = !sameValue(value, baseValue);
+
+  useEffect(() => {
+    setValue(initialValue(source, kind));
+    setCopyName(controlName(path, kind, readOnly));
+    setEditing(false);
+    setConfirmedOverwrite(false);
+    setError('');
+  }, [source, path, kind, readOnly]);
+
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+
+  useEffect(() => {
+    if (!editing || readOnly || accessReady) return;
+    let active = true;
+    fetch('/api/access', { credentials: 'same-origin' }).then(async response => {
+      if (!response.ok) throw await responseError(response);
+      return response.json() as Promise<{ mode?: AccessMode }>;
+    }).then(result => {
+      if (!active) return;
+      setAccessMode(result.mode === 'auto' || result.mode === 'full' ? result.mode : 'ask');
+      setAccessReady(true);
+    }).catch(e => {
+      if (!active) return;
+      setAccessMode('ask');
+      setAccessReady(true);
+      setError(e instanceof Error ? `无法读取保存模式：${e.message}` : '无法读取保存模式。');
+    });
+    return () => { active = false; };
+  }, [editing, readOnly, accessReady]);
+
+  const onEdit = () => {
+    if (readOnly) return;
+    setError('');
+    setEditing(true);
+  };
+
+  const onDiscard = () => {
+    if (dirty && !window.confirm('放弃尚未保存的修改吗？')) return;
+    setValue(baseValue);
+    setError('');
+    setEditing(false);
+  };
+
+  const saveInPlace = useCallback(async () => {
+    if (readOnly || !editing || !dirty || saving || !accessReady) return;
+    if (accessMode === 'ask' && !confirmedOverwrite) {
+      if (!window.confirm(`确定覆盖原文件“${path}”吗？`)) return;
+      setConfirmedOverwrite(true);
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': mimeFor(kind),
+        'X-Original-SHA256': await sha256(source),
+      };
+      if (accessMode === 'ask') headers['X-Confirm-Write'] = 'yes';
+      const query = new URLSearchParams({ workspace, path });
+      const response = await fetch(`/api/file?${query.toString()}`, {
+        method: 'PUT',
+        credentials: 'same-origin',
+        headers,
+        body: fileData(value, kind),
+      });
+      if (!response.ok) throw await responseError(response);
+      setEditing(false);
+      setConfirmedOverwrite(false);
+      onInPlaceSaved();
+    } catch (e) {
+      setError(e instanceof Error ? `保存失败：${e.message}` : '文件保存失败。');
+    } finally {
+      setSaving(false);
+    }
+  }, [readOnly, editing, dirty, saving, accessReady, accessMode, confirmedOverwrite, path, kind, source, workspace, value, onInPlaceSaved]);
+
+  useEffect(() => {
+    if (!editing || readOnly) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void saveInPlace();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, readOnly, saveInPlace]);
+
+  useEffect(() => {
+    if (!dirty || !editing) return;
+    const preventClose = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', preventClose);
+    return () => window.removeEventListener('beforeunload', preventClose);
+  }, [dirty, editing]);
+
+  const saveCopy = useCallback(async () => {
+    if (saving) return;
+    setSaving(true);
+    setError('');
+    try {
+      const { files } = await api.files(workspace);
+      const desired = copyFilename(copyName, kind);
+      const dot = desired.lastIndexOf('.');
+      const fileStem = desired.slice(0, dot);
+      const ext = desired.slice(dot);
+      const occupied = new Set(files.map(file => file.toLowerCase()));
+      let unique = desired;
+      for (let number = 2; occupied.has(unique.toLowerCase()); number++) unique = `${fileStem}-${number}${ext}`;
+      const result = await api.upload(workspace, new File([fileData(editing ? value : baseValue, kind)], unique, { type: mimeFor(kind) }));
+      onSaved(result.path, true);
+    } catch (e) {
+      setError(e instanceof Error ? `另存失败：${e.message}` : '文件副本保存失败。');
+    } finally {
+      setSaving(false);
+    }
+  }, [saving, workspace, copyName, kind, value, baseValue, editing, onSaved]);
+
+  const editorContent = () => {
+    const update = (next: EditorValue) => setValue(next);
+    if (textKind(kind)) return <WritingEditor value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
+    if (kind === 'pdf') return <PdfEditor bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
+    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} onChange={bytes => update(bytes)}/>;
+  };
+
+  return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
+    <div className="document-editor-toolbar">
+      <div className="document-editor-file"><FileText size={14}/><span>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">未保存</i>}</div>
+      <label className="document-copy-name"><span>副本文件名</span><input data-testid="copy-name" aria-label="副本文件名" value={copyName} onChange={event => setCopyName(event.target.value)}/></label>
+      {!editing ? <div className="document-editor-actions">
+        {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>编辑</button>}
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? '保存中…' : '另存副本'}</button>
+      </div> : <div className="document-editor-actions">
+        <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? '保存中…' : '保存'}</button>
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? '保存中…' : '另存副本'}</button>
+        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>放弃</button>
+      </div>}
+    </div>
+    {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{error}</div>}
+    <div className="document-editor-content">
+      {editing ? <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> 正在打开编辑器…</div>}>{editorContent()}</Suspense> : viewer}
+    </div>
+  </div>;
+}

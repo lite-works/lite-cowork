@@ -56,35 +56,78 @@ try {
         throw "ISCC must be Inno Setup $compilerVersion. Compiler reported:`n$compilerReport"
     }
 
-    # Build the frontend before compiling Go so go:embed receives the final bundle.
+    # Build both frontend projects before compiling Go so go:embed and the
+    # ordering runtime files receive their final bundles.
     $web = Join-Path $repo 'web'
     $webDist = Join-Path $web 'dist'
+    $ordering = Join-Path $repo 'ordering'
+    $orderingDist = Join-Path $ordering 'dist'
+    $orderingBundle = Join-Path $ordering 'bundle'
     if ($UseExistingWebDist) {
         if (-not (Test-Path (Join-Path $webDist 'index.html'))) { throw '-UseExistingWebDist was requested, but web/dist/index.html is missing.' }
-        Write-Host "Using existing frontend bundle at $webDist"
+        if (-not (Test-Path (Join-Path $orderingDist 'index.html'))) { throw '-UseExistingWebDist was requested, but ordering/dist/index.html is missing.' }
+        if (-not (Get-ChildItem -LiteralPath $orderingBundle -Filter '*.mjs' -File -ErrorAction SilentlyContinue)) { throw '-UseExistingWebDist was requested, but ordering/bundle has no .mjs files.' }
+        Write-Host "Using existing frontend bundles at $webDist and $orderingDist"
     } else {
         if (-not (Test-Path (Join-Path $web 'package-lock.json'))) { throw 'web/package-lock.json is missing; cannot perform reproducible npm ci.' }
-        Push-Location $web
-        try {
-            npm ci
-            if ($LASTEXITCODE -ne 0) { throw "npm ci failed with exit code $LASTEXITCODE." }
-            npm run build
-            if ($LASTEXITCODE -ne 0) { throw "npm run build failed with exit code $LASTEXITCODE." }
-        } finally { Pop-Location }
+        if (-not (Test-Path (Join-Path $ordering 'package-lock.json'))) { throw 'ordering/package-lock.json is missing; cannot perform reproducible npm ci.' }
+        foreach ($project in @(
+            @{ Name = 'web'; Path = $web },
+            @{ Name = 'ordering'; Path = $ordering }
+        )) {
+            Push-Location $project.Path
+            try {
+                npm ci
+                if ($LASTEXITCODE -ne 0) { throw "npm ci failed in $($project.Name) with exit code $LASTEXITCODE." }
+                npm run build
+                if ($LASTEXITCODE -ne 0) { throw "npm run build failed in $($project.Name) with exit code $LASTEXITCODE." }
+            } finally { Pop-Location }
+        }
     }
 
     New-Item -ItemType Directory -Force -Path $build,$out | Out-Null
+    # Stage exactly the runtime trees consumed by the Go server and worker.
+    $orderingStage = Join-Path $build 'ordering'
+    if (Test-Path $orderingStage) { Remove-Item -LiteralPath $orderingStage -Recurse -Force }
+    $orderingStageDist = Join-Path $orderingStage 'dist'
+    $orderingStageWorkers = Join-Path $orderingStage 'workers'
+    New-Item -ItemType Directory -Force -Path $orderingStageDist,$orderingStageWorkers | Out-Null
+    Copy-Item (Join-Path $orderingDist '*') $orderingStageDist -Recurse -Force
+    $bundles = @(Get-ChildItem -LiteralPath $orderingBundle -Filter '*.mjs' -File)
+    if ($bundles.Count -eq 0) { throw 'ordering/bundle contains no .mjs runtime files.' }
+    foreach ($bundleFile in $bundles) { Copy-Item -LiteralPath $bundleFile.FullName -Destination $orderingStage -Force }
+    foreach ($workerFile in @(Get-ChildItem -LiteralPath (Join-Path $ordering 'workers') -File | Where-Object {
+        $_.Name -eq 'Dockerfile' -or $_.Extension -eq '.py' -or $_.Name -like 'requirements*.txt'
+    })) {
+        Copy-Item -LiteralPath $workerFile.FullName -Destination $orderingStageWorkers -Force
+    }
+    if (-not (Test-Path (Join-Path $orderingStageWorkers 'Dockerfile'))) { throw 'ordering/workers/Dockerfile is missing.' }
+
+    # Browser builds are handled by the browser owner's separate script.
+    $browserStage = Join-Path $build 'browser'
+    if (Test-Path $browserStage) { Remove-Item -LiteralPath $browserStage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $browserStage | Out-Null
+    $browserBuild = Join-Path $PSScriptRoot 'browser\build.ps1'
+    if (-not (Test-Path $browserBuild)) { throw "Browser build script is missing: $browserBuild" }
+    & pwsh -NoProfile -File $browserBuild -OutputDir $browserStage
+    if ($LASTEXITCODE -ne 0) { throw "Browser build failed with exit code $LASTEXITCODE." }
+    foreach ($name in @('lile-browser.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt','NOTICE.txt')) {
+        if (-not (Test-Path (Join-Path $browserStage $name))) { throw "Browser build output is missing $name." }
+    }
+
     Push-Location $repo
     try {
-        go build -trimpath -o (Join-Path $build 'lile.exe') ./cmd/lile
+        go build -trimpath -ldflags '-s -w' -o (Join-Path $build 'lile.exe') ./cmd/lile
         if ($LASTEXITCODE -ne 0) { throw "go build CLI failed with exit code $LASTEXITCODE." }
+        go build -trimpath -ldflags '-s -w' -o (Join-Path $orderingStageWorkers 'lile-worker.exe') ./ordering/workers/runner
+        if ($LASTEXITCODE -ne 0) { throw "go build ordering worker failed with exit code $LASTEXITCODE." }
         $launcherSource = Join-Path $build 'launcher-src'
         New-Item -ItemType Directory -Force -Path $launcherSource | Out-Null
         Copy-Item (Join-Path $PSScriptRoot 'launcher.go') (Join-Path $launcherSource 'launcher.go') -Force
         $resource = Join-Path $launcherSource 'icon_windows_amd64.syso'
         go run github.com/akavel/rsrc@v0.10.2 -ico (Join-Path $PSScriptRoot 'lile.ico') -arch amd64 -o $resource
         if ($LASTEXITCODE -ne 0) { throw "Building the Windows icon resource failed with exit code $LASTEXITCODE." }
-        go build -trimpath -ldflags '-H=windowsgui' -o (Join-Path $build 'lile-launcher.exe') ./build/launcher-src
+        go build -trimpath -ldflags '-s -w -H=windowsgui' -o (Join-Path $build 'lile-launcher.exe') ./build/launcher-src
         if ($LASTEXITCODE -ne 0) { throw "go build launcher failed with exit code $LASTEXITCODE." }
     } finally { Pop-Location }
 

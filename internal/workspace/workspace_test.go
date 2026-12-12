@@ -124,6 +124,27 @@ func TestSnapshotRequiresNewSeparateBase(t *testing.T) {
 	}
 }
 
+func TestReplaceRejectsLinksAndEscapes(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("secret"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(root, "linked.txt")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := Replace(root, "linked.txt", []byte("changed"), hash([]byte("secret"))); err == nil {
+		t.Fatal("Replace followed final symlink")
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linked-dir")); err != nil {
+		t.Skipf("directory symlink unavailable: %v", err)
+	}
+	if err := Replace(root, "linked-dir/secret.txt", []byte("changed"), hash([]byte("secret"))); err == nil {
+		t.Fatal("Replace followed parent symlink")
+	}
+	assertFile(t, outside, "secret.txt", "secret")
+}
+
 func put(t *testing.T, root, rel, contents string) {
 	t.Helper()
 	full := filepath.Join(root, filepath.FromSlash(rel))

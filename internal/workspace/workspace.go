@@ -277,6 +277,68 @@ func Add(root, path string, data []byte) error {
 	return writeExclusive(full, data, privateFileMode)
 }
 
+// Replace atomically saves bytes to an existing approved regular file only
+// when its current SHA-256 still matches expectedHash.
+func Replace(root, path string, data []byte, expectedHash string) error {
+	if !Allowed(path) {
+		return errUnsafePath
+	}
+	if len(data) > maxFileBytes {
+		return fmt.Errorf("file exceeds %d bytes", maxFileBytes)
+	}
+	if len(expectedHash) != sha256.Size*2 {
+		return errors.New("invalid original SHA-256")
+	}
+	if _, err := hex.DecodeString(expectedHash); err != nil {
+		return errors.New("invalid original SHA-256")
+	}
+	rootAbs, err := canonicalRoot(root)
+	if err != nil {
+		return err
+	}
+	full, err := checkedPath(rootAbs, path)
+	if err != nil {
+		return err
+	}
+	if err := ensureParents(rootAbs, filepath.Dir(full)); err != nil {
+		return err
+	}
+	info, err := os.Lstat(full)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not an approved regular file: %s", path)
+	}
+	original, err := os.ReadFile(full)
+	if err != nil {
+		return err
+	}
+	if hash(original) != strings.ToLower(expectedHash) {
+		return errors.New("file changed since it was read; reload before saving")
+	}
+	// Check the target and its parents again immediately before the atomic
+	// same-directory rename. A symlink at the final path is never followed.
+	if err := ensureParents(rootAbs, filepath.Dir(full)); err != nil {
+		return err
+	}
+	info, err = os.Lstat(full)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("not an approved regular file: %s", path)
+	}
+	current, err := os.ReadFile(full)
+	if err != nil {
+		return err
+	}
+	if hash(current) != strings.ToLower(expectedHash) {
+		return errors.New("file changed since it was read; reload before saving")
+	}
+	return replaceFile(full, data, info.Mode().Perm())
+}
+
 // Diff returns the sorted reviewed changes from base to stage.
 func Diff(base, stage string) ([]Change, error) {
 	baseAbs, err := canonicalRoot(base)

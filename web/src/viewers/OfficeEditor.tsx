@@ -1,0 +1,519 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import JSZip from 'jszip';
+import './office-editor.css';
+
+export type OfficeKind = 'docx' | 'pptx' | 'xlsx';
+
+export function OfficeDocumentEditor({
+  kind,
+  bytes,
+  onChange,
+  readOnly = false,
+}: {
+  kind: OfficeKind;
+  bytes: Uint8Array;
+  onChange?: (updatedBytes: Uint8Array) => void;
+  readOnly?: boolean;
+}) {
+  const [model, setModel] = useState<OfficeModel | null>(null);
+  const [error, setError] = useState('');
+  const [working, setWorking] = useState(false);
+  const zipRef = useRef<JSZip | null>(null);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+  const lastEmittedRef = useRef<Uint8Array | null>(null);
+
+  useEffect(() => {
+    if (bytes === lastEmittedRef.current) {
+      lastEmittedRef.current = null;
+      return;
+    }
+    let active = true;
+    setModel(null);
+    setError('');
+    zipRef.current = null;
+    void (async () => {
+      try {
+        const zip = await JSZip.loadAsync(bytes.slice());
+        const loaded = await loadOfficeModel(zip, kind);
+        if (!active) return;
+        zipRef.current = zip;
+        setModel(loaded);
+      } catch (cause) {
+        if (!active) return;
+        setError(cause instanceof Error ? cause.message : '无法读取 Office 文件');
+      }
+    })();
+    return () => { active = false; };
+  }, [bytes, kind]);
+
+  const commitXml = useCallback((path: string, mutate: (document: XMLDocument) => void) => {
+    if (readOnly || !onChange) return Promise.resolve();
+    const operation = queueRef.current.then(async () => {
+      const zip = zipRef.current;
+      const entry = zip?.file(path);
+      if (!zip || !entry) throw new Error('找不到需要更新的 Office XML 内容');
+      const document = parseXml(await entry.async('string'));
+      mutate(document);
+      zip.file(path, serializeXml(document));
+      const updatedBytes = await zip.generateAsync({ type: 'uint8array' });
+      const updatedModel = await loadOfficeModel(zip, kind);
+      zipRef.current = zip;
+      lastEmittedRef.current = updatedBytes;
+      setModel(updatedModel);
+      onChange(updatedBytes);
+    });
+    const settled = operation.catch((cause) => {
+      setError(cause instanceof Error ? cause.message : '保存编辑失败');
+    });
+    queueRef.current = settled;
+    return settled.finally(() => setWorking(false));
+  }, [kind, onChange, readOnly]);
+
+  const commitTextRun = useCallback((path: string, id: string, text: string) => {
+    setWorking(true);
+    return commitXml(path, (document) => {
+      const index = Number(id.slice(id.lastIndexOf(':') + 1));
+      const runs = allElements(document, 't');
+      const target = runs[index];
+      if (!target) throw new Error('找不到需要更新的文字片段');
+      target.textContent = text;
+      const xmlSpace = 'http://www.w3.org/XML/1998/namespace';
+      if (/^\s|\s$/.test(text)) target.setAttributeNS(xmlSpace, 'xml:space', 'preserve');
+      else target.removeAttributeNS(xmlSpace, 'space');
+    });
+  }, [commitXml]);
+
+  const commitCell = useCallback((sheetPath: string, address: string, text: string, formulaEntry = false) => {
+    setWorking(true);
+    return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry));
+  }, [commitXml]);
+
+  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>无法打开 Office 文件</strong><span>{error}</span></div>;
+  if (!model) return <div className="office-editor office-editor-loading" data-testid="office-document-editor" data-office-kind={kind}>正在读取文件…</div>;
+
+  return <div className="office-editor" data-testid="office-document-editor" data-office-kind={kind}>
+    <div className="office-editor-topline">
+      <span className="office-editor-kind">{kind === 'docx' ? 'WORD 文档' : kind === 'pptx' ? 'POWERPOINT 演示文稿' : 'EXCEL 工作簿'}</span>
+      <span className="office-editor-hint">{readOnly ? '只读预览' : '本地编辑'}</span>
+      {working && <span className="office-editor-saving" role="status">正在更新文件…</span>}
+    </div>
+    {kind === 'xlsx' && model.type === 'workbook'
+      ? <WorkbookEditor model={model} readOnly={readOnly} commitCell={commitCell}/>
+      : model.type === 'texts' && kind !== 'xlsx'
+        ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly} commitTextRun={commitTextRun}/>
+        : <div className="office-editor-empty">没有找到可编辑的文本内容。</div>}
+  </div>;
+}
+
+type TextRun = { id: string; value: string };
+type TextBlock = { id: string; title: string; runs: TextRun[] };
+type TextModel = { type: 'texts'; blocks: TextBlock[] };
+type Cell = { address: string; type: string; value: string; formula: string | null };
+type Sheet = { name: string; path: string; cells: Map<string, Cell>; rowCount: number; colCount: number };
+type WorkbookModel = { type: 'workbook'; sheets: Sheet[] };
+type OfficeModel = TextModel | WorkbookModel;
+
+function parseXml(value: string) {
+  if (/<!DOCTYPE/i.test(value)) throw new Error('为保护本地文件安全，不支持包含 DOCTYPE 的 Office XML');
+  const document = new DOMParser().parseFromString(value, 'application/xml');
+  if (document.getElementsByTagName('parsererror').length) throw new Error('Office XML 内容无效或无法解析');
+  return document;
+}
+
+function serializeXml(document: XMLDocument) {
+  return new XMLSerializer().serializeToString(document);
+}
+
+function allElements(node: Document | Element, localName: string) {
+  return Array.from(node.getElementsByTagNameNS('*', localName));
+}
+
+function directChild(node: Element, localName: string) {
+  return Array.from(node.children).find((child) => child.localName === localName) || null;
+}
+
+async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeModel> {
+  if (kind === 'xlsx') return { type: 'workbook', sheets: await loadWorkbook(zip) };
+  const paths = Object.keys(zip.files).filter((path) => {
+    if (kind === 'docx') return /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(path);
+    return /^ppt\/slides\/slide\d+\.xml$/i.test(path);
+  }).sort((a, b) => naturalCompare(a, b));
+  if (!paths.length) throw new Error(`文件中未找到 ${kind.toUpperCase()} 正文 XML`);
+  const blocks: TextBlock[] = [];
+  for (const path of paths) {
+    const entry = zip.file(path);
+    if (!entry) continue;
+    const document = parseXml(await entry.async('string'));
+    if (kind === 'pptx') {
+      const runs = allElements(document, 't').map((node, index) => ({
+        id: `${path}:${index}`,
+        value: node.textContent || '',
+      }));
+      if (runs.length) blocks.push({
+        id: path,
+        title: `第 ${blocks.length + 1} 张幻灯片`,
+        runs,
+      });
+      continue;
+    }
+    const paragraphs = allElements(document, 'p');
+    const groupedRuns = new Map<Element, TextRun[]>();
+    allElements(document, 't').forEach((node, runIndex) => {
+      let paragraph: Element | null = node.parentElement;
+      while (paragraph && paragraph.localName !== 'p') paragraph = paragraph.parentElement;
+      if (!paragraph) return;
+      const runs = groupedRuns.get(paragraph) || [];
+      runs.push({ id: `${path}:${runIndex}`, value: node.textContent || '' });
+      groupedRuns.set(paragraph, runs);
+    });
+    for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex += 1) {
+      const runs = groupedRuns.get(paragraphs[paragraphIndex]) || [];
+      if (!runs.length) continue;
+      blocks.push({
+        id: `${path}:${paragraphIndex}`,
+        title: `${path.replace('word/', '').replace('.xml', '')} · 段落 ${paragraphIndex + 1}`,
+        runs,
+      });
+    }
+  }
+  return { type: 'texts', blocks };
+}
+
+async function loadWorkbook(zip: JSZip): Promise<Sheet[]> {
+  const workbookFile = zip.file('xl/workbook.xml');
+  if (!workbookFile) throw new Error('工作簿中缺少 xl/workbook.xml');
+  const workbook = parseXml(await workbookFile.async('string'));
+  const relFile = zip.file('xl/_rels/workbook.xml.rels');
+  const relationships = relFile ? parseXml(await relFile.async('string')) : null;
+  const targets = new Map<string, string>();
+  if (relationships) {
+    for (const relation of allElements(relationships, 'Relationship')) {
+      const id = relation.getAttribute('Id');
+      const target = relation.getAttribute('Target');
+      if (id && target) targets.set(id, resolveZipPath('xl', target));
+    }
+  }
+  const shared = await loadSharedStrings(zip);
+  const sheets: Sheet[] = [];
+  for (const item of allElements(workbook, 'sheet')) {
+    const name = item.getAttribute('name') || `工作表 ${sheets.length + 1}`;
+    const relId = item.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')
+      || Array.from(item.attributes).find((attr) => attr.localName === 'id')?.value;
+    const path = relId ? targets.get(relId) : undefined;
+    if (!path) continue;
+    const file = zip.file(path);
+    if (!file) continue;
+    const document = parseXml(await file.async('string'));
+    const cells = new Map<string, Cell>();
+    let maxRow = 0;
+    let maxCol = 0;
+    for (const cellNode of allElements(document, 'c')) {
+      const address = cellNode.getAttribute('r')?.toUpperCase();
+      if (!address) continue;
+      const coords = parseAddress(address);
+      if (!coords) continue;
+      maxRow = Math.max(maxRow, coords.row);
+      maxCol = Math.max(maxCol, coords.col);
+      const type = cellNode.getAttribute('t') || 'n';
+      const valueNode = directChild(cellNode, 'v');
+      const formulaNode = directChild(cellNode, 'f');
+      const inlineNode = directChild(cellNode, 'is');
+      let value = valueNode?.textContent || '';
+      if (type === 's') {
+        const sharedIndex = Number(value);
+        value = Number.isInteger(sharedIndex) ? shared[sharedIndex] || '' : '';
+      } else if (type === 'inlineStr') {
+        value = inlineNode ? allElements(inlineNode, 't').map((node) => node.textContent || '').join('') : '';
+      } else if (type === 'b') {
+        value = value === '1' ? 'TRUE' : 'FALSE';
+      }
+      cells.set(address, { address, type, value, formula: formulaNode?.textContent ?? null });
+    }
+    sheets.push({ name, path, cells, rowCount: Math.max(20, Math.min(maxRow, 100)), colCount: Math.max(8, Math.min(maxCol, 26)) });
+  }
+  if (!sheets.length) throw new Error('工作簿中没有可读取的工作表');
+  return sheets;
+}
+
+async function loadSharedStrings(zip: JSZip) {
+  const file = zip.file('xl/sharedStrings.xml');
+  if (!file) return [] as string[];
+  const document = parseXml(await file.async('string'));
+  return allElements(document, 'si').map((item) => allElements(item, 't').map((node) => node.textContent || '').join(''));
+}
+
+function resolveZipPath(base: string, target: string) {
+  const parts = (target.startsWith('/') ? target.slice(1) : `${base}/${target}`).split('/');
+  const result: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') result.pop();
+    else result.push(part);
+  }
+  return result.join('/');
+}
+
+function naturalCompare(a: string, b: string) {
+  return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function parseAddress(address: string) {
+  const match = /^([A-Z]+)([1-9]\d*)$/.exec(address);
+  if (!match) return null;
+  let col = 0;
+  for (const char of match[1]) col = col * 26 + char.charCodeAt(0) - 64;
+  return { col, row: Number(match[2]) };
+}
+
+function columnLabel(col: number) {
+  let output = '';
+  while (col > 0) {
+    const remainder = (col - 1) % 26;
+    output = String.fromCharCode(65 + remainder) + output;
+    col = Math.floor((col - 1) / 26);
+  }
+  return output;
+}
+
+function getOrCreateCell(document: XMLDocument, address: string) {
+  const sheetData = allElements(document, 'sheetData')[0];
+  if (!sheetData) throw new Error('工作表 XML 缺少 sheetData');
+  const existing = allElements(sheetData, 'c').find((cell) => cell.getAttribute('r')?.toUpperCase() === address);
+  if (existing) return existing;
+  const coords = parseAddress(address);
+  if (!coords) throw new Error('单元格地址无效');
+  const namespace = sheetData.namespaceURI;
+  let row = Array.from(sheetData.children).find((item) => item.localName === 'row' && Number(item.getAttribute('r')) === coords.row) || null;
+  if (!row) {
+    row = document.createElementNS(namespace, 'row');
+    row.setAttribute('r', String(coords.row));
+    const nextRow = Array.from(sheetData.children).find((item) => item.localName === 'row' && Number(item.getAttribute('r')) > coords.row);
+    sheetData.insertBefore(row, nextRow || null);
+  }
+  const cell = document.createElementNS(namespace, 'c');
+  cell.setAttribute('r', address);
+  const nextCell = Array.from(row.children).find((item) => {
+    if (item.localName !== 'c') return false;
+    const parsed = parseAddress(item.getAttribute('r') || '');
+    return parsed !== null && parsed.col > coords.col;
+  });
+  row.insertBefore(cell, nextCell || null);
+  return cell;
+}
+
+function updateCellXml(document: XMLDocument, address: string, input: string, formulaEntry: boolean) {
+  const cell = getOrCreateCell(document, address);
+  const formula = directChild(cell, 'f');
+  const value = directChild(cell, 'v');
+  const inline = directChild(cell, 'is');
+  if (formulaEntry && input.startsWith('=')) {
+    const nextFormula = formula || document.createElementNS(cell.namespaceURI, 'f');
+    nextFormula.textContent = input.slice(1);
+    for (const attribute of ['t', 'ref', 'si']) nextFormula.removeAttribute(attribute);
+    if (!formula) cell.insertBefore(nextFormula, value || inline || null);
+    value?.remove();
+    inline?.remove();
+    cell.removeAttribute('t');
+    return;
+  }
+  formula?.remove();
+  if (input === '') {
+    value?.remove();
+    inline?.remove();
+    cell.removeAttribute('t');
+    return;
+  }
+  const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input.trim()) && Number.isFinite(Number(input));
+  if (numeric) {
+    inline?.remove();
+    cell.removeAttribute('t');
+    const valueNode = value || document.createElementNS(cell.namespaceURI, 'v');
+    valueNode.textContent = input.trim();
+    if (!value) cell.appendChild(valueNode);
+    return;
+  }
+  if (/^(true|false)$/i.test(input)) {
+    inline?.remove();
+    cell.setAttribute('t', 'b');
+    const valueNode = value || document.createElementNS(cell.namespaceURI, 'v');
+    valueNode.textContent = input.toLowerCase() === 'true' ? '1' : '0';
+    if (!value) cell.appendChild(valueNode);
+    return;
+  }
+  value?.remove();
+  inline?.remove();
+  cell.setAttribute('t', 'inlineStr');
+  const inlineNode = document.createElementNS(cell.namespaceURI, 'is');
+  const textNode = document.createElementNS(cell.namespaceURI, 't');
+  textNode.textContent = input;
+  if (/^\s|\s$/.test(input)) textNode.setAttributeNS('http://www.w3.org/XML/1998/namespace', 'xml:space', 'preserve');
+  inlineNode.appendChild(textNode);
+  cell.appendChild(inlineNode);
+}
+
+function TextDocumentEditor({
+  kind,
+  blocks,
+  readOnly,
+  commitTextRun,
+}: {
+  kind: 'docx' | 'pptx';
+  blocks: TextBlock[];
+  readOnly: boolean;
+  commitTextRun: (path: string, id: string, text: string) => Promise<void>;
+}) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  useEffect(() => setDrafts({}), [blocks]);
+  const runCount = blocks.reduce((count, block) => count + block.runs.length, 0);
+  const pathFor = (id: string) => id.slice(0, id.lastIndexOf(':'));
+  return <div className={`office-text-editor office-text-editor-${kind}`}>
+    <div className="office-content-summary"><span>{blocks.length} 个文本段落</span><i>·</i><span>{runCount} 个文字片段</span><span className="office-content-note">逐段编辑会保留字体、位置和格式设置</span></div>
+    {blocks.length ? <div className="office-text-blocks">
+      {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
+        <header><span>{block.title}</span><small>{block.runs.length} 段文字</small></header>
+        <div className="office-text-runs">
+          {block.runs.map((run, runIndex) => <label className="office-text-run" key={run.id}>
+            <span className="office-run-index">{String(runIndex + 1).padStart(2, '0')}</span>
+            <textarea
+              data-testid="office-text-run"
+              aria-label={`${block.title} 文字 ${runIndex + 1}`}
+              value={drafts[run.id] ?? run.value}
+              readOnly={readOnly}
+              rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
+              placeholder="空白文字片段"
+              onChange={(event) => setDrafts((current) => ({ ...current, [run.id]: event.target.value }))}
+              onBlur={() => {
+                const next = drafts[run.id];
+                if (next !== undefined && next !== run.value) {
+                  void commitTextRun(pathFor(run.id), run.id, next).then(() => {
+                    setDrafts((current) => { const copy = { ...current }; delete copy[run.id]; return copy; });
+                  });
+                }
+              }}
+              onKeyDown={(event) => {
+                if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') event.currentTarget.blur();
+              }}
+            />
+          </label>)}
+        </div>
+      </section>)}
+    </div> : <div className="office-editor-empty">文档中没有可编辑的文本内容。</div>}
+  </div>;
+}
+
+function WorkbookEditor({
+  model,
+  readOnly,
+  commitCell,
+}: {
+  model: WorkbookModel;
+  readOnly: boolean;
+  commitCell: (path: string, address: string, text: string, formulaEntry?: boolean) => Promise<void>;
+}) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [selected, setSelected] = useState('A1');
+  const [formulaDraft, setFormulaDraft] = useState('');
+  const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
+  const sheet = model.sheets[Math.min(activeIndex, model.sheets.length - 1)];
+  const selectedCell = sheet.cells.get(selected);
+  const selectionKey = `${activeIndex}:${selected}`;
+  useEffect(() => {
+    setActiveIndex((index) => Math.min(index, model.sheets.length - 1));
+    setCellDrafts({});
+  }, [model]);
+  useEffect(() => {
+    const cell = sheet.cells.get(selected);
+    setFormulaDraft(cell?.formula !== null && cell?.formula !== undefined ? `=${cell.formula}` : cell?.value || '');
+  }, [sheet, selected]);
+  const columns = useMemo(() => Array.from({ length: sheet.colCount }, (_, index) => columnLabel(index + 1)), [sheet.colCount]);
+  const rows = useMemo(() => Array.from({ length: sheet.rowCount }, (_, index) => index + 1), [sheet.rowCount]);
+  const range = `A1:${columns[columns.length - 1]}${sheet.rowCount}`;
+
+  const commitFormulaDraft = () => {
+    const current = sheet.cells.get(selected);
+    const original = current?.formula ? `=${current.formula}` : current?.value || '';
+    if (formulaDraft !== original) {
+      void commitCell(sheet.path, selected, formulaDraft, true).then(() => setCellDrafts((drafts) => {
+        const copy = { ...drafts }; delete copy[selectionKey]; return copy;
+      }));
+    }
+  };
+  const commitGridDraft = (address: string) => {
+    const key = `${activeIndex}:${address}`;
+    const draft = cellDrafts[key];
+    const original = sheet.cells.get(address)?.value || '';
+    if (draft !== undefined && draft !== original) {
+      void commitCell(sheet.path, address, draft, false).then(() => setCellDrafts((drafts) => {
+        const copy = { ...drafts }; delete copy[key]; return copy;
+      }));
+    }
+  };
+
+  return <div className="office-workbook">
+    <div className="office-sheet-tabs" role="tablist" aria-label="工作表">
+      {model.sheets.map((item, index) => <button
+        key={`${item.path}:${item.name}`}
+        type="button"
+        role="tab"
+        aria-selected={index === activeIndex}
+        data-testid="office-sheet-tab"
+        className={index === activeIndex ? 'active' : ''}
+        onClick={() => { setActiveIndex(index); setSelected('A1'); }}
+      >{item.name}</button>)}
+      <span className="office-sheet-spacer"/>
+      <span className="office-range-label">{range}</span>
+    </div>
+    <div className="office-formula-row">
+      <div className="office-name-box" aria-label="当前单元格">{selected}</div>
+      <span className="office-fx-mark">fx</span>
+      <input
+        className="office-formula-input"
+        aria-label="公式或单元格值"
+        data-testid="office-formula-input"
+        value={formulaDraft}
+        readOnly={readOnly}
+        onFocus={() => undefined}
+        onChange={(event) => setFormulaDraft(event.target.value)}
+        onBlur={commitFormulaDraft}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitFormulaDraft();
+            event.currentTarget.blur();
+          }
+        }}
+      />
+      {selectedCell?.formula && <span className="office-formula-badge">公式</span>}
+    </div>
+    <div className="office-sheet-grid-wrap">
+      <table className="office-sheet-grid" data-testid="office-sheet-grid" aria-label={`${sheet.name} 单元格网格`}>
+        <thead><tr><th className="office-row-header"/><>{columns.map((column) => <th key={column}>{column}</th>)}</></tr></thead>
+        <tbody>{rows.map((row) => <tr key={row}>
+          <th className="office-row-header">{row}</th>
+          {columns.map((column) => {
+            const address = `${column}${row}`;
+            const cell = sheet.cells.get(address);
+            const draftKey = `${activeIndex}:${address}`;
+            const display = cell?.value || '';
+            return <td key={address} className={selected === address ? 'selected' : ''}>
+              <input
+                data-testid={`office-cell-${address}`}
+                aria-label={`${sheet.name} ${address}`}
+                value={cellDrafts[draftKey] ?? display}
+                readOnly={readOnly}
+                onFocus={() => setSelected(address)}
+                onChange={(event) => setCellDrafts((drafts) => ({ ...drafts, [draftKey]: event.target.value }))}
+                onBlur={() => commitGridDraft(address)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.currentTarget.blur();
+                }}
+                title={cell?.formula ? `公式: =${cell.formula}` : display}
+              />
+            </td>;
+          })}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><span>{sheet.rowCount} 行 × {sheet.colCount} 列</span><i>·</i><span>{readOnly ? '只读网格预览' : '点击单元格编辑；公式不会在浏览器中运行'}</span></footer>
+  </div>;
+}

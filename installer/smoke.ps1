@@ -104,8 +104,26 @@ try {
     'upgrade data sentinel' | Set-Content -LiteralPath (Join-Path $data 'upgrade-sentinel.txt')
 
     Invoke-Setup $setup | Out-Null
-    foreach ($name in @('lile.exe','lile-launcher.exe')) {
-        if (-not (Test-Path (Join-Path $install $name))) { throw "Installed file missing: $name" }
+    $expectedFiles = @(
+        'lile.exe',
+        'lile-launcher.exe',
+        'ordering\dist\index.html',
+        'ordering\service.mjs',
+        'ordering\pdf.worker.mjs',
+        'ordering\workers\lile-worker.exe',
+        'ordering\workers\Dockerfile',
+        'ordering\workers\forecast.py',
+        'ordering\workers\ocr.py',
+        'ordering\workers\requirements.txt',
+        'browser\lile-browser.exe',
+        'browser\Microsoft.Web.WebView2.Core.dll',
+        'browser\Microsoft.Web.WebView2.WinForms.dll',
+        'browser\WebView2Loader.dll',
+        'browser\LICENSE.txt',
+        'browser\NOTICE.txt'
+    )
+    foreach ($relativePath in $expectedFiles) {
+        if (-not (Test-Path (Join-Path $install $relativePath))) { throw "Installed file missing: $relativePath" }
     }
 
     $shortcutPath = Join-Path $startMenuGroup 'lile.lnk'

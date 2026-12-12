@@ -26,6 +26,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 export const api = {
   state: () => request<AppState>("/api/state"),
+  access: () => request<{ mode: "ask" | "auto" | "full" }>("/api/access"),
+  setAccess: (mode: "ask" | "auto" | "full") =>
+    request<{ mode: "ask" | "auto" | "full" }>("/api/access", {
+      method: "POST",
+      body: JSON.stringify({ mode }),
+    }),
   authLocal: (token: string) =>
     request<void>("/api/auth/local", {
       method: "POST",
@@ -96,6 +102,11 @@ export const api = {
     }),
   check: () =>
     request<{ ok: boolean }>("/api/check", { method: "POST", body: "{}" }),
+  openBrowser: (url: string) =>
+    request<{ ok: boolean }>("/api/browser", {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    }),
   toggleSkill: (name: string, enabled: boolean) =>
     request<Skill>("/api/skills", {
       method: "POST",
