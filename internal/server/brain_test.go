@@ -190,7 +190,20 @@ func TestLearnIsIdempotentMetadataOnlyAndAutoImproveNeedsOptIn(t *testing.T) {
 	if err != nil || len(learnings) != 1 {
 		t.Fatalf("scoped learning list = %+v, %v", learnings, err)
 	}
+	down := brainRequest(t, a, http.MethodPost, "/api/brain", brainNoteRequest{Action: "feedback", Workspace: project.ID, Skill: "report", ScopeSkill: "report", LearningID: learnings[0].ID, Feedback: "negative"})
+	if down.Code != http.StatusOK || strings.Contains(a.recall(project.ID, "report", "prepare report"), "engine codex") {
+		t.Fatal("negative skill feedback did not change next skill recall")
+	}
+	if !strings.Contains(a.recall(project.ID, "", "prepare report"), "engine codex") {
+		t.Fatal("skill feedback leaked into agent preferences")
+	}
+	if strings.Contains(a.recall(project.ID, "docs", "prepare docs"), "engine codex") {
+		t.Fatal("unrelated skill inherited report scores")
+	}
 	feedback := brainRequest(t, a, http.MethodPost, "/api/brain", brainNoteRequest{Action: "feedback", Workspace: project.ID, Skill: "report", ScopeSkill: "report", LearningID: learnings[0].ID, Feedback: "positive"})
+	if !strings.Contains(a.recall(project.ID, "report", "prepare report"), "engine codex") {
+		t.Fatal("positive feedback did not restore preference")
+	}
 	if feedback.Code != http.StatusOK {
 		t.Fatalf("positive feedback = %d %s", feedback.Code, feedback.Body)
 	}

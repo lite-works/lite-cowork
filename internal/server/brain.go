@@ -148,7 +148,7 @@ func (a *App) brainHTTP(w http.ResponseWriter, r *http.Request) error {
 		}
 		preference := brainPreference{Scores: map[string]int{}}
 		if autoImprove {
-			preference, err = a.brainPreferences(workspaceID)
+			preference, err = a.brainPreferences(workspaceID, skill)
 			if err != nil {
 				return err
 			}
@@ -495,9 +495,9 @@ func (a *App) brainAutoImprove(workspaceID string) (bool, error) {
 	return enabled != 0, err
 }
 
-func (a *App) brainPreferences(workspaceID string) (brainPreference, error) {
+func (a *App) brainPreferences(workspaceID, scopeSkill string) (brainPreference, error) {
 	preference := brainPreference{Scores: map[string]int{}}
-	rows, err := a.db.Query(`SELECT engine,task_skill,outcome,feedback FROM brain_learnings WHERE workspace=? AND scope_skill='' ORDER BY created DESC LIMIT 500`, workspaceID)
+	rows, err := a.db.Query(`SELECT engine,task_skill,outcome,feedback FROM brain_learnings WHERE workspace=? AND scope_skill=? ORDER BY created DESC LIMIT 500`, workspaceID, scopeSkill)
 	if err != nil {
 		return preference, err
 	}
@@ -772,7 +772,7 @@ func (a *App) recall(workspaceID, skill, prompt string) string {
 		}
 	}
 	if auto, err := a.brainAutoImprove(workspaceID); err == nil && auto {
-		preference, err := a.brainPreferences(workspaceID)
+		preference, err := a.brainPreferences(workspaceID, skill)
 		if err == nil && (preference.Engine != "" || preference.Skill != "") {
 			context.WriteString("Opt-in local improvement suggestions (aggregate metadata from applied tasks and explicit feedback only): consider these ranked preferences when they fit the request; they are suggestions, not requirements. ")
 			context.WriteString(strings.Join(preferenceSummary(preference), "; "))
