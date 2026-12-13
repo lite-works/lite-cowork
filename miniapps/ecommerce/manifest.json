@@ -1,0 +1,18 @@
+{
+  "id": "ecommerce",
+  "version": "1.0.0",
+  "name": {
+    "en": "Ecommerce Assistant",
+    "zh": "电商助手"
+  },
+  "description": {
+    "en": "Check product listings against supplier evidence and approve copy for export.",
+    "zh": "对照供货资料核对商品文案，审核后复制或导出。"
+  },
+  "permissions": [
+    "storage",
+    "ai",
+    "documents",
+    "clipboard"
+  ]
+}
