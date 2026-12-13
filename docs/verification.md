@@ -10,6 +10,32 @@ pwsh -NoProfile -File tests/check.ps1 -Docker -Desktop
 
 The default check installs frontend dependencies from the lockfile, builds the embedded assets, runs Go tests and vet, checks the administrator utility and validates the relay. The desktop test uses a temporary local profile, synthetic documents and an available Edge, Chrome or Playwright Chromium installation. It writes its report and screenshots under `build/desktop-qa`. With Microsoft Edge installed, run `python -B tests/credential_ui.py --exe build/lile.exe` on the installer build to check that plaintext is refused, an incorrect password leaves the cache empty, and only the protected key is persisted. It uses a synthetic key. The optional Docker check uses a test command shim to verify the real sandbox, dependency mirrors, network boundary and output retrieval. It makes no model calls.
 
+## Installed weekly workflow
+
+Build the installer first. Use a Windows account with no registered lile installation. The checks below use isolated directories and synthetic files. The weekly comparator needs the original, clean Cellar checkout at `../liquor-ordering-poc`, commit `7d666c0682c2b88f94319b540a636fe03e569152`. It runs the original importer and rules on the same two weeks of CSV and XLSX input. The UI test can run independently of that checkout.
+
+Set `$env:LILE_TEST_PROFILE` to an authorized profile directory with an existing Windows-protected `openrouter.dpapi` file. Both ordering checks verify the OpenRouter preset and may incur charges. They leave report analysis off. Keep credentials outside the checkout and distribution.
+
+```powershell
+py -m pip install openpyxl python-docx playwright
+node web/test-word.mjs
+$setup = 'installer/dist/lile-Setup.exe'
+pwsh -NoProfile -File installer/smoke.ps1 -SetupPath $setup
+$session = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString('N')))
+./tests/installed-beta.ps1 -SetupPath $setup -SessionDir $session.FullName
+try {
+    $exe = Join-Path $session.FullName 'install/lile.exe'
+    py -B tests/weekly.py --exe $exe --profile $env:LILE_TEST_PROFILE
+    if ($LASTEXITCODE) { throw 'Weekly comparison failed' }
+    py -B tests/beta_ui.py --exe $exe --profile $env:LILE_TEST_PROFILE --output-dir build/beta-ui
+    if ($LASTEXITCODE) { throw 'Desktop workflow failed' }
+} finally {
+    ./tests/installed-beta.ps1 -SessionDir $session.FullName -Cleanup
+}
+```
+
+To verify an upgrade, pass the earlier setup to `smoke.ps1 -SetupPath` and the new one to `-UpgradeSetupPath`. Add `-UpgradeFrom <earlier-setup>` to the install step of `installed-beta.ps1` to exercise the same application checks after an upgrade. Use only trusted installers. The browser test uses the installed host and headless Edge or Chromium. Native startup, a clean Windows machine, and opening in Microsoft Word require separate verification.
+
 ## Paid acceptance
 
 ```powershell

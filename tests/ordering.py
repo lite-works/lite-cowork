@@ -191,8 +191,12 @@ def assert_locked(state, phase):
         raise RuntimeError(f"uploaded-report permission was not off {phase}")
 
 
-def start_host(exe, data_dir, port, log_path, isolated_home):
+def start_host(exe, data_dir, port, log_path, isolated_home, *, installed_only=False):
     env = os.environ.copy()
+    if installed_only:
+        env["PATH"] = os.path.join(env["SYSTEMROOT"], "System32")
+        env.pop("NODE_PATH", None)
+        env.pop("NODE_OPTIONS", None)
     env["LILE_DATA_DIR"] = str(data_dir)
     env["LILE_PORT"] = str(port)
     env["USERPROFILE"] = str(isolated_home)
@@ -205,6 +209,7 @@ def start_host(exe, data_dir, port, log_path, isolated_home):
     with log_path.open("ab") as log:
         return subprocess.Popen(
             [str(exe), "serve", "--port", str(port)],
+            cwd=exe.parent if installed_only else None,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,

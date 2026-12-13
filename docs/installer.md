@@ -33,7 +33,7 @@ Before uninstalling or manually changing data, copy `%LOCALAPPDATA%\lile\data` a
 | The app does not open | Retry from the Start menu. If Windows reports a WebView2 issue, close Lile, reconnect to the internet, start it again, and allow its WebView2 handling to finish. If it still fails, record the displayed error and Windows version for support. |
 | Ordering asks for setup | In **Settings**, import the current encrypted admin packet and run the OpenRouter connection check. Ask the administrator for a replacement packet if it cannot be decrypted or verified. |
 | Ordering cannot connect | Confirm internet access and that the provisioned OpenRouter preset is active for this account, then run the connection check again. Do not paste credentials into support messages. |
-| A sample or live report looks wrong | Reopen its preview, check the store, SKU, date, units, and mapping, then correct or discard the draft. Keep the original source report unchanged. |
+| A sample or live report looks wrong | Reopen its preview, check the store, SKU, date, case quantities, and mapping, then correct or discard the draft. Keep the original source report unchanged. |
 | An order export is missing or unexpected | Return to the order review, inspect each line and its reason, then regenerate the single reviewed CSV. Lile does not place the order with a supplier. |
 | A document is not where expected | Check the workspace chosen when saving. Use **Open documents** to browse and open it. Keep a separate backup of important originals. |
 

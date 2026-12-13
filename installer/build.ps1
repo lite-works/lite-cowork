@@ -124,13 +124,12 @@ try {
     Copy-Item -LiteralPath $nodeSource -Destination (Join-Path $orderingStage 'node.exe') -Force
     Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $orderingStage 'NODE-LICENSE.txt') -Force
     Copy-Item (Join-Path $orderingDist '*') $orderingStageDist -Recurse -Force
-    $bundles = @(Get-ChildItem -LiteralPath $orderingBundle -Filter '*.mjs' -File)
-    if ($bundles.Count -eq 0) { throw 'ordering/bundle contains no .mjs runtime files.' }
-    foreach ($bundleFile in $bundles) { Copy-Item -LiteralPath $bundleFile.FullName -Destination $orderingStage -Force }
-    foreach ($workerFile in @(Get-ChildItem -LiteralPath (Join-Path $ordering 'workers') -File | Where-Object {
-        $_.Name -eq 'Dockerfile' -or $_.Extension -eq '.py' -or $_.Name -like 'requirements*.txt'
-    })) {
-        Copy-Item -LiteralPath $workerFile.FullName -Destination $orderingStageWorkers -Force
+    # The bundle directory can also contain local diagnostics or test builds.
+    foreach ($name in @('service.mjs','pdf.worker.mjs')) {
+        Copy-Item -LiteralPath (Join-Path $orderingBundle $name) -Destination $orderingStage -Force
+    }
+    foreach ($name in @('Dockerfile','forecast.py','ocr.py','requirements.txt')) {
+        Copy-Item -LiteralPath (Join-Path $ordering "workers/$name") -Destination $orderingStageWorkers -Force
     }
     if (-not (Test-Path (Join-Path $orderingStageWorkers 'Dockerfile'))) { throw 'ordering/workers/Dockerfile is missing.' }
 

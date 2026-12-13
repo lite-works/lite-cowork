@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Install')]
 param(
     [Parameter(Mandatory=$true, ParameterSetName='Install')][string] $SetupPath,
+    [Parameter(ParameterSetName='Install')][string] $UpgradeFrom,
     [Parameter(Mandatory=$true)][string] $SessionDir,
     [Parameter(Mandatory=$true, ParameterSetName='Cleanup')][switch] $Cleanup
 )
@@ -36,7 +37,7 @@ if ($Cleanup) {
     if (Test-Path -LiteralPath (Join-Path $expectedInstall 'lile.exe')) { throw 'Uninstall left the application executable; session retained.' }
     if (Test-Path -LiteralPath $appRegistration) { throw 'Uninstall left the app registration; session retained.' }
     $groupPath = Join-Path $programs ([string]$owned.Group)
-    if (Test-Path -LiteralPath $groupPath) { Remove-Item -LiteralPath $groupPath -Recurse -Force }
+    if (Test-Path -LiteralPath $groupPath) { throw 'Uninstall left the Start Menu group behind.' }
     $desktopShortcut = Join-Path $desktop 'lile.lnk'
     if ($owned.DesktopHash) {
         if (-not (Test-Path -LiteralPath $desktopShortcut) -or (Get-FileHash -LiteralPath $desktopShortcut -Algorithm SHA256).Hash -ne [string]$owned.DesktopHash) { throw 'The existing desktop shortcut changed; session retained.' }
@@ -70,7 +71,14 @@ try {
     $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
     $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
     $env:LILE_PORT = [string]$port
-    $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=$install", "/GROUP=$group")
+    $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=`"$install`"", "/GROUP=$group")
+    if ($UpgradeFrom) {
+        $previous = (Resolve-Path -LiteralPath $UpgradeFrom -ErrorAction Stop).Path
+        $prior = Start-Process -FilePath $previous -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
+        if ($prior.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $install 'lile.exe'))) {
+            throw 'Previous version did not install in the isolated directory.'
+        }
+    }
     $p = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
     if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode). Session retained for diagnosis or -Cleanup." }
 

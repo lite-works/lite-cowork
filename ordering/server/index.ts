@@ -17,7 +17,7 @@ import {
   type PromotionHistoryProfile,
 } from "../src/domain.js";
 import { importFiles, inspectFiles, type UploadFile } from "./import.js";
-import { calculate } from "./rules.js";
+import { calculate, dayDiff } from "./rules.js";
 import { rollingOriginBacktest } from "./forecast.js";
 import { forecastOrderPlan } from "./rules.js";
 import {
@@ -456,6 +456,21 @@ async function importAndActivate(files: UploadFile[], confirmOcrReview: boolean)
     datasetId: candidateId,
     write: (rows) => historyStore.stageCandidateHistory(candidateId, rows),
   });
+  // Allow diagnostic imports into an empty workspace. Never retire a saved
+  // draft for a bundle with no current inventory and price pair.
+  if (Object.keys(decisions).length) {
+    const today = new Date().toISOString().slice(0, 10);
+    const fresh = ({ asOf }: { asOf: string }) => {
+      const age = dayDiff(today, asOf);
+      return age >= 0 && age <= defaults.maxAge;
+    };
+    const priced = new Set(next.current.filter(fresh).map((price) => price.sku));
+    if (!next.sources.some((s) => s.kind === "reorder") ||
+        !next.stocks.some((stock) => fresh(stock) && priced.has(stock.sku))) {
+      historyStore.discardHistoryCandidate(candidateId);
+      return { status: 422, body: { error: "Inventory or prices are missing, stale or future-dated. Your reviewed draft was kept. Choose current reports." } };
+    }
+  }
   const releaseCommit = workspaceCommitGate.tryAcquire();
   if (!releaseCommit) {
     historyStore.discardHistoryCandidate(candidateId);

@@ -33,6 +33,11 @@ ChangesEnvironment=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
+[InstallDelete]
+; Retire Vite's generated, content-hashed entry points when upgrading.
+Type: files; Name: "{app}\ordering\dist\assets\index-????????.js"
+Type: files; Name: "{app}\ordering\dist\assets\index-????????.css"
+
 [Files]
 Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -45,7 +50,7 @@ Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontc
 [Icons]
 Name: "{group}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"
 Name: "{group}\Quickstart (English)"; Filename: "{app}\docs\Quickstart.en.html"
-Name: "{group}\快速入门（简体中文）"; Filename: "{app}\docs\Quickstart.zh-CN.html"
+Name: "{group}\Quickstart (Simplified Chinese)"; Filename: "{app}\docs\Quickstart.zh-CN.html"
 Name: "{autodesktop}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"; Tasks: desktopicon
 
 [UninstallDelete]

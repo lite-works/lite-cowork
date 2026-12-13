@@ -98,12 +98,7 @@ function Test-PortOpen([int] $Port) {
     finally { $client.Close() }
 }
 
-try {
-    & $PythonPath $fixtureScript seed (Join-Path $data 'lile.sqlite')
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated SQLite fixture.' }
-    'upgrade data sentinel' | Set-Content -LiteralPath (Join-Path $data 'upgrade-sentinel.txt')
-
-    Invoke-Setup $setup | Out-Null
+function Test-PackagedAssetsAndQuickstartLinks {
     $expectedFiles = @(
         'lile.exe',
         'lile-launcher.exe',
@@ -129,18 +124,35 @@ try {
         'demo\sales.csv'
     )
     foreach ($relativePath in $expectedFiles) {
-        if (-not (Test-Path (Join-Path $install $relativePath))) { throw "Installed file missing: $relativePath" }
+        if (-not (Test-Path -LiteralPath (Join-Path $install $relativePath))) { throw "Installed file missing after candidate setup: $relativePath" }
     }
 
+    $shell = New-Object -ComObject WScript.Shell
+    $quickstarts = @(
+        @{ Link = 'Quickstart (English).lnk'; Target = 'docs\Quickstart.en.html' },
+        @{ Link = 'Quickstart (Simplified Chinese).lnk'; Target = 'docs\Quickstart.zh-CN.html' }
+    )
+    foreach ($quickstart in $quickstarts) {
+        $linkPath = Join-Path $startMenuGroup $quickstart.Link
+        if (-not (Test-Path -LiteralPath $linkPath)) { throw "Start Menu quickstart link was not created after candidate setup: $($quickstart.Link)" }
+        $shortcut = $shell.CreateShortcut($linkPath)
+        $expectedTarget = [IO.Path]::GetFullPath((Join-Path $install $quickstart.Target))
+        if ([string]::IsNullOrWhiteSpace($shortcut.TargetPath) -or
+            [IO.Path]::GetFullPath($shortcut.TargetPath) -ne $expectedTarget) {
+            throw "Quickstart link has the wrong document target: $($shortcut.TargetPath)"
+        }
+    }
+}
+
+try {
+    & $PythonPath $fixtureScript seed (Join-Path $data 'lile.sqlite')
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated SQLite fixture.' }
+    'upgrade data sentinel' | Set-Content -LiteralPath (Join-Path $data 'upgrade-sentinel.txt')
+
+    Invoke-Setup $setup | Out-Null
     $shortcutPath = Join-Path $startMenuGroup 'lile.lnk'
     if (-not (Test-Path $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
     $shell = New-Object -ComObject WScript.Shell
-    foreach ($quickstart in @('Quickstart (English).lnk','快速入门（简体中文）.lnk')) {
-        $quickstartLink = Join-Path $startMenuGroup $quickstart
-        if (-not (Test-Path $quickstartLink)) { throw "Start Menu quickstart link was not created: $quickstart" }
-        $quickstartShortcut = $shell.CreateShortcut($quickstartLink)
-        if (-not (Test-Path -LiteralPath $quickstartShortcut.TargetPath)) { throw "Start Menu quickstart link target is missing: $($quickstartShortcut.TargetPath)" }
-    }
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $launcherPath = Join-Path $install 'lile-launcher.exe'
     if ($shortcut.TargetPath -ne $launcherPath) { throw 'Shortcut does not launch the GUI-subsystem launcher.' }
@@ -211,6 +223,7 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
 
     # Reinstall a newer setup over the same per-user app ID and check real task/db data.
     Invoke-Setup $upgradeSetup | Out-Null
+    Test-PackagedAssetsAndQuickstartLinks
     if (-not (Test-Path (Join-Path $data 'upgrade-sentinel.txt'))) { throw 'Upgrade removed the isolated user-data sentinel.' }
     Test-DatabaseFixture
 

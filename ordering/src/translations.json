@@ -1,4 +1,5 @@
 {
+  "Inventory or prices are missing, stale or future-dated. Your reviewed draft was kept. Choose current reports.": "库存或价格报表缺失、过期或日期在未来。已保留审核草稿，请选择当前报表。",
   " Generate Order Report": "生成订货报告",
   "Try sample reports": "试用示例报表",
   "Review at least one decision before generating an order report.": "请至少审核一个决策，然后再生成订货报告。",
