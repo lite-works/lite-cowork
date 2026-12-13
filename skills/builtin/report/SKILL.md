@@ -1,20 +1,20 @@
 ---
 name: report
-description: Create a source-linked Markdown sales report from a CSV using exact decimal arithmetic and a checked script.
+description: Create a source-linked Markdown table summary from a CSV using exact decimal arithmetic and a checked script.
 ---
 
 ## Caller and request
 
-Given `sales.csv` with columns `id,amount`, produce `report.md` listing every source ID and the exact decimal sum of `amount`.
+Given `data.csv` with columns `id,amount`, produce `report.md` listing every source ID and the exact decimal sum of `amount`.
 
 ## Invocation
 
-Run this single command from the directory containing `sales.csv`. `PIP_INDEX_URL` must be set by the runtime to its approved package index. The skill files are mounted read-only at `/opt/skill`.
+Run this single command from the directory containing `data.csv`. `PIP_INDEX_URL` must be set by the runtime to its approved package index. The skill files are mounted read-only at `/opt/skill`.
 
 Both Claude Code and Codex should run this same command in the shared runtime shell.
 
 ```sh
-python3 -m pip install --disable-pip-version-check --no-input --index-url "$PIP_INDEX_URL" tabulate==0.9.0 && python3 /opt/skill/scripts/report.py sales.csv report.md && python3 /opt/skill/scripts/test_report.py sales.csv report.md
+python3 -m pip install --disable-pip-version-check --no-input --index-url "$PIP_INDEX_URL" tabulate==0.9.0 && python3 /opt/skill/scripts/report.py data.csv report.md && python3 /opt/skill/scripts/test_report.py data.csv report.md
 ```
 
 ## Expected result

@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.1"
+  #define AppVersion "0.4.0"
 #endif
 #ifndef RepoRoot
   #define RepoRoot ".."
@@ -33,31 +33,9 @@ ChangesEnvironment=no
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
-[InstallDelete]
-; Remove only known 0.2.0 Ordering runtime files during the platform migration.
-Type: files; Name: "{app}\ordering\node.exe"
-Type: files; Name: "{app}\ordering\NODE-LICENSE.txt"
-Type: files; Name: "{app}\ordering\service.mjs"
-Type: files; Name: "{app}\ordering\pdf.worker.mjs"
-Type: files; Name: "{app}\ordering\dist\index.html"
-Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Reorder_Riverbend.csv"
-Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Other_Stores.csv"
-Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Future_Prices.csv"
-Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Current_Prices.csv"
-Type: files; Name: "{app}\ordering\dist\assets\index-????????.js"
-Type: files; Name: "{app}\ordering\dist\assets\index-????????.css"
-Type: files; Name: "{app}\ordering\workers\lile-worker.exe"
-Type: files; Name: "{app}\ordering\workers\Dockerfile"
-Type: files; Name: "{app}\ordering\workers\forecast.py"
-Type: files; Name: "{app}\ordering\workers\ocr.py"
-Type: files; Name: "{app}\ordering\workers\requirements.txt"
-
 [Files]
 Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
-; Never include Node from a stale build, and never remove a 0.3.0 user's pinned runtime.
-Source: "{#BuildDir}\runtime\lile-worker.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
-Source: "{#BuildDir}\compat\Ordering.lileapp"; DestDir: "{app}\compat"; Flags: ignoreversion
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -134,12 +112,154 @@ begin
             (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
 end;
 
+function IsSHA256(const Value: String): Boolean;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := Length(Value) = 64;
+  if not Result then exit;
+  for I := 1 to Length(Value) do
+  begin
+    C := Value[I];
+    if not (((C >= '0') and (C <= '9')) or ((C >= 'a') and (C <= 'f')) or ((C >= 'A') and (C <= 'F'))) then
+    begin
+      Result := False;
+      exit;
+    end;
+  end;
+end;
+
+function CompareVersions(V1, V2: String): Integer;
+var
+  P, N1, N2: Integer;
+begin
+  Result := 0;
+  while (Result = 0) and ((V1 <> '') or (V2 <> '')) do
+  begin
+    P := Pos('.', V1);
+    if P > 0 then begin N1 := StrToIntDef(Copy(V1, 1, P - 1), -1); Delete(V1, 1, P); end
+    else if V1 <> '' then begin N1 := StrToIntDef(V1, -1); V1 := ''; end
+    else N1 := 0;
+    P := Pos('.', V2);
+    if P > 0 then begin N2 := StrToIntDef(Copy(V2, 1, P - 1), -1); Delete(V2, 1, P); end
+    else if V2 <> '' then begin N2 := StrToIntDef(V2, -1); V2 := ''; end
+    else N2 := 0;
+    if N1 < 0 then Result := -1
+    else if N2 < 0 then Result := 1
+    else if N1 < N2 then Result := -1
+    else if N1 > N2 then Result := 1;
+  end;
+end;
+
+function LegacyAppsPresent: Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if FindFirst(ExpandConstant('{localappdata}\lile\data\miniapps\*'), FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name <> '.') and (FindRec.Name <> '..') then
+        begin
+          Result := True;
+          exit;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function CoreNeedsLegacyTransition: Boolean;
+var
+  InstalledVersion: String;
+begin
+  if not LegacyAppsPresent then begin Result := False; exit; end;
+  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1', 'DisplayVersion', InstalledVersion) then
+  begin
+    Result := True;
+    exit;
+  end;
+  Result := CompareVersions(InstalledVersion, '0.4.0') < 0;
+end;
+
+function VerifyMigrationReceipt: Boolean;
+var
+  ReceiptPath, DataPath, TargetPath, TargetDataPath, LegacyDataPath, AppsRoot: String;
+  InventoryPath, InventoryDataPath, InventoryHash: String;
+  CoreVersion, InstalledVersion, AppsVersion, AppsInstallLocation: String;
+  CoreLileHash, CoreLauncherHash, AppsLileHash, AppsLauncherHash: String;
+  LegacyInventoryHash, TargetInventoryHash, BundleHash: String;
+begin
+  Result := False;
+  DataPath := ExpandFileName(ExpandConstant('{localappdata}\lite-cowork-apps\data'));
+  ReceiptPath := ExpandFileName(DataPath + '\migration\ready.ini');
+  if not FileExists(ReceiptPath) then exit;
+  if CompareText(GetIniString('migration', 'format', '', ReceiptPath), 'lite-cowork-migration-v1') <> 0 then exit;
+  if CompareText(GetIniString('migration', 'status', '', ReceiptPath), 'READY') <> 0 then exit;
+  CoreVersion := GetIniString('migration', 'core_version', '', ReceiptPath);
+  if CoreVersion = '' then exit;
+  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1', 'DisplayVersion', InstalledVersion) then exit;
+  if CompareText(CoreVersion, InstalledVersion) <> 0 then exit;
+  TargetPath := ExpandFileName(GetIniString('migration', 'target_dir', '', ReceiptPath));
+  TargetDataPath := ExpandFileName(GetIniString('migration', 'target_data_dir', '', ReceiptPath));
+  if CompareText(TargetPath, ExpandFileName(ExpandConstant('{app}'))) <> 0 then exit;
+  if CompareText(TargetDataPath, DataPath) <> 0 then exit;
+  AppsRoot := ExpandFileName(GetIniString('migration', 'apps_root', '', ReceiptPath));
+  if CompareText(AppsRoot, ExpandFileName(ExpandConstant('{localappdata}\Programs\lite-cowork-apps'))) <> 0 then exit;
+  AppsVersion := GetIniString('migration', 'apps_version', '', ReceiptPath);
+  if AppsVersion = '' then exit;
+  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{1B6C0D9A-2D63-4E89-9C46-90D041B7842A}_is1', 'DisplayVersion', InstalledVersion) then exit;
+  if CompareText(AppsVersion, InstalledVersion) <> 0 then exit;
+  if not RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{1B6C0D9A-2D63-4E89-9C46-90D041B7842A}_is1', 'InstallLocation', AppsInstallLocation) then exit;
+  if CompareText(RemoveBackslashUnlessRoot(ExpandFileName(AppsInstallLocation)), AppsRoot) <> 0 then exit;
+  LegacyDataPath := ExpandFileName(GetIniString('migration', 'legacy_data_dir', '', ReceiptPath));
+  if CompareText(LegacyDataPath, ExpandFileName(ExpandConstant('{localappdata}\lile\data'))) <> 0 then exit;
+  LegacyInventoryHash := GetIniString('migration', 'legacy_inventory_sha256', '', ReceiptPath);
+  TargetInventoryHash := GetIniString('migration', 'target_inventory_sha256', '', ReceiptPath);
+  BundleHash := GetIniString('migration', 'bundle_manifest_sha256', '', ReceiptPath);
+  if (not IsSHA256(LegacyInventoryHash)) or (not IsSHA256(TargetInventoryHash)) or (not IsSHA256(BundleHash)) then exit;
+  InventoryPath := ExpandFileName(DataPath + '\migration\target-inventory.ini');
+  if not FileExists(InventoryPath) then exit;
+  if CompareText(GetIniString('inventory', 'format', '', InventoryPath), 'lite-cowork-migration-data-v1') <> 0 then exit;
+  InventoryDataPath := ExpandFileName(GetIniString('inventory', 'data_dir', '', InventoryPath));
+  InventoryHash := GetIniString('inventory', 'sha256', '', InventoryPath);
+  if CompareText(InventoryDataPath, DataPath) <> 0 then exit;
+  if CompareText(InventoryHash, TargetInventoryHash) <> 0 then exit;
+  CoreLileHash := GetIniString('migration', 'core_lile_sha256', '', ReceiptPath);
+  CoreLauncherHash := GetIniString('migration', 'core_launcher_sha256', '', ReceiptPath);
+  AppsLileHash := GetIniString('migration', 'apps_lile_sha256', '', ReceiptPath);
+  AppsLauncherHash := GetIniString('migration', 'apps_launcher_sha256', '', ReceiptPath);
+  if (not IsSHA256(CoreLileHash)) or (not IsSHA256(CoreLauncherHash)) or
+     (not IsSHA256(AppsLileHash)) or (not IsSHA256(AppsLauncherHash)) then exit;
+  if not FileExists(ExpandConstant('{app}\lile.exe')) then exit;
+  if not FileExists(ExpandConstant('{app}\lile-launcher.exe')) then exit;
+  if CompareText(GetSHA256OfFile(ExpandConstant('{app}\lile.exe')), CoreLileHash) <> 0 then exit;
+  if CompareText(GetSHA256OfFile(ExpandConstant('{app}\lile-launcher.exe')), CoreLauncherHash) <> 0 then exit;
+  if not FileExists(AppsRoot + '\lile.exe') then exit;
+  if not FileExists(AppsRoot + '\lile-launcher.exe') then exit;
+  if CompareText(GetSHA256OfFile(AppsRoot + '\lile.exe'), AppsLileHash) <> 0 then exit;
+  if CompareText(GetSHA256OfFile(AppsRoot + '\lile-launcher.exe'), AppsLauncherHash) <> 0 then exit;
+  Result := True;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
   BootstrapperPath: String;
 begin
   Result := '';
+  { Refuse to replace an installation that still owns legacy apps
+    unless the separate migration flow left a receipt for this exact
+    target tree and preserved user-data root. This check runs before --stop. }
+  if CoreNeedsLegacyTransition and (not VerifyMigrationReceipt) then
+  begin
+    Result := 'This version still has installed apps. Run Lite Cowork Offline Upgrade before updating the editor. Your existing installation has been kept.';
+    exit;
+  end;
   { Ask the running service to stop gracefully before replacing executable files.
     `lile stop` refuses while jobs are active; never force-kill the host. }
   if RegKeyExists(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1') or

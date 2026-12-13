@@ -55,23 +55,6 @@ func (a *App) Handler(ui fs.FS) http.Handler {
 			respond(w, nil, err)
 		}
 	})
-	mux.HandleFunc("/ordering/", func(w http.ResponseWriter, r *http.Request) {
-		a.miniappStatic(w, r, "ordering", "/"+strings.TrimPrefix(r.URL.Path, "/ordering/"))
-	})
-	mux.HandleFunc("/miniapps/", func(w http.ResponseWriter, r *http.Request) {
-		idAndPath := strings.TrimPrefix(r.URL.Path, "/miniapps/")
-		id, rest, found := strings.Cut(idAndPath, "/")
-		if id == "" {
-			http.NotFound(w, r)
-			return
-		}
-		if !found || rest == "" {
-			rest = "/"
-		} else {
-			rest = "/" + rest
-		}
-		a.miniappStatic(w, r, id, rest)
-	})
 	mux.Handle("/", http.FileServerFS(ui))
 	return mux
 }
@@ -82,40 +65,24 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	decode := func(v any) error { return json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(v) }
 	ok := func() { respond(w, object{"ok": true}, nil) }
-	if strings.HasPrefix(r.URL.Path, "/api/ordering/") {
-		return a.orderingHTTP(w, r)
-	}
-	if r.URL.Path == "/api/ordering" {
-		return a.orderingHTTP(w, r)
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/miniapps") {
-		return a.miniappHTTP(w, r)
+	if strings.HasPrefix(r.URL.Path, "/api/documents/") {
+		if !local {
+			return errors.New("open files on the Windows host only")
+		}
+		return a.documentsHTTP(w, r)
 	}
 	if r.URL.Path == "/api/brain" {
 		return a.brainHTTP(w, r)
 	}
-	if op == "POST /api/reports/sales" {
+	switch op {
+	case "POST /api/apps/open":
 		if !local {
-			return errors.New("this action is available on the Windows host only")
+			return errors.New("open applications on the Windows host only")
 		}
-		var req salesRequest
-		if err := decode(&req); err != nil {
+		if err := openApps(); err != nil {
 			return err
 		}
-		report, err := a.createSalesReport(req)
-		respond(w, report, err)
-		return nil
-	}
-	if strings.HasPrefix(r.URL.Path, "/api/app-bridge/") {
-		id := strings.TrimPrefix(r.URL.Path, "/api/app-bridge/")
-		if id == "" || strings.Contains(id, "/") {
-			http.NotFound(w, r)
-			return nil
-		}
-		a.capabilityHTTP(w, r, id)
-		return nil
-	}
-	switch op {
+		ok()
 	case "GET /api/access", "POST /api/access":
 		return a.accessHTTP(w, r)
 	case "PUT /api/file":
@@ -152,8 +119,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		_, err = vault.Load(a.dir)
-		respond(w, object{"local": local, "ready": err == nil, "docker": dockerReady(), "models": object{"claude": Model, "codex": Model}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
+		ready, docker := false, false
+		if q.Get("diagnostics") == "1" {
+			_, err = vault.Load(a.dir)
+			ready, docker = err == nil, dockerReady()
+		}
+		respond(w, object{"local": local, "appsAvailable": local && appsLauncher() != "", "ready": ready, "docker": docker, "models": object{"claude": Model, "codex": Model}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
 	case "POST /api/tasks":
 		var t Task
 		if err := decode(&t); err != nil {

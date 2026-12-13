@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, FileCode2, LoaderCircle } from 'lucide-react';
 import { api } from '../api';
+import { standalone, type NativeDocument } from '../standalone';
 import { DocumentEditor } from './DocumentEditor';
 import { useEditorText } from './language';
 import './viewers.css';
@@ -26,7 +27,7 @@ function decode(bytes: Uint8Array) {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
-export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyChange }: { workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
+export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, task, onClose, onSaved, onDirtyChange }: { nativeDocument?: NativeDocument; onNativeSaved?: (document: NativeDocument) => void; workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const t = useEditorText();
   const [payload, setPayload] = useState<Uint8Array | null>(null);
   const [error, setError] = useState('');
@@ -45,13 +46,17 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
     let active = true;
     setPayload(null);
     setError('');
+    if (nativeDocument) {
+      setPayload(Uint8Array.from(atob(nativeDocument.content), c => c.charCodeAt(0)));
+      return;
+    }
     api.file(workspace, path, task).then(body => {
       if (active) setPayload(body.bytes);
     }).catch(e => {
       if (active) setError(e instanceof Error ? e.message : t('Unable to open file', '无法打开文件'));
     });
     return () => { active = false; };
-  }, [workspace, path, task, reload]);
+  }, [workspace, path, task, reload, nativeDocument]);
 
   useEffect(() => {
     let active = true;
@@ -99,6 +104,21 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
     onDirtyChange?.(false);
     onSaved?.(savedPath, useWorkspaceFile);
   }, [onSaved, onDirtyChange]);
+  const saveNative = useCallback(async (bytes: Uint8Array) => {
+    if (!nativeDocument || !onNativeSaved) return;
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    }
+    const content = btoa(binary);
+    const result = await standalone.saveAs({
+      documentId: nativeDocument.documentId || undefined, name: nativeDocument.name, content,
+    });
+    if ('cancelled' in result) return;
+    setDirty(false);
+    onDirtyChange?.(false);
+    onNativeSaved({ ...nativeDocument, ...result, content });
+  }, [nativeDocument, onNativeSaved, onDirtyChange]);
   const changed = useCallback((value: boolean) => {
     setDirty(value);
     onDirtyChange?.(value);
@@ -127,7 +147,7 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
       : <div className="viewer-scroll">
         {baselineState === 'error' && <div className="viewer-error" role="status">{t('The original version could not be loaded. Showing the staged file without a diff.', '无法加载原始版本。当前显示暂存文件，不提供差异对比。')}</div>}
         <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div>}>
-          {editableKind ? <DocumentEditor workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
+          {editableKind ? <DocumentEditor draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
             isCSV ? <div className="file-preview-stack"><CSVViewer content={text}/>{task && <TextViewer content={text} baseline={baseline} path={path}/>}</div>
               : ext === 'pdf' ? <PDFViewer bytes={bytes}/>
               : ext === 'docx' || ext === 'pptx' ? <OfficeViewer bytes={bytes} kind={ext}/>

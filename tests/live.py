@@ -48,8 +48,8 @@ def main():
         for engine in ("claude", "codex"):
             workspace = Path(tmp) / engine
             workspace.mkdir()
-            source = workspace / "sales.csv"
-            shutil.copyfile(ROOT / "demo" / "sales.csv", source)
+            source = workspace / "data.csv"
+            shutil.copyfile(ROOT / "demo" / "data.csv", source)
             original = sha(source)
             start = time.monotonic()
             task = json.loads(call("run", "--workspace", workspace, "--skill", "report",

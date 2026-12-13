@@ -73,7 +73,6 @@ try {
     $listener.Start(); $port = $listener.LocalEndpoint.Port; $listener.Stop()
     $env:LILE_PORT = [string]$port
     $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=`"$install`"", "/GROUP=$group")
-    $legacyRuntimeHashes = @{}
     if ($UpgradeFrom) {
         $previous = (Resolve-Path -LiteralPath $UpgradeFrom -ErrorAction Stop).Path
         $prior = Start-Process -FilePath $previous -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
@@ -84,17 +83,12 @@ try {
             & $BeforeUpgrade (Join-Path $install 'lile.exe')
             if ($LASTEXITCODE) { throw 'Pre-upgrade fixture failed.' }
         }
-        foreach ($relative in @('runtime\node.exe','runtime\NODE-LICENSE.txt')) {
-            $path = Join-Path $install $relative
-            if (Test-Path -LiteralPath $path -PathType Leaf) { $legacyRuntimeHashes[$relative] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
-        }
-        if ($legacyRuntimeHashes.Count -notin @(0,2)) { throw 'Previous setup has only one of the paired Node runtime/license files.' }
     }
     $p = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
     if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode). Session retained for diagnosis or -Cleanup." }
 
     # Require byte-for-byte parity for every staged file and reject unaccounted installed files.
-    $stagedRoots = @('lile.exe','lile-launcher.exe','runtime','browser','demo','docs','compat')
+    $stagedRoots = @('lile.exe','lile-launcher.exe','browser','demo','docs')
     $staged = @(
         foreach ($entry in $stagedRoots) {
             $source = Join-Path $stage $entry
@@ -104,7 +98,7 @@ try {
             } else { $source.Substring($stage.Length).TrimStart('\') }
         }
     )
-    if (@($staged | Where-Object { [IO.Path]::GetFileName($_) -ieq 'node.exe' -or [IO.Path]::GetFileName($_) -ieq 'NODE-LICENSE.txt' }).Count) { throw 'The staged core 0.3.1 payload contains Node or its license.' }
+    if (@($staged | Where-Object { $_ -match '^(runtime|ordering|workers|compat|miniapps)(\\|$)' -or [IO.Path]::GetFileName($_) -match '^(node\.exe|NODE-LICENSE\.txt|lile-worker\.exe)$' }).Count) { throw 'The staged core payload contains a mini-app runtime, worker, or compatibility package.' }
     $installed = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -notlike 'unins*' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
     foreach ($relative in $staged) {
         $dest = Join-Path $install $relative
@@ -113,20 +107,12 @@ try {
         $destHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
         if ($sourceHash -ne $destHash) { throw "Installed file differs from staged build: $relative" }
     }
-    $preservedLegacyRuntime = @($legacyRuntimeHashes.Keys)
-    $unexpected = @($installed | Where-Object { $_ -notin $staged -and $_ -notin $preservedLegacyRuntime })
+    $unexpected = @($installed | Where-Object { $_ -notin $staged })
     if ($unexpected.Count) { throw "Installed files are absent from staged build: $($unexpected -join ', ')" }
-    foreach ($relative in @('runtime\lile-worker.exe','compat\Ordering.lileapp')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "Shared runtime file missing: $relative" }
+    $forbiddenPaths = @('runtime','ordering','workers','compat','miniapps')
+    foreach ($relative in $forbiddenPaths) {
+        if (Test-Path -LiteralPath (Join-Path $install $relative)) { throw "Installed core unexpectedly contains mini-app path: $relative" }
     }
-    foreach ($relative in @('runtime\node.exe','runtime\NODE-LICENSE.txt')) {
-        $path = Join-Path $install $relative
-        if ($relative -in $legacyRuntimeHashes.Keys) {
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $legacyRuntimeHashes[$relative]) { throw "Upgrade changed or removed the previous runtime file: $relative" }
-        } elseif (Test-Path -LiteralPath $path) { throw "Fresh install unexpectedly contains a Node runtime file: $relative" }
-    }
-    $nodeFiles = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -ieq 'node.exe' -or $_.Name -ieq 'NODE-LICENSE.txt' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
-    if (@($nodeFiles | Where-Object { $_ -notin $legacyRuntimeHashes.Keys }).Count) { throw 'Core 0.3.1 app contains an unexpected Node runtime file.' }
     $shortcutPath = Join-Path (Join-Path $programs $group) 'Lite Cowork.lnk'
     if (-not (Test-Path -LiteralPath $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
     if (Test-Path -LiteralPath (Join-Path (Join-Path $programs $group) 'lile.lnk')) { throw 'The legacy Start Menu shortcut was not migrated or duplicates the new shortcut.' }

@@ -82,7 +82,14 @@ def assert_visible(page: Page, selector: str, label: str) -> None:
         raise AssertionError(f"{label} did not become visible") from error
 
 
-def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, object]:
+def close_sidebar(page: Page) -> None:
+    shade = page.locator("button.mobile-shade")
+    if shade.count() and shade.is_visible():
+        shade.click()
+        shade.wait_for(state="hidden", timeout=5_000)
+
+
+def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Path, output: Path) -> dict[str, object]:
     console_errors: list[str] = []
     http_errors: list[dict[str, object]] = []
     results: dict[str, object] = {"themes": {}, "previews": {}}
@@ -125,33 +132,43 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
         page.on("response", lambda response: http_errors.append({"status": response.status, "url": response.url}) if response.status >= 400 else None)
         page.goto(f"{base_url}/#local={ephemeral_token}", wait_until="networkidle", timeout=20_000)
         assert_visible(page, ".app-shell", "desktop home")
-        home_heading = page.locator(".hero h1")
+        home_heading = page.locator(".file-first-home .hero h1")
         home_heading.wait_for(state="visible")
-        if "What would you like" not in home_heading.inner_text():
+        if "Start with a file" not in home_heading.inner_text():
             page.locator(".lang-button").click()
-            page.locator(".hero h1", has_text="What would you like").wait_for(timeout=5_000)
-        page.locator(".project-list").get_by_text("desktop-fixtures", exact=True).wait_for()
+            page.locator(".file-first-home .hero h1", has_text="Start with a file").wait_for(timeout=5_000)
+        assert page.get_by_test_id("open-native-file").count() == 1
+        assert page.get_by_test_id("new-native-draft").count() == 1
+        assert page.get_by_test_id("show-ai-task").count() == 1
+        assert page.get_by_test_id("recent-files").count() == 0, "empty recent-files section should be hidden"
+        assert page.get_by_test_id("sales-report-action").count() == 0
         page.screenshot(path=str(output / "home-empty-light-en-large.png"), full_page=True)
-        # The simplified home has one compact document entry and no repeated
-        # destination cards. Capture its supported language and viewport variants.
-        assert page.get_by_test_id("open-documents").count() == 1
-        assert page.get_by_test_id("sales-report-action").count() == 1
-        page.get_by_test_id("open-documents").click()
-        assert_visible(page, ".artifact-drawer", "offline document entry")
-        page.screenshot(path=str(output / "offline-documents-empty.png"), full_page=True)
-        page.locator(".artifact-drawer button[aria-label='Close']").click()
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=str(output / "home-empty-light-en-small.png"), full_page=True)
-        page.locator(".lang-button").click()
-        page.get_by_role("heading", name="今天想完成什么工作？").wait_for(timeout=5_000)
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("language-zh").click()
+        page.locator(".modal-card .modal-head button").click()
+        page.get_by_role("heading", name="从一个文件开始").wait_for(timeout=5_000)
         page.screenshot(path=str(output / "home-empty-light-zh-small.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 1000})
         page.screenshot(path=str(output / "home-empty-light-zh-large.png"), full_page=True)
-        page.locator(".lang-button").click()
-        results["home"] = "empty simplified home has one offline document entry; English and Chinese at small and large viewports"
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("language-en").click()
+        page.locator(".modal-card .modal-head button").click()
+        results["home"] = "minimal file-first home has Open file and New draft; empty recents are hidden; English and Chinese at desktop and mobile sizes"
+
+        # The home was captured with no workspace. Add a disposable fixture only
+        # for the independent preview checks below.
+        fixture_workspace = api_json(base_url, "/api/workspaces", local_bearer, {"path": str(fixtures)})
+        if not fixture_workspace.get("id"):
+            raise AssertionError("fixture workspace registration returned no workspace id")
+        page.reload(wait_until="networkidle")
 
         # Exercise the settings surface and verify the theme controls update CSS.
-        page.locator(".top-actions button[title='Settings']").click()
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
         page.get_by_role("heading", name="Workspace settings").wait_for()
         page.get_by_test_id("engine-claude").wait_for()
         page.get_by_test_id("manage-skills").wait_for()
@@ -159,9 +176,10 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
         page.get_by_role("button", name="Dark").click()
         dark_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         page.screenshot(path=str(output / "settings-dark.png"), full_page=True)
-        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
+        page.locator(".modal-card .modal-head button").click()
         page.screenshot(path=str(output / "home-empty-dark-en-large.png"), full_page=True)
-        page.locator(".top-actions button[title='Settings']").click()
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
         page.get_by_role("button", name="Light").click()
         light_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         results["themes"] = {"dark": dark_background, "light": light_background}
@@ -175,27 +193,35 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
 
         # Engine choice now lives in settings; verify it updates there without
         # submitting a task or invoking an engine.
-        page.locator(".top-actions button[title='Settings']").click()
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
         codex = page.get_by_test_id("engine-codex")
         codex.wait_for(state="visible")
         page.screenshot(path=str(output / "settings-engine.png"), full_page=True)
         codex.click()
         assert codex.get_attribute("aria-pressed") == "true"
         results["engine_picker"] = "Claude Code and Codex options visible in settings; Codex selection updated"
-        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
+        page.locator(".modal-card .modal-head button").click()
 
         # Open the skills manager and confirm the embedded built-ins are visible.
-        page.locator(".top-actions button[title='Settings']").click()
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
         page.get_by_test_id("manage-skills").click()
         page.get_by_role("heading", name="Skills").wait_for()
         skill_names = page.locator(".skill-info b").all_text_contents()
         assert skill_names, "skills manager opened without any built-in skills"
         page.screenshot(path=str(output / "skills.png"), full_page=True)
         results["skills"] = skill_names
-        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
+        page.locator(".modal-card .modal-head button").click()
 
         # Browse the four generated formats through the actual artifact drawer.
-        page.locator(".top-actions button[title='Browse files']").click()
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.get_by_test_id("menu").click()
+        page.get_by_test_id("open-documents").click()
+        shade = page.locator("button.mobile-shade")
+        if shade.count() and shade.is_visible():
+            shade.click()
+        page.set_viewport_size({"width": 1440, "height": 1000})
         page.get_by_role("button", name="sales.csv", exact=True).wait_for()
 
         def check_csv() -> dict[str, object]:
@@ -264,9 +290,10 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
 
         # Capture the final home in light mode and fail on browser runtime errors.
         page.get_by_role("button", name="Close preview", exact=True).first.click()
-        page.locator(".top-actions button[title='Settings']").click()
+        close_sidebar(page)
+        page.get_by_test_id("open-settings").click()
         page.get_by_role("button", name="Light").click()
-        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
+        page.locator(".modal-card .modal-head button").click()
         page.screenshot(path=str(output / "home-final-light.png"), full_page=True)
         results["console_errors"] = console_errors
         results["http_errors"] = http_errors
@@ -331,18 +358,15 @@ def main() -> int:
                     token = token_path.read_text(encoding="utf-8").strip()
                     if not token:
                         raise RuntimeError("local bearer token was not created")
-                    api_json(base_url, "/api/workspaces", token, {"path": str(fixtures)})
                     state = api_json(base_url, "/api/state", token)
-                    if not state.get("workspaces"):
-                        raise RuntimeError("fixture workspace registration returned no workspace")
                     # Short-lived browser credential. This route is intentionally distinct
                     # from the persistent CLI bearer and is provided by the local host.
                     bootstrap = api_json(base_url, "/api/bootstrap", token, {})
                     ephemeral = bootstrap.get("token")
                     if not ephemeral:
                         raise RuntimeError("POST /api/bootstrap did not return a browser token")
-                    report.update({"port": port, "workspace": str(fixtures), "state": {"local": state.get("local"), "skills": len(state.get("skills", [])), "key_configured": state.get("ready")}})
-                    report.update(run_ui(base_url, ephemeral, output))
+                    report.update({"port": port, "workspace": "added only after empty-home screenshots", "state": {"local": state.get("local"), "skills": len(state.get("skills", [])), "key_configured": state.get("ready")}})
+                    report.update(run_ui(base_url, ephemeral, token, fixtures, output))
                     if report.get("failures"):
                         report["error"] = "; ".join(report["failures"])
                     else:

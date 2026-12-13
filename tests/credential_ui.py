@@ -55,7 +55,8 @@ def check(exe, data):
                 with page.expect_response(url + "/api/settings") as event:
                     button.click()
                 assert event.value.ok == valid
-                assert api_json(url, "/api/state", cli)["ready"] == valid
+                diagnostic_state = api_json(url, "/api/state?diagnostics=1", cli)
+                assert diagnostic_state["ready"] == valid, f"vault readiness mismatch after {'valid' if valid else 'invalid'} import"
             form.wait_for(state="hidden")
             cache = (data / "openrouter.dpapi").read_bytes()
             assert cache and raw.encode() not in cache

@@ -12,17 +12,11 @@ export type Task = {
   created: string;
   error?: string;
   changes: Change[];
-  report?: {
-    kind: "sales";
-    sourcePath: string;
-    outputPath: string;
-    total: string;
-    rows: number;
-    previousTaskId?: string;
-  };
+  repeatOf?: string;
 };
 export type AppState = {
   local: boolean;
+  appsAvailable?: boolean;
   ready: boolean;
   docker: boolean;
   ori?: { claude: string; codex: string };

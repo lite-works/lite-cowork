@@ -2942,9 +2942,6 @@ kbd {
   background: transparent; color: var(--muted); font-size: 12px;
 }
 .home-quick-actions button:hover { background: var(--hover); color: var(--text); border-color: var(--line-strong); }
-.home-quick-actions .sales-report-action { color: var(--text); }
-.home-quick-actions .sales-repeat-home { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 25%, var(--line)); }
-.sales-repeat-home small { max-width: 210px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--soft); font-size: 10px; }
 .start-recents {
   width: min(760px, 100%); margin: 25px 0 0; padding: 0;
   border: 0; gap: 7px;
@@ -2958,7 +2955,6 @@ kbd {
 .settings-tools { display: grid; gap: 9px; }
 .settings-tools .settings-label { grid-column: 1 / -1; }
 .settings-tools .secondary-button { width: 100%; display: flex; align-items: center; justify-content: flex-start; gap: 9px; }
-.sales-report { --border: var(--line); --background: var(--bg); --panel: var(--paper); }
 .internal-panel-header .back-link { font-size: 12px; }
 @media (max-width: 850px) {
   .home-view { padding-top: 42px; }
