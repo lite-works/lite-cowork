@@ -1212,8 +1212,8 @@ function App() {
   );
   if (!workspaceReady)
     return (
-      <div className="setup-shell">
-        <header className="setup-header">
+      <div className={embedded ? "setup-shell embedded-setup" : "setup-shell"}>
+        {!embedded && <header className="setup-header">
           <div className="setup-brand">
             <span className="brand-icon">
               <Wine size={24} />
@@ -1246,7 +1246,7 @@ function App() {
               <option value="zh-CN">简体中文</option>
             </select>
           </label>}
-        </header>
+        </header>}
         <main className="setup-card" aria-labelledby="setup-title">
           <span className="setup-step">{t("Required setup")}</span>
           <h1 id="setup-title">{t("Connect OpenRouter @preset/auto")}</h1>
@@ -1291,7 +1291,41 @@ function App() {
     (forecastPage + 1) * forecastPageSize,
   );
   return (
-    <div className="app">
+    <div className={embedded ? "app embedded" : "app"}>
+      {embedded ? (
+        <nav className="embedded-toolbar" aria-label={t("Main navigation")}>
+          <button
+            className={view === "workspace" ? "nav active" : "nav"}
+            onClick={() => setView("workspace")}
+          >
+            <ClipboardList size={16} />{t("Order workspace")}
+          </button>
+          <button className="nav" onClick={() => setModal("reports")}>
+            <FileSpreadsheet size={16} />{t("Reports & data")}
+            <span className="nav-count">{dataset?.sources.length ?? 0}</span>
+          </button>
+          <button
+            className={view === "review" ? "nav active" : "nav"}
+            onClick={() => setView("review")}
+          >
+            <Check size={16} />{t("Reviewed draft")}
+            <span className="nav-count">{reviewed.length}</span>
+          </button>
+          <button className="nav" onClick={() => setModal("rules")}>
+            <SlidersHorizontal size={16} />{t("Ordering rules")}
+          </button>
+          {dataset && stores.length > 0 && <label className="embedded-store">
+            <Building2 size={15} />
+            <select aria-label={t("Selected store")} value={store} onChange={(e) => setStore(e.target.value as typeof store)}>
+              {stores.map((s) => <option key={s}>{s}</option>)}
+            </select>
+            <ChevronDown size={13} />
+          </label>}
+          <button className="nav embedded-help" aria-label={t("Pilot guide")} title={t("Pilot guide")} onClick={() => setModal("help")}>
+            <CircleHelp size={17} />
+          </button>
+        </nav>
+      ) : (
       <aside className="sidebar">
         <a className="brand" href="#" onClick={(e) => e.preventDefault()}>
           <span className="brand-icon">
@@ -1374,8 +1408,9 @@ function App() {
           </div>
         </div>
       </aside>
+      )}
       <main>
-        <header className="topbar">
+        {!embedded && <header className="topbar">
           <div>
             <Building2 size={16} />
             <select
@@ -1424,9 +1459,9 @@ function App() {
               {t(" Local pilot")}
             </div>
           </div>
-        </header>
+        </header>}
         <div className="content">
-          <div className="page-heading">
+          {!embedded && <div className="page-heading">
             <div>
               <div className="eyebrow">{t("A CLEARER WAY TO ORDER")}</div>
               <h1>
@@ -1448,7 +1483,7 @@ function App() {
               <Upload size={16} />
               {t(" Upload reports")}
             </button>
-          </div>
+          </div>}
           {error && (
             <div role="alert" className="alert error">
               <AlertTriangle size={18} />
@@ -1475,17 +1510,17 @@ function App() {
           )}
           {!dataset ? (
             <section className="empty-hero">
-              <div className="empty-art">
+              {embedded ? <FileSpreadsheet size={34} color="#0a84ff" /> : <div className="empty-art">
                 <Wine size={58} />
                 <span />
                 <Package size={36} />
-              </div>
-              <div className="eyebrow">{t("YOUR NEXT ORDER STARTS HERE")}</div>
-              <h2>
+              </div>}
+              {!embedded && <div className="eyebrow">{t("YOUR NEXT ORDER STARTS HERE")}</div>}
+              {embedded ? <h2>{t("Upload reports")}</h2> : <h2>
                 {t("Bring your reports.")}
                 <br />
                 {t("Leave the busywork.")}
-              </h2>
+              </h2>}
               <p>
                 {t(
                   "One workspace for inventory, sales, price changes and the stock sitting at your other stores.",
@@ -1500,7 +1535,7 @@ function App() {
                   {t(" Upload my reports")}
                 </button>
               </div>
-              <div className="empty-features">
+              {!embedded && <div className="empty-features">
                 <span>
                   <FileSpreadsheet />
                   {t(" Flexible report headers")}
@@ -1513,7 +1548,7 @@ function App() {
                   <Sparkles />
                   {t(" OpenRouter @preset/auto analysis workspace")}
                 </span>
-              </div>
+              </div>}
             </section>
           ) : (
             <>

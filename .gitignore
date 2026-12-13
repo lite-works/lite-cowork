@@ -1,4 +1,5 @@
 /build/
+/.codex-attachments/
 /tools/
 /dist/
 *.exe

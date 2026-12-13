@@ -203,6 +203,17 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                         setup_text = frame.locator("body").inner_text()[:800]
                         raise RuntimeError(f"Ordering did not open after GUI provider verification: {setup_text}") from error
                     report["provider_verification"] = "completed through Ordering GUI"
+                    expect(frame.locator(".embedded-toolbar")).to_be_visible()
+                    expect(frame.locator(".sidebar, .topbar, .page-heading")).to_have_count(0)
+                    expect(page.locator(".miniapp-view header")).to_have_count(0)
+                    expect(page.locator(".breadcrumbs")).to_contain_text("Ordering")
+                    page.set_viewport_size({"width": 1120, "height": 740})
+                    toolbar = frame.locator(".embedded-toolbar")
+                    expect(frame.locator(".embedded-store")).to_have_count(0)
+                    assert toolbar.evaluate("(bar) => bar.scrollWidth <= bar.clientWidth && [...bar.querySelectorAll('button')].every(el => parseInt(getComputedStyle(el).fontSize) > 0)")
+                    page.screenshot(path=str(output / "ordering-compact.png"))
+                    page.set_viewport_size({"width": 1440, "height": 1000})
+                    report["embedded_layout"] = "Host owns title and sidebar, Ordering uses one compact business toolbar"
 
                     ordering_started = time.monotonic()
                     frame.get_by_role("button", name="Reports & data").click()
@@ -218,6 +229,7 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     page.screenshot(path=str(output / "ordering-imported.png"), full_page=True)
 
                     frame.get_by_label("Selected store").select_option(label="Riverbend")
+                    assert toolbar.evaluate("(bar) => bar.offsetHeight < 64")
                     frame.get_by_role("button", name="Regular replenishment", exact=False).click()
                     row = frame.locator("tbody tr").filter(has_text="100101").first
                     row.wait_for(state="visible", timeout=20_000)
@@ -248,6 +260,7 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
                     frame.get_by_role("button", name="报表与数据").wait_for(state="visible")
                     frame.locator("tbody tr").filter(has_text="100101").wait_for(state="visible")
+                    frame.locator("html").evaluate("() => window.scrollTo(0, 0)")
                     page.screenshot(path=str(output / "ordering-language-zh.png"), full_page=True)
                     set_host_language(page, "en")
                     expect(frame.locator("html")).to_have_attribute("lang", "en")

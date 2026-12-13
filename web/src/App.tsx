@@ -15,6 +15,7 @@ import {
   Maximize2,
   Minimize2,
   ArrowUpRight,
+  ArrowLeft,
   Brain,
   Globe2,
   FilePlus2,
@@ -46,7 +47,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, type MiniApp } from "./api";
 import type { OrderReport } from "./word";
 import "./start.css";
 import type { AppState, EventItem, Task } from "./types";
@@ -334,7 +335,7 @@ function App() {
   const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? message : message;
   const [modal, setModal] = useState<Modal>(null);
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
-  const [libraryVisit, setLibraryVisit] = useState(0);
+  const [miniApp, setMiniApp] = useState<MiniApp>();
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [accessSaving, setAccessSaving] = useState(false);
@@ -809,7 +810,7 @@ function App() {
   if (loading)
     return (
       <div className="boot-screen">
-        <div className="brand-mark">l</div>
+        <img className="brand-mark" src="/favicon.svg?v=2" alt="lile" />
         <span>{c.loading}</span>
       </div>
     );
@@ -817,7 +818,7 @@ function App() {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="brand-mark">l</div>
+          <img className="brand-mark" src="/favicon.svg?v=2" alt="lile" />
           <h1>{c.signIn}</h1>
           <p>{localizeError(authError) || c.tokenHint}</p>
           <form
@@ -874,7 +875,7 @@ function App() {
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
-            <div className="brand-mark">l</div>
+            <img className="brand-mark" src="/favicon.svg?v=2" alt="" />
             <span>lile</span>
             <small>cowork</small>
           </div>
@@ -906,7 +907,7 @@ function App() {
           data-testid="miniapps-nav"
           className={`nav-row panel-nav ${activePanel === "miniapps" ? "active" : ""}`}
           onClick={() => {
-            setLibraryVisit(visit => visit + 1);
+            setMiniApp(undefined);
             setActivePanel("miniapps");
             setDrawer(false);
             setSidebarOpen(false);
@@ -1031,9 +1032,15 @@ function App() {
             <Menu size={18} />
           </button>
           <div className="breadcrumbs">
+            {activePanel === "miniapps" && miniApp && (
+              <button className="icon-button miniapp-back" data-testid="back-to-miniapps" aria-label={c.miniApps}
+                title={c.miniApps} onClick={() => setMiniApp(undefined)}>
+                <ArrowLeft size={17} />
+              </button>
+            )}
             <span>
               {activePanel === "miniapps"
-                ? c.miniApps
+                ? miniApp?.name[lang] || miniApp?.name.en || c.miniApps
                 : activePanel === "brain"
                   ? c.brain
                   : state.workspaces.find((w) => w.id === workspace)?.name ||
@@ -1129,7 +1136,7 @@ function App() {
         )}
         <section className="workspace-content">
           {activePanel === "miniapps" ? (
-            <MiniApps key={libraryVisit} lang={lang} onBack={() => setActivePanel("workspace")} onReport={openReport} />
+            <MiniApps current={miniApp} onOpen={setMiniApp} lang={lang} onBack={() => setActivePanel("workspace")} onReport={openReport} />
           ) : activePanel === "brain" ? (
             <Suspense
               fallback={<div className="viewer-loading">{c.loading}</div>}
@@ -1151,6 +1158,7 @@ function App() {
               </div>
               <div className="start-actions">
                 <button data-testid="open-miniapps" onClick={() => {
+                  setMiniApp(undefined);
                   setActivePanel("miniapps");
                   setDrawer(false);
                 }}>

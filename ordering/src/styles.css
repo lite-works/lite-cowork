@@ -2901,6 +2901,87 @@ label textarea {
   background: #eaf3ff;
   color: #0a84ff;
 }
+.app.embedded {
+  display: block;
+  min-height: 100vh;
+}
+.embedded-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  padding: 9px 22px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #fff;
+}
+.embedded-toolbar .nav {
+  width: auto;
+  min-height: 34px;
+  margin: 0;
+  padding: 7px 10px;
+  gap: 7px;
+  white-space: nowrap;
+}
+.embedded-toolbar .nav-count {
+  margin-left: 2px;
+}
+.embedded-toolbar:not(:has(.embedded-store)) .embedded-help {
+  margin-left: auto;
+}
+.embedded .empty-hero {
+  border: 0;
+  padding-top: clamp(40px, 17vh, 180px);
+}
+.embedded .empty-hero h2 { font-size: 22px; margin: 12px 0 8px; letter-spacing: -.4px; }
+.embedded .empty-hero p { font-size: 14px; color: #596579; }
+.embedded-store {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  margin-left: auto;
+  padding: 4px 9px;
+  border: 1px solid #d8dee8;
+  border-radius: 8px;
+  color: #334155;
+  background: #fff;
+}
+.embedded-store select {
+  appearance: none;
+  margin: 0;
+  padding: 0 2px;
+  font-size: 13px;
+  width: auto;
+  cursor: pointer;
+  max-width: min(240px, 36vw);
+  border: 0;
+  outline: 0;
+  color: inherit;
+  background: transparent;
+}
+.embedded-store select:focus-visible {
+  outline: 2px solid #91c5ff;
+}
+.embedded main {
+  width: 100%;
+}
+.embedded .content {
+  padding: 18px clamp(12px, 2vw, 24px);
+}
+.embedded .daily-brief {
+  padding: 16px 20px;
+  margin-bottom: 16px;
+}
+.embedded-setup {
+  min-height: 100vh;
+  padding: 20px;
+}
+.embedded-setup .setup-card {
+  margin: auto;
+}
 @media (max-width: 600px) {
   .setup-shell {
     padding: 18px 16px 32px;
@@ -2909,6 +2990,30 @@ label textarea {
     margin: auto;
     padding: 28px 22px;
     border-radius: 20px;
+  }
+  .embedded-toolbar {
+    gap: 3px;
+    padding: 7px 10px;
+  }
+  .embedded-toolbar .nav {
+    min-height: 32px;
+    padding: 6px 7px;
+    font-size: 10px;
+  }
+  .embedded-toolbar .nav svg {
+    width: 14px;
+  }
+  .embedded-store {
+    margin-left: 0;
+    min-height: 32px;
+    padding: 3px 7px;
+    font-size: 10px;
+  }
+  .embedded-store select {
+    max-width: 36vw;
+  }
+  .embedded .content {
+    padding-top: 18px;
   }
 }
 /* Dense operational tables still need readable type and clear contrast. */

@@ -46,7 +46,8 @@ foreach ($required in @($core, $winforms, $loader)) {
 
 $source = Join-Path $PSScriptRoot 'Browser.cs'
 $exe = Join-Path $output 'lile-browser.exe'
-& $compiler /nologo /target:winexe /platform:x64 "/out:$exe" "/reference:$core" "/reference:$winforms" $source
+$icon = Join-Path $PSScriptRoot '..\lile.ico'
+& $compiler /nologo /target:winexe /platform:x64 "/win32icon:$icon" "/out:$exe" "/reference:$core" "/reference:$winforms" $source
 if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE." }
 Copy-Item -LiteralPath $core -Destination $output -Force
 Copy-Item -LiteralPath $winforms -Destination $output -Force

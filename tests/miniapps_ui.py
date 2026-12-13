@@ -43,6 +43,7 @@ def check(exe: Path, package: Path, output: Path):
                 if index < 4:
                     context.close()
             page.screenshot(path=str(output / "home.png"))
+            assert page.locator(".brand-lockup img").evaluate("(img) => img.complete && img.naturalWidth > 0")
             assert "Ordering" not in page.locator("body").inner_text()
             page.get_by_test_id("miniapps-nav").click()
             expect(page.get_by_text("No mini apps installed")).to_be_visible()
@@ -75,7 +76,9 @@ def check(exe: Path, package: Path, output: Path):
             page.keyboard.press("Escape")
             expect(frame.get_by_test_id("count")).to_have_text("1")
             page.screenshot(path=str(output / "counter-zh.png"))
-            page.get_by_test_id("miniapps-nav").click()
+            expect(page.locator(".breadcrumbs")).to_contain_text("计数器")
+            expect(page.locator(".miniapp-view header")).to_have_count(0)
+            page.get_by_test_id("back-to-miniapps").click()
             page.once("dialog", lambda dialog: dialog.accept())
             page.get_by_test_id("remove-miniapp-counter").click()
             expect(launch).to_have_count(0)

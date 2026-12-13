@@ -66,6 +66,7 @@ namespace LileBrowser
         public MainForm(bool isApp, string initialAddress, bool allowLoopbackForTest = false)
         {
             appMode = isApp;
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             allowLoopbackForSmoke = allowLoopbackForTest;
             this.initialAddress = initialAddress;
             appAddress = isApp ? initialAddress : "";

@@ -31,7 +31,7 @@ function renderCounter(storage: ScopedStorage): HTMLElement {
   return View({
     className: "counter-card",
     children: [
-      Text({ children: words.heading, as: "h1" }),
+      window.parent === window ? Text({ children: words.heading, as: "h1" }) : null,
       View({ className: "count-panel", children: [countLabel, countOutput] }),
       View({ className: "actions", children: [incrementButton, resetButton] }),
     ],

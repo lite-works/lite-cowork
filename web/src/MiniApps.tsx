@@ -6,14 +6,15 @@ import { useEditorText, type Lang } from "./viewers/language";
 import "./miniapps.css";
 
 type Props = {
+  current?: MiniApp;
+  onOpen: (app: MiniApp) => void;
   lang: Lang;
   onBack: () => void;
   onReport: (value: OrderReport) => void;
 };
 
-function MiniAppView({ app, lang, onBack, onReport }: Props & { app: MiniApp }) {
+function MiniAppView({ app, lang, onReport }: Props & { app: MiniApp }) {
   const frame = useRef<HTMLIFrameElement>(null);
-  const t = useEditorText();
   const name = app.name[lang] || app.name.en;
   const sendLanguage = () => {
     frame.current?.contentWindow?.postMessage({
@@ -36,12 +37,6 @@ function MiniAppView({ app, lang, onBack, onReport }: Props & { app: MiniApp }) 
   }, [app.id, onReport]);
 
   return <section className="internal-panel miniapp-view">
-    <header className="internal-panel-header">
-      <button className="back-link" onClick={onBack}>
-        <ArrowLeft size={16}/> {t("Mini Apps", "小程序")}
-      </button>
-      <div><h1>{name}</h1></div>
-    </header>
     <iframe ref={frame} src={`/api/desktop/miniapps/${app.id}/`} title={name}
       onLoad={sendLanguage} className="internal-panel-frame" />
   </section>;
@@ -52,7 +47,7 @@ export default function MiniApps(props: Props) {
   const {lang} = props;
   const input = useRef<HTMLInputElement>(null);
   const [apps, setApps] = useState<MiniApp[]>();
-  const [current, setCurrent] = useState<MiniApp>();
+  const { current, onOpen } = props;
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<"load"|"install"|"remove"|"size">();
@@ -88,7 +83,7 @@ export default function MiniApps(props: Props) {
     } catch { setError("remove"); }
     finally { setBusy(false); }
   }
-  if (current) return <MiniAppView {...props} app={current} onBack={() => setCurrent(undefined)}/>;
+  if (current) return <MiniAppView {...props} app={current}/>;
   return <section className="internal-panel miniapp-library">
     <div className="miniapp-wrap">
       <button className="back-link" onClick={props.onBack}><ArrowLeft size={15}/> {t("Workspace", "工作区")}</button>
@@ -129,7 +124,7 @@ export default function MiniApps(props: Props) {
         <span className="miniapp-icon">{Array.from(name(app))[0]}</span>
         <div><strong>{name(app)}</strong><small>v{app.version}</small>
           <p>{app.description?.[lang] || app.description?.en}</p></div>
-        <button className="secondary-button" disabled={busy} onClick={() => setCurrent(app)}
+        <button className="secondary-button" disabled={busy} onClick={() => onOpen(app)}
           data-testid={`open-miniapp-${app.id}`}>{t("Open","打开")}</button>
         <button className="icon-button" aria-label={t(`Remove ${name(app)}`, `移除${name(app)}`)}
           title={t("Remove", "移除")} disabled={busy} onClick={() => remove(app)}
