@@ -66,7 +66,9 @@ export function readLanguage(storage?: Pick<Storage, "getItem">): Language {
     const preferenceStorage =
       storage ??
       (typeof window === "undefined" ? undefined : window.localStorage);
-    return preferenceStorage?.getItem(languageKey) === "zh-CN" ? "zh-CN" : "en";
+    const selected = preferenceStorage?.getItem(languageKey);
+    if (selected === "en" || selected === "zh-CN") return selected;
+    return preferenceStorage?.getItem("lile-lang") === "zh" ? "zh-CN" : "en";
   } catch {
     return "en";
   }

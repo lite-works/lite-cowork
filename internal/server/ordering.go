@@ -235,7 +235,23 @@ func orderingGateway(dir, token string) http.Handler {
 
 const nodeHash = "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32"
 
+func verifiedRuntime(path, expectedHash string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	h := sha256.New()
+	_, copyErr := io.Copy(h, f)
+	closeErr := f.Close()
+	return copyErr == nil && closeErr == nil && hex.EncodeToString(h.Sum(nil)) == expectedHash
+}
+
 func nodeRuntime(ctx context.Context, dir string) (string, error) {
+	// Prefer the installer-shipped runtime, which is validated before use.
+	bundled := filepath.Join(resources("ordering"), "node.exe")
+	if verifiedRuntime(bundled, nodeHash) {
+		return bundled, nil
+	}
 	// Only reuse a system installation in the OS program directory.
 	system := filepath.Join(os.Getenv("ProgramFiles"), "nodejs", "node.exe")
 	if filepath.IsAbs(system) {
@@ -254,13 +270,8 @@ func nodeRuntime(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	dest := filepath.Join(cache, "node-24.21.0.exe")
-	if f, err := os.Open(dest); err == nil {
-		h := sha256.New()
-		_, err = io.Copy(h, f)
-		f.Close()
-		if err == nil && hex.EncodeToString(h.Sum(nil)) == nodeHash {
-			return dest, nil
-		}
+	if verifiedRuntime(dest, nodeHash) {
+		return dest, nil
 	}
 	req, _ := http.NewRequestWithContext(ctx, "GET", "https://nodejs.org/dist/v24.21.0/win-x64/node.exe", nil)
 	client := &http.Client{Timeout: 8 * time.Minute}

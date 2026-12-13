@@ -644,6 +644,32 @@ function App() {
     }
     changeUploads(next);
   }
+  async function trySampleReports() {
+    const names = [
+      "SYNTHETIC_Reorder_Riverbend.csv",
+      "SYNTHETIC_Other_Stores.csv",
+      "SYNTHETIC_Current_Prices.csv",
+      "SYNTHETIC_Future_Prices.csv",
+    ];
+    try {
+      const sources = await Promise.all(names.map(async (name) => {
+        const response = await fetch(`/ordering/sample-reports/${name}`);
+        if (!response.ok) throw new Error(`Could not load sample report ${name}.`);
+        return { name, source: await response.text() };
+      }));
+      // Shift from the inventory snapshot. Future promotion dates must stay in the future.
+      const anchor = sources[0].source.match(/\b20\d{2}-\d{2}-\d{2}\b/)?.[0];
+      if (!anchor) throw new Error("Sample inventory has no snapshot date.");
+      const shift = Math.floor((Date.now() - Date.parse(anchor)) / 86_400_000);
+      const samples = sources.map(({ name, source }) => {
+        const redated = source.replace(/\b(20\d{2}-\d{2}-\d{2})\b/g, (date) => new Date(Date.parse(`${date}T00:00:00Z`) + shift * 86_400_000).toISOString().slice(0, 10));
+        return new File([redated], name, { type: "text/csv" });
+      });
+      addReports(samples);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not load sample reports.");
+    }
+  }
   useEffect(() => {
     fetch("/api/ordering/state")
       .then((r) => r.json())
@@ -1049,6 +1075,13 @@ function App() {
       setNotice("Reviewed draft exported as CSV. No supplier submission.");
     });
   }
+  async function generateOrderReport() {
+    const report = await (await api("report", { store, settings })).json();
+    if (!Array.isArray(report.rows) || report.rows.length === 0)
+      throw new Error(t("Review at least one decision before generating an order report."));
+    window.parent.postMessage({ type: "lile:order-report", report }, location.origin);
+    setNotice(t("Order report sent to the host for saving."));
+  }
   async function analyze() {
     setAgentBusy(true);
     setAgentError("");
@@ -1076,6 +1109,16 @@ function App() {
   const regular = rows.filter((r) => r.list === "regular"),
     lto = rows.filter((r) => r.list === "lto");
   const reviewed = rows.filter((r) => decisions[r.id]);
+  const priorWorkspaceReady = useRef(false);
+  useEffect(() => {
+    if (workspaceReady && token) {
+      priorWorkspaceReady.current = true;
+      window.parent.postMessage({ type: "lile:draft-count", count: Object.keys(decisions).length }, location.origin);
+    } else if (priorWorkspaceReady.current) {
+      priorWorkspaceReady.current = false;
+      window.parent.postMessage({ type: "lile:draft-count", count: 0 }, location.origin);
+    }
+  }, [decisions, workspaceReady, token]);
   const draftCost = reviewed.reduce(
     (sum, r) =>
       sum +
@@ -1605,7 +1648,15 @@ function App() {
                     <Download size={16} />
                     {t(" Export draft")}
                   </button>
-                  <p>{t("CSV only · no orders are placed")}</p>
+                  <button
+                    disabled={!reviewed.length || busy}
+                    className="secondary"
+                    data-testid="order-report"
+                    onClick={() => void task(generateOrderReport)}
+                  >
+                    {t(" Generate Order Report")}
+                  </button>
+                  <p>{t("Drafts only · no orders are placed")}</p>
                 </div>
               </section>
               <div className="workspace">
@@ -2292,6 +2343,14 @@ function App() {
                     "Add CSV/TSV, XLS/XLSX/XLSB/ODS workbooks, PDF reports, or scanned PNG/JPEG images in any order. We detect common delimited-text separators, check each worksheet's columns and records, identify report types and tell you what is missing before importing. Scans use local OCR and require your review.",
                   )}
                 </p>
+                <button
+                  className="secondary"
+                  data-testid="sample-reports"
+                  disabled={busy || agentBusy || inspecting || uploads.length > 0}
+                  onClick={() => void trySampleReports()}
+                >
+                  {t("Try sample reports")}
+                </button>
                 <label
                   className={`report-dropzone${dragging ? " dragging" : ""}${busy || agentBusy ? " disabled" : ""}`}
                   onDragOver={(event) => {

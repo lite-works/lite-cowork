@@ -45,7 +45,7 @@ import {
   ForecastWorkerUnavailableError,
   runForecastModelWorker,
 } from "./global-forecast-worker.js";
-import { exportCsv } from "./export.js";
+import { exportCsv, reviewedReportRows } from "./export.js";
 import { liveAnalysis, assertAgentResultCurrent, clearAgentSessions } from "./agent.js";
 import { HistoryStore } from "./history-store.js";
 import { ImportUploadSessions } from "./import-upload-sessions.js";
@@ -1057,6 +1057,12 @@ app.post("/api/export", (req, res) => {
   if (rejectUnknownDatasetStore(res, store)) return;
   const rows = dataset ? calculate(dataset, store, settings) : [];
   res.type("text/csv").send(exportCsv(rows, decisions));
+});
+app.post("/api/report", (req, res) => {
+  const { store, settings } = querySchema.parse(req.body);
+  if (rejectUnknownDatasetStore(res, store)) return;
+  const rows = dataset ? calculate(dataset, store, settings) : [];
+  res.json({ store, date: new Date().toISOString().slice(0, 10), rows: reviewedReportRows(store, rows, decisions) });
 });
 app.post("/api/reset", async (_req, res) => {
   if (agentBusy)

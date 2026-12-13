@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "0.2.0"
 #endif
 #ifndef RepoRoot
   #define RepoRoot ".."
@@ -38,18 +38,35 @@ Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\ordering\*"; DestDir: "{app}\ordering"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"
+Name: "{group}\Quickstart (English)"; Filename: "{app}\docs\Quickstart.en.html"
+Name: "{group}\快速入门（简体中文）"; Filename: "{app}\docs\Quickstart.zh-CN.html"
 Name: "{autodesktop}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"; Tasks: desktopicon
 
 [UninstallDelete]
 ; Intentionally do not remove {localappdata}\lile\data. User data survives uninstall and upgrades.
 
 [Code]
+const
+  WebView2ClientKey = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function WebView2RuntimeInstalled: Boolean;
+var
+  Version: String;
+begin
+  Result := (RegQueryStringValue(HKLM, WebView2ClientKey, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+            (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
+  BootstrapperPath: String;
 begin
   Result := '';
   { Ask the running service to stop gracefully before replacing executable files.
@@ -73,5 +90,17 @@ begin
       Result := 'Could not request a graceful stop from the existing lile host. Confirm no active jobs, then retry.'
     else if ResultCode <> 0 then
       Result := 'The existing lile host could not stop cleanly. Finish active jobs, close the host, then retry.';
+  end;
+  if Result = '' then
+  begin
+    if not WebView2RuntimeInstalled then
+    begin
+      ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+      BootstrapperPath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+      if not Exec(BootstrapperPath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        Result := 'Could not start the verified Microsoft WebView2 Runtime installer. Confirm network access and retry setup.'
+      else if ResultCode <> 0 then
+        Result := 'Microsoft WebView2 Runtime setup did not complete. Retry setup after checking network access; no lile files were replaced.';
+    end;
   end;
 end;

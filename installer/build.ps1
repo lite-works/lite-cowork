@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string] $Version = '0.1.0',
+    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.2.0',
     [string] $CompilerRoot = '',
     [switch] $UseExistingWebDist
 )
@@ -92,6 +92,37 @@ try {
     $orderingStageDist = Join-Path $orderingStage 'dist'
     $orderingStageWorkers = Join-Path $orderingStage 'workers'
     New-Item -ItemType Directory -Force -Path $orderingStageDist,$orderingStageWorkers | Out-Null
+    # Stage the official Node.js binary and its license from a SHA-checked
+    # archive. The ignored build cache avoids another download on rebuilds.
+    $nodeVersion = '24.21.0'
+    $nodeArchiveName = "node-v$nodeVersion-win-x64.zip"
+    $nodeArchiveUrl = "https://nodejs.org/dist/v$nodeVersion/$nodeArchiveName"
+    $nodeArchiveSha256 = '158F7685B44DE51F6C0DF1D153526CBCD3E1BC739A8DFC607721CEF75DE9E541'
+    $nodeExecutableSha256 = 'BA4E6D110E8C1592A1ECD390F6B05F3DA124B13871A5BE62B341A07A853C6C32'
+    $nodeCache = Join-Path $build 'node-runtime-cache'
+    $nodeArchive = Join-Path $nodeCache $nodeArchiveName
+    $nodeExtract = Join-Path $nodeCache "node-v$nodeVersion-win-x64"
+    New-Item -ItemType Directory -Force -Path $nodeCache | Out-Null
+    if (-not (Test-Path -LiteralPath $nodeArchive -PathType Leaf) -or
+        (Get-FileHash -Algorithm SHA256 -LiteralPath $nodeArchive).Hash -ne $nodeArchiveSha256) {
+        Remove-Item -LiteralPath $nodeArchive -Force -ErrorAction SilentlyContinue
+        Invoke-WebRequest -Uri $nodeArchiveUrl -OutFile $nodeArchive
+    }
+    $actualArchiveHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $nodeArchive).Hash
+    if ($actualArchiveHash -ne $nodeArchiveSha256) { throw "Official Node.js archive SHA-256 mismatch: expected $nodeArchiveSha256, got $actualArchiveHash." }
+    $nodeSource = Join-Path $nodeExtract 'node.exe'
+    $nodeLicense = Join-Path $nodeExtract 'LICENSE'
+    if (-not (Test-Path -LiteralPath $nodeSource -PathType Leaf) -or -not (Test-Path -LiteralPath $nodeLicense -PathType Leaf)) {
+        if (Test-Path -LiteralPath $nodeExtract) { Remove-Item -LiteralPath $nodeExtract -Recurse -Force }
+        Expand-Archive -LiteralPath $nodeArchive -DestinationPath $nodeCache -Force
+    }
+    foreach ($required in @($nodeSource,$nodeLicense)) {
+        if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Pinned Node.js archive is missing $required." }
+    }
+    $actualNodeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $nodeSource).Hash
+    if ($actualNodeHash -ne $nodeExecutableSha256) { throw "Node.js executable SHA-256 mismatch: expected $nodeExecutableSha256, got $actualNodeHash." }
+    Copy-Item -LiteralPath $nodeSource -Destination (Join-Path $orderingStage 'node.exe') -Force
+    Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $orderingStage 'NODE-LICENSE.txt') -Force
     Copy-Item (Join-Path $orderingDist '*') $orderingStageDist -Recurse -Force
     $bundles = @(Get-ChildItem -LiteralPath $orderingBundle -Filter '*.mjs' -File)
     if ($bundles.Count -eq 0) { throw 'ordering/bundle contains no .mjs runtime files.' }
@@ -102,6 +133,23 @@ try {
         Copy-Item -LiteralPath $workerFile.FullName -Destination $orderingStageWorkers -Force
     }
     if (-not (Test-Path (Join-Path $orderingStageWorkers 'Dockerfile'))) { throw 'ordering/workers/Dockerfile is missing.' }
+
+    # Include the supported quickstarts and demo input as locally available
+    # examples in the per-user installation.
+    $docsStage = Join-Path $build 'docs'
+    $demoStage = Join-Path $build 'demo'
+    foreach ($stage in @($docsStage,$demoStage)) {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    }
+    foreach ($quickstart in @('Quickstart.en.html','Quickstart.zh-CN.html','installer.md')) {
+        $source = Join-Path (Join-Path $repo 'docs') $quickstart
+        if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw "Required quickstart is missing: $source" }
+        Copy-Item -LiteralPath $source -Destination $docsStage -Force
+    }
+    $demoSource = Join-Path $repo 'demo'
+    if (-not (Get-ChildItem -LiteralPath $demoSource -File -Recurse)) { throw 'demo/ has no files to package.' }
+    Get-ChildItem -LiteralPath $demoSource | Copy-Item -Destination $demoStage -Recurse -Force
 
     # Browser builds are handled by the browser owner's separate script.
     $browserStage = Join-Path $build 'browser'
@@ -114,10 +162,16 @@ try {
     foreach ($name in @('lile-browser.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt','NOTICE.txt')) {
         if (-not (Test-Path (Join-Path $browserStage $name))) { throw "Browser build output is missing $name." }
     }
+    $webViewBootstrapper = Join-Path $build 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $webViewBootstrapper
+    $webViewSignature = Get-AuthenticodeSignature -FilePath $webViewBootstrapper
+    if ($webViewSignature.Status -ne 'Valid' -or $webViewSignature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
+        throw "Microsoft WebView2 bootstrapper signature verification failed (status: $($webViewSignature.Status), signer: $($webViewSignature.SignerCertificate.Subject))."
+    }
 
     Push-Location $repo
     try {
-        go build -trimpath -ldflags '-s -w' -o (Join-Path $build 'lile.exe') ./cmd/lile
+        go build -trimpath -ldflags "-s -w -X main.version=$Version" -o (Join-Path $build 'lile.exe') ./cmd/lile
         if ($LASTEXITCODE -ne 0) { throw "go build CLI failed with exit code $LASTEXITCODE." }
         go build -trimpath -ldflags '-s -w' -o (Join-Path $orderingStageWorkers 'lile-worker.exe') ./ordering/workers/runner
         if ($LASTEXITCODE -ne 0) { throw "go build ordering worker failed with exit code $LASTEXITCODE." }

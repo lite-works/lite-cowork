@@ -46,6 +46,8 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import type { OrderReport } from "./word";
+import "./start.css";
 import type { AppState, EventItem, Task } from "./types";
 const FileViewer = lazy(() =>
   import("./viewers/FileViewer").then((m) => ({ default: m.FileViewer })),
@@ -68,7 +70,7 @@ const copy = {
     new: "新建任务",
     newDocument: "新建文档",
     documentName: "文件名",
-    documentHint: "创建一个 Markdown 或纯文本文件。",
+    documentHint: "选择模板，或输入 .md、.txt 或 .docx 文件名。",
     createDocument: "创建文档",
     ordering: "订货",
     backToWorkspace: "返回 Lile",
@@ -92,7 +94,7 @@ const copy = {
     settings: "设置",
     online: "已连接",
     title: "今天想完成什么？",
-    subtitle: "从这里开始今天的工作。",
+    subtitle: "审核门店订货、编辑本地文档，或交给 AI 处理任务。",
     placeholder: "描述你想完成的事情…",
     workspace: "工作区",
     select: "选择项目",
@@ -178,7 +180,7 @@ const copy = {
     new: "New task",
     newDocument: "New document",
     documentName: "File name",
-    documentHint: "Create a Markdown or plain text file.",
+    documentHint: "Choose a template or enter a .md, .txt or .docx file name.",
     createDocument: "Create document",
     ordering: "Ordering",
     backToWorkspace: "Back to Lile",
@@ -204,7 +206,7 @@ const copy = {
     settings: "Settings",
     online: "Connected",
     title: "What would you like to get done today?",
-    subtitle: "Start a new piece of work.",
+    subtitle: "Review a store order, work on local files, or delegate a task.",
     placeholder: "Describe what you want to get done…",
     workspace: "Workspace",
     select: "Choose a project",
@@ -320,6 +322,11 @@ function App() {
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
   const [documentName, setDocumentName] = useState("");
+  const [destination, setDestination] = useState("");
+  const [template, setTemplate] = useState<"blank" | "memo">("blank");
+  const [report, setReport] = useState<OrderReport | null>(null);
+  const [draftCount, setDraftCount] = useState(0);
+  const orderFrame = useRef<HTMLIFrameElement>(null);
   const [creatingDocument, setCreatingDocument] = useState(false);
   const [documentError, setDocumentError] = useState("");
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
@@ -351,6 +358,29 @@ function App() {
   const [connectionState, setConnectionState] = useState<
     "idle" | "checking" | "ok" | "error"
   >("idle");
+  useEffect(() => {
+    if (activePanel !== "ordering") return;
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== location.origin || !orderFrame.current ||
+          event.source !== orderFrame.current.contentWindow) return;
+      const data = event.data;
+      if (data?.type === "lile:draft-count" && Number.isSafeInteger(data.count)) {
+        setDraftCount(Math.max(0, data.count));
+      }
+      if (data?.type !== "lile:order-report" || !Array.isArray(data.report?.rows)
+          || !data.report.rows.length || typeof data.report.store !== "string"
+          || typeof data.report.date !== "string") return;
+      const incoming: OrderReport = data.report;
+      setReport(incoming);
+      setDestination(workspace);
+      const store = incoming.store.replace(/[\\/:*?"<>|]/g, "-").slice(0, 64);
+      setDocumentName(`Order-${store}-${incoming.date}.docx`);
+      setDocumentError("");
+      setModal("new-document");
+    };
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [activePanel, workspace]);
   const current = state?.tasks.find((t) => t.id === selected);
   const currentEvents = selected ? events[selected] || [] : [];
   const tools = currentEvents.filter((e) => e.type === "tool");
@@ -515,10 +545,14 @@ function App() {
       const added = await api.addWorkspace();
       if (added?.id) {
         await loadState();
-        setWorkspace(added.id);
+        if (modal === "new-document") setDestination(added.id);
+        else setWorkspace(added.id);
+        return added.id;
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Folder could not be added");
+      const message = e instanceof Error ? e.message : "Folder could not be added";
+      if (modal === "new-document") setDocumentError(message);
+      else setError(message);
     }
   };
   const addFile = async (picked?: File) => {
@@ -589,22 +623,29 @@ function App() {
       setAccessSaving(false);
     }
   };
+  const closeDocument = () => {
+    setModal(null);
+    setReport(null);
+    setDocumentError("");
+  };
   const createDocument = async () => {
     const name = documentName.trim();
-    if (!/^[^\\/:*?"<>|]+\.(md|txt)$/i.test(name) || !workspace) {
+    const isWord = /\.docx$/i.test(name);
+    if (!/^[^\\/:*?"<>|]+\.(md|txt|docx)$/i.test(name) || !destination || (report && !isWord)) {
       setDocumentError(
-        lang === "zh"
-          ? "请输入 .md 或 .txt 文件名。"
-          : "Enter a .md or .txt filename.",
+        report ? (lang === "zh" ? "请输入 .docx 文件名。" : "Enter a .docx filename.") : c.documentHint,
       );
       return;
     }
     setCreatingDocument(true);
     try {
+      const content = isWord
+        ? new Uint8Array(await (await import("./word")).makeWord(report ? "order" : template, lang, report ?? undefined))
+        : "\n";
       const uploaded = await api.upload(
-        workspace,
-        new File(["\n"], name, {
-          type: name.toLowerCase().endsWith(".md")
+        destination,
+        new File([content], name, {
+          type: isWord ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : name.toLowerCase().endsWith(".md")
             ? "text/markdown"
             : "text/plain",
         }),
@@ -613,8 +654,8 @@ function App() {
         old.includes(uploaded.path) ? old : [...old, uploaded.path],
       );
       setDocumentName("");
-      setDocumentError("");
-      setModal(null);
+      setWorkspace(destination);
+      closeDocument();
       setSelected(null);
       setActivePanel("workspace");
       setFile(uploaded.path);
@@ -682,10 +723,25 @@ function App() {
     setDrawer(true);
     setSidebarOpen(false);
   };
+  const [recentDocuments, setRecentDocuments] = useState<string[]>([]);
+  useEffect(() => {
+    if (!workspace || !state?.local) return;
+    const key = "lile-recent:" + workspace;
+    let recent: string[] = [];
+    try {
+      const stored = JSON.parse(localStorage.getItem(key) || "[]");
+      if (Array.isArray(stored)) recent = stored.filter((p) => typeof p === "string").slice(0, 4);
+      if (file && workspaceFile && drawer && files.includes(file)) {
+        recent = [file, ...recent.filter((p) => p !== file)].slice(0, 4);
+        localStorage.setItem(key, JSON.stringify(recent));
+      }
+    } catch { /* Document access still works if browser storage is unavailable. */ }
+    setRecentDocuments(recent.filter((p) => files.includes(p)));
+  }, [workspace, state?.local, files, file, workspaceFile, drawer]);
   const changeWorkspace = (id: string) => {
     setWorkspace(id);
     setActivePanel("workspace");
-    if (current && current.workspace !== id) {
+    if (workspace !== id) {
       setSelected(null);
       setFile("");
       setWorkspaceFile(false);
@@ -1012,8 +1068,10 @@ function App() {
               className="top-action new-document-trigger"
               title={c.newDocument}
               aria-label={c.newDocument}
-              disabled={!workspace}
               onClick={() => {
+                setReport(null);
+                setDestination(workspace);
+                setTemplate("blank");
                 setDocumentName("");
                 setDocumentError("");
                 setModal("new-document");
@@ -1071,6 +1129,7 @@ function App() {
                 </div>
               </header>
               <iframe
+                ref={orderFrame}
                 src="/ordering/"
                 title={c.ordering}
                 className="internal-panel-frame"
@@ -1095,12 +1154,44 @@ function App() {
                 <h1>{c.title}</h1>
                 <p>{c.subtitle}</p>
               </div>
-              {!state.workspaces.length && (
-                <button className="welcome-add-folder" onClick={addWorkspace}>
-                  <FolderOpen size={16} />
-                  {c.addFolder}
-                  <Plus size={14} />
+              <div className="start-actions">
+                <button data-testid="start-order" onClick={() => {
+                  setActivePanel("ordering");
+                  setDrawer(false);
+                }}>
+                  <ShoppingBasket size={21} />
+                  <b>{lang === "zh" ? "开始订货" : "Start an order"}</b>
+                  <small>{draftCount
+                    ? (lang === "zh" ? `草稿中有 ${draftCount} 条已审核记录` : `${draftCount} reviewed in draft`)
+                    : (lang === "zh" ? "导入报表或继续审核" : "Import reports or resume review")}</small>
                 </button>
+                <button data-testid="open-documents" onClick={async () => {
+                  if (!workspace && !(await addWorkspace())) return;
+                  setFile("");
+                  setDrawer(true);
+                }}>
+                  <FolderOpen size={21} />
+                  <b>{lang === "zh" ? "打开文档" : "Open documents"}</b>
+                  <small>{lang === "zh" ? "无需联网即可编辑文件" : "Edit files offline"}</small>
+                </button>
+                <button data-testid="ask-ai" onClick={() => {
+                  if (!state.ready) {
+                    setModal("settings");
+                    setKeyImportOpen(true);
+                  } else input.current?.focus();
+                }}>
+                  <Sparkles size={21} />
+                  <b>{lang === "zh" ? "询问 AI" : "Ask AI"}</b>
+                  <small>{!state.ready ? c.setupAction : state.docker ? "Claude Code · Codex" :
+                    lang === "zh" ? "请先启动 Docker Desktop" : "Start Docker Desktop first"}</small>
+                </button>
+              </div>
+              {recentDocuments.length > 0 && (
+                <div className="start-recents">
+                  <span>{lang === "zh" ? "最近打开" : "Recent files"}</span>
+                  {recentDocuments.map((path) => <button key={path} title={path}
+                    onClick={() => showFile(path)}>{path}</button>)}
+                </div>
               )}
               <Composer
                 c={c}
@@ -1125,11 +1216,10 @@ function App() {
                 onAddWorkspace={addWorkspace}
               />
               <div className="home-footnote">
-                <span>
-                  <ShieldCheck size={13} />
-                  {c.localOnly}
+                <span><ShieldCheck size={13} />
+                  {lang === "zh" ? "订货需验证凭据。AI 任务还需 Docker Desktop。" :
+                    "Ordering needs a verified key. AI tasks also need Docker Desktop."}
                 </span>
-                <span>OpenRouter · @preset/auto</span>
               </div>
               {!state.ready && (
                 <button
@@ -1545,7 +1635,8 @@ function App() {
         </div>
       )}
       {modal === "new-document" && (
-        <ModalShell title={c.newDocument} close={() => setModal(null)}>
+        <ModalShell title={report ? (lang === "zh" ? "保存订货报告" : "Save order report") : c.newDocument}
+          close={() => { if (!creatingDocument) closeDocument(); }}>
           <form
             className="new-document-form"
             onSubmit={(event) => {
@@ -1553,7 +1644,32 @@ function App() {
               void createDocument();
             }}
           >
-            <p>{c.documentHint}</p>
+            {report ? <p>{report.store} · {report.date} · {lang === "zh"
+              ? `${report.rows.length} 条已审核记录。仅生成本地草稿，不提交订单。`
+              : `${report.rows.length} reviewed. Local draft only. No order will be sent.`}</p> : <>
+              <p>{c.documentHint}</p>
+              <div className="document-choices">
+                <button type="button" data-testid="word-blank" onClick={() => {
+                  setTemplate("blank");
+                  setDocumentName(lang === "zh" ? "新文档.docx" : "Document.docx");
+                  setDocumentError("");
+                }}>{lang === "zh" ? "空白 Word 文档" : "Blank Word document"}</button>
+                <button type="button" data-testid="word-memo" onClick={() => {
+                  setTemplate("memo");
+                  setDocumentName(lang === "zh" ? "每周备忘录.docx" : "Weekly memo.docx");
+                  setDocumentError("");
+                }}>{lang === "zh" ? "每周备忘录" : "Weekly memo"}</button>
+              </div>
+            </>}
+            <label htmlFor="destination-workspace">{lang === "zh" ? "保存到" : "Save in"}</label>
+            <div className="document-choices">
+              <select id="destination-workspace" value={destination} disabled={creatingDocument}
+                onChange={(event) => { setDestination(event.target.value); setDocumentError(""); }}>
+                {!destination && <option value="">{c.addFolder}</option>}
+                {state.workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+              <button type="button" disabled={creatingDocument} onClick={addWorkspace}>{c.addFolder}</button>
+            </div>
             <label htmlFor="new-document-name">{c.documentName}</label>
             <input
               id="new-document-name"
@@ -1567,26 +1683,28 @@ function App() {
               autoComplete="off"
             />
             {documentError && <div className="form-error">{documentError}</div>}
-            <div className="document-format-hint">.md · .txt</div>
+            <div className="document-format-hint">{report ? ".docx" : ".docx · .md · .txt"}</div>
             <div className="new-document-actions">
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => setModal(null)}
+                onClick={closeDocument}
+                disabled={creatingDocument}
               >
                 {c.cancel}
               </button>
               <button
                 type="submit"
                 className="primary-button"
-                disabled={creatingDocument || !documentName.trim()}
+                data-testid={report ? "save-order-report" : "create-document"}
+                disabled={creatingDocument || !destination || !documentName.trim()}
               >
                 {creatingDocument ? (
                   <LoaderCircle size={15} className="spin" />
                 ) : (
                   <FilePlus2 size={15} />
                 )}
-                {c.createDocument}
+                {report ? (lang === "zh" ? "保存并打开" : "Save and open") : c.createDocument}
               </button>
             </div>
           </form>

@@ -1,11 +1,33 @@
 package server
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"lile/internal/workspace"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 )
+
+func TestVerifiedRuntimeChecksPinnedBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "node.exe")
+	content := []byte("pinned runtime fixture")
+	if err := os.WriteFile(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(content)
+	if !verifiedRuntime(path, hex.EncodeToString(sum[:])) {
+		t.Fatal("matching runtime hash was rejected")
+	}
+	if err := os.WriteFile(path, []byte("changed runtime fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verifiedRuntime(path, hex.EncodeToString(sum[:])) {
+		t.Fatal("modified runtime passed hash verification")
+	}
+}
 
 func TestApplyModesAndDowngrade(t *testing.T) {
 	add := []workspace.Change{{Path: "summary.md", Kind: "added"}}

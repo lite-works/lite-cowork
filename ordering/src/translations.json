@@ -1,4 +1,8 @@
 {
+  " Generate Order Report": "生成订货报告",
+  "Try sample reports": "试用示例报表",
+  "Review at least one decision before generating an order report.": "请至少审核一个决策，然后再生成订货报告。",
+  "Order report sent to the host for saving.": "订货报告已发送至主程序保存。",
   "Dates come from the uploaded report.": "日期来自上传的报表。",
   "Local, single-user ordering workspace. Reports provide the product data; a person reviews and exports each draft. No supplier orders are submitted.": "本地单用户订货工作区。商品数据来自报表；每份草稿由人工审核和导出，系统不会提交供应商订单。",
   "Reviewed cases": "审核箱数",
@@ -292,7 +296,7 @@
 
 
 
-  "CSV only · no orders are placed": "仅导出 CSV · 不会下单",
+  "Drafts only · no orders are placed": "仅生成草稿 · 不会下单",
 
 
 

@@ -28,6 +28,8 @@ import (
 	"lile/web"
 )
 
+var version = "0.2.0"
+
 type client struct{ url, token string }
 
 func (c client) call(path string, input, result any) error {
@@ -151,7 +153,7 @@ func command() error {
 	switch command {
 	case "doctor":
 		_, e := vault.Load(dir)
-		report := map[string]any{"docker": sandbox.Available(), "key": e == nil, "model": server.Model, "version": "0.1.0", "data": dir}
+		report := map[string]any{"docker": sandbox.Available(), "key": e == nil, "model": server.Model, "version": version, "data": dir}
 		if report["docker"] == false {
 			report["dockerFix"] = "Start Docker Desktop in Linux containers mode and retry."
 		}

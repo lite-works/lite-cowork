@@ -1,54 +1,60 @@
-# Windows installer
+# Installation, data, and troubleshooting
 
-The Windows package is a per-user install. It needs no administrator access and installs by default to `%LOCALAPPDATA%\Programs\lile`. Application data belongs in `%LOCALAPPDATA%\lile\data`; uninstall leaves that directory in place. Start Menu shortcuts launch `lile-launcher.exe`, a small GUI-subsystem program that runs `lile.exe serve --open` without opening a console window. The normal `lile.exe` remains a console CLI.
+This guide covers the **lile 0.2.0 private beta for Windows 10 or 11, x64**. The setup is per-user: it installs under `%LOCALAPPDATA%\Programs\lile` and does not need administrator access. The core app does not require Docker Desktop. The package includes its Node runtime and handles WebView2 setup when needed.
 
-## Build
+For the short user walkthrough, open [Quickstart (English)](Quickstart.en.html) or [快速上手（简体中文）](Quickstart.zh-CN.html).
 
-Supported build host: Windows 10 or 11, x64. Install Go 1.26.3 or newer in the Go 1.26 line and Node.js 22 LTS with npm. A standard build needs network access for `npm ci` in both `web` and `ordering`, the pinned `rsrc` icon tool, the browser build's pinned WebView2 NuGet package, and the official Inno Setup compiler release. The installer smoke check additionally needs Python 3 with its standard `sqlite3` module. No signing certificate is required; the generated setup hash is for integrity checks, not publisher identity.
+## Install and open
 
-From the repository root, run:
+1. Obtain `lile-Setup.exe` from the beta distributor and check its accompanying SHA-256 file if one is provided. A matching hash confirms file integrity; it does not verify publisher identity.
+2. Run setup as your Windows user and accept the per-user install location. Open **lile** from the Start menu.
+3. On Home, choose **Open documents**, **Ask AI**, or **Start an order**. You can use document browsing without setting up ordering credentials.
 
-```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.1.0
-```
+The app runs its host locally and opens its desktop interface. The package handles its bundled Node runtime and WebView2 requirements. Network access may still be needed for model requests, OpenRouter checks, and optional runtime or model-related downloads. No claim is made here that an installer artifact has passed a particular machine's smoke test; check the release's own verification record.
 
-The script runs `npm ci` and `npm run build` in `web`, then in `ordering`. It stages `ordering/dist` and the `.mjs` files from `ordering/bundle` beside the CLI, copies the worker Dockerfile, Python sources, and requirements files, and builds `ordering/workers/runner` as `lile-worker.exe`. It invokes `installer\browser\build.ps1 -OutputDir <absolute path>` to create `build\browser`, then builds the CLI and hidden GUI launcher, embeds the custom icon in the launcher executable, compiles the fixed `installer\dist\lile-Setup.exe` package, and writes `lile-Setup.exe.sha256`. Both Go executables are linked with `-s -w`; the launcher also uses the GUI subsystem. The compiler is pinned to Inno Setup 7.1.1 x64 (SHA-256 `8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0`). If not already installed, the script downloads the official signed release to a unique temporary directory, checks the pinned SHA-256, Authenticode status, and `Pyrsys B.V.` signer, installs it silently into that temporary directory, then runs its quiet uninstaller and removes the temporary files. To use an existing compiler, pass `-CompilerRoot <folder-containing-ISCC.exe>`; it must report the pinned version and will be left installed. For prebuilt frontend outputs, add `-UseExistingWebDist`; this skips both `web` and `ordering` npm builds and checks their `dist` and `bundle` outputs.
+## Ordering setup and consent
 
-The setup packages the two application executables, the complete `ordering` runtime directory, and all files emitted by the browser build under `browser`, including its WebView2 DLLs, license, and notice. It does not bundle `node.exe` or Docker; the application locates those runtimes on demand. The web UI is embedded into the Go CLI at build time. Confirm the embedded UI and runtime directory contents before considering the package release ready.
+Ordering requires an encrypted admin packet from your administrator. In **Settings → Import encrypted credentials**, import that packet. Each time you open Ordering, choose **Verify and connect OpenRouter @preset/auto**; reconnect after closing Lile. The connection must be verified before using reports, calculating suggestions, or exporting drafts. Consent for sending relevant report data to the configured model service is a separate choice; it may remain off for the synthetic sample. Connecting credentials alone does not grant consent.
 
-## Install, upgrade, and uninstall
+To try the workflow without live reports, first complete the Settings import and Ordering reconnection above. Open the report import dialog and choose **Try sample reports**. This creates four dated synthetic CSV reports through the standard preview flow. Importing replaces the active report bundle and clears its previous drafts; validation failure preserves the current bundle. Use the Riverbend sample to find product `100101`, review the proposed transfer of 4 cases, and change the purchase quantity to 2 cases with a reason. Export only after review; the workflow produces a single reviewed CSV. The sample contains invented data and is not evidence of a real forecast or model result.
 
-Run `lile-Setup.exe` as the current Windows user. Setup creates a Start Menu shortcut; the optional desktop shortcut is unchecked by default. Its icon comes from the installed launcher executable, so the shortcut does not depend on the build machine or an extra icon file. Setup never requests elevation. Re-running setup upgrades the same stable application ID in place and preserves `%LOCALAPPDATA%\lile\data`.
+To make an order report, select **Generate Order Report**. In the **Save order report** dialog, choose a workspace, save as DOCX, then choose **Save and open** to review or edit it. Verify case quantities, prices, dates, and the receiving store before using any exported draft.
 
-Before replacing the executables, setup checks the per-user install record and verifies both existing binaries are present, then invokes the GUI launcher with `--stop`. The launcher runs `lile.exe stop --port <port>` in the background, with `LILE_DATA_DIR` defaulted to `%LOCALAPPDATA%\lile\data` and `LILE_PORT` defaulted to `17841` when unset. The CLI reports a refusal if jobs are active. Since its successful stop response is asynchronous, the launcher waits until the loopback port closes (up to 15 seconds); only then does setup proceed. Missing binaries, active jobs, or a host that does not close make setup fail without replacing files. Let jobs finish and retry, or restore missing files before upgrading. Setup does not force-terminate the host or active jobs.
+## Data and uninstall
 
-Uninstall through **Settings → Apps → Installed apps → lile → Uninstall**, or run the installed `unins*.exe`. Uninstall removes the program and shortcuts but deliberately keeps `%LOCALAPPDATA%\lile\data`. To roll back an upgrade, install an earlier trusted setup with the same application ID; the user data remains available. Removing data is a separate, manual action: inspect the folder and back up anything needed before deleting `%LOCALAPPDATA%\lile\data`.
+Lile keeps application data under `%LOCALAPPDATA%\lile\data`. The installer preserves this directory when upgrading. Uninstall from **Settings → Apps → Installed apps → lile → Uninstall** to remove the app and its shortcuts. Uninstall deliberately retains user data.
 
-## Isolated smoke check
-
-After building a real setup, run the install/upgrade/uninstall check from PowerShell:
-
-```powershell
-$previous = Join-Path $env:TEMP 'lile-previous-Setup.exe'
-Copy-Item .\installer\dist\lile-Setup.exe $previous
-# Build the newer candidate, then run the isolated lifecycle check.
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.1.1
-pwsh -NoProfile -File .\installer\smoke.ps1 -SetupPath $previous -UpgradeSetupPath .\installer\dist\lile-Setup.exe
-```
-
-For a true version-to-version upgrade check, pass the previous setup as `-SetupPath` and the candidate as `-UpgradeSetupPath`. The smoke script refuses to run if another per-user `lile` install is registered. It installs under a unique temporary program directory and Start Menu group, selects a free loopback port, and uses an isolated temporary data directory. It checks the installed CLI, launcher, ordering UI/bundles/worker files, and browser executable and WebView2 support files. It runs `lile doctor --json` without any real credential, starts and gracefully stops a real isolated host, confirms the launcher waits for the listener and process to exit, and tests that upgrades refuse a missing CLI and a simulated stop refusal. Its controlled SQLite fixture includes a project plus a terminal task and event; the script checks those rows after install, upgrade, and uninstall. Finally it removes its temporary install and verifies the uninstall registration, Start Menu group, and desktop state. It does not use the default port or real secrets. A passing result begins `PASS:`. The check fails if any packaged runtime file is missing or if installation, discovery, the GUI shortcut, isolated host shutdown, refusal handling, database preservation, upgrade, uninstall, or cleanup fails.
-
-The `doctor --json` command is the caller-facing smoke entry point. A second independent check of the returned result is successful JSON parsing in PowerShell (`ConvertFrom-Json`) and confirmation that its data path is the isolated folder and no key is present. The controlled live-host phase validates local startup and shutdown; it does not establish that a browser can reach a remote Tailnet service or that every frontend asset renders.
+Before uninstalling or manually changing data, copy `%LOCALAPPDATA%\lile\data` and any important workspaces to a location you control. To remove retained app data, first inspect the directory and confirm the backup is usable, then delete it yourself. Workspaces outside this app-data folder are not managed as backups by Lile. Do not treat uninstall as a data-erasure operation.
 
 ## Troubleshooting
 
-| Symptom | Diagnostic | Repair and repeat |
-| --- | --- | --- |
-| Build says `web/package-lock.json` is missing | Check `Test-Path .\web\package-lock.json` | Restore the committed npm lock file, then rerun the build. Do not replace `npm ci` with an unpinned install. |
-| Build says the ordering lock or runtime bundle is missing | Check `ordering\package-lock.json`, `ordering\dist\index.html`, and `ordering\bundle\*.mjs` | Restore the committed lock file and run the normal build without `-UseExistingWebDist`; verify both ordering outputs are generated. |
-| Browser build output is incomplete | Check `build\browser` for `lile-browser.exe` and the WebView2 DLLs | Rerun `installer\browser\build.ps1 -OutputDir <absolute path>` and resolve its download or compiler error before packaging. |
-| Compiler signature verification fails | Check the downloaded file with `Get-AuthenticodeSignature <file>` | Delete the temporary download and retry from the official GitHub release. Stop if its signature is invalid or the publisher is unexpected. |
-| `ISCC.exe` is not found | Check the folder passed as `-CompilerRoot` | Pass the folder containing `ISCC.exe`, or rerun without that option to use the pinned temporary compiler. |
-| Setup cannot stop the existing host | Run `<install folder>\lile.exe stop` in PowerShell to see its response | Finish active work and retry setup. Do not force-kill the process. |
-| Smoke says the health check failed | Run the installed `lile.exe doctor --json` with `LILE_DATA_DIR` pointing to the smoke data directory | Fix the reported application issue and rerun the smoke check. The script removes its temporary data on exit. |
-| Setup starts but the shortcut opens a console | Inspect shortcut target and confirm `lile-launcher.exe` has the Windows GUI subsystem | Rebuild the launcher with `-ldflags '-H=windowsgui'`, rebuild setup, then rerun the smoke check. |
+| Symptom | What to check |
+| --- | --- |
+| The app does not open | Retry from the Start menu. If Windows reports a WebView2 issue, close Lile, reconnect to the internet, start it again, and allow its WebView2 handling to finish. If it still fails, record the displayed error and Windows version for support. |
+| Ordering asks for setup | In **Settings**, import the current encrypted admin packet and run the OpenRouter connection check. Ask the administrator for a replacement packet if it cannot be decrypted or verified. |
+| Ordering cannot connect | Confirm internet access and that the provisioned OpenRouter preset is active for this account, then run the connection check again. Do not paste credentials into support messages. |
+| A sample or live report looks wrong | Reopen its preview, check the store, SKU, date, units, and mapping, then correct or discard the draft. Keep the original source report unchanged. |
+| An order export is missing or unexpected | Return to the order review, inspect each line and its reason, then regenerate the single reviewed CSV. Lile does not place the order with a supplier. |
+| A document is not where expected | Check the workspace chosen when saving. Use **Open documents** to browse and open it. Keep a separate backup of important originals. |
+
+When reporting a problem, include the app version, Windows version, the steps that led to it, and the exact non-sensitive error text. Remove store, customer, and credential data from screenshots or logs before sharing. Never send an encrypted packet, recovery file, or password to support.
+
+## Scope and limits
+
+This is a private beta for Windows x64. Results need human review. The app does not submit supplier orders. AI features require a working configured model route, and relevant data is sent to the configured model service only after the separate consent. Store reports, forecasts, and generated documents may contain errors. Keep source files and review all generated or edited output before using it. Packaging and setup instructions do not themselves establish that a build is signed, secure, or verified on every Windows machine.
+
+## Build from source
+
+For maintainers: use Windows x64, PowerShell 7.4+, Go 1.26.3+, and Node.js 22.12+. The locked frontend builds need network access. The installer build is:
+
+```powershell
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.0
+```
+
+It writes `installer\dist\lile-Setup.exe` and `lile-Setup.exe.sha256`. Python 3 with its standard `sqlite3` module is needed for the installer smoke check. To run the check against a built setup, use:
+
+```powershell
+pwsh -NoProfile -File .\installer\smoke.ps1 -SetupPath .\installer\dist\lile-Setup.exe
+```
+
+A passing local check is evidence for that tested build and machine only. Preserve its output with the release record; do not describe an unrun check as passed.

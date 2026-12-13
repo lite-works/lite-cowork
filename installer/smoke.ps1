@@ -110,6 +110,8 @@ try {
         'ordering\dist\index.html',
         'ordering\service.mjs',
         'ordering\pdf.worker.mjs',
+        'ordering\node.exe',
+        'ordering\NODE-LICENSE.txt',
         'ordering\workers\lile-worker.exe',
         'ordering\workers\Dockerfile',
         'ordering\workers\forecast.py',
@@ -120,7 +122,11 @@ try {
         'browser\Microsoft.Web.WebView2.WinForms.dll',
         'browser\WebView2Loader.dll',
         'browser\LICENSE.txt',
-        'browser\NOTICE.txt'
+        'browser\NOTICE.txt',
+        'docs\Quickstart.en.html',
+        'docs\Quickstart.zh-CN.html',
+        'docs\installer.md',
+        'demo\sales.csv'
     )
     foreach ($relativePath in $expectedFiles) {
         if (-not (Test-Path (Join-Path $install $relativePath))) { throw "Installed file missing: $relativePath" }
@@ -129,6 +135,12 @@ try {
     $shortcutPath = Join-Path $startMenuGroup 'lile.lnk'
     if (-not (Test-Path $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
     $shell = New-Object -ComObject WScript.Shell
+    foreach ($quickstart in @('Quickstart (English).lnk','快速入门（简体中文）.lnk')) {
+        $quickstartLink = Join-Path $startMenuGroup $quickstart
+        if (-not (Test-Path $quickstartLink)) { throw "Start Menu quickstart link was not created: $quickstart" }
+        $quickstartShortcut = $shell.CreateShortcut($quickstartLink)
+        if (-not (Test-Path -LiteralPath $quickstartShortcut.TargetPath)) { throw "Start Menu quickstart link target is missing: $($quickstartShortcut.TargetPath)" }
+    }
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $launcherPath = Join-Path $install 'lile-launcher.exe'
     if ($shortcut.TargetPath -ne $launcherPath) { throw 'Shortcut does not launch the GUI-subsystem launcher.' }
