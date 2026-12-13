@@ -2,6 +2,7 @@
 param(
     [Parameter(Mandatory=$true, ParameterSetName='Install')][string] $SetupPath,
     [Parameter(ParameterSetName='Install')][string] $UpgradeFrom,
+    [Parameter(ParameterSetName='Install')][scriptblock] $BeforeUpgrade,
     [Parameter(Mandatory=$true)][string] $SessionDir,
     [Parameter(Mandatory=$true, ParameterSetName='Cleanup')][switch] $Cleanup
 )
@@ -78,12 +79,16 @@ try {
         if ($prior.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $install 'lile.exe'))) {
             throw 'Previous version did not install in the isolated directory.'
         }
+        if ($BeforeUpgrade) {
+            & $BeforeUpgrade (Join-Path $install 'lile.exe')
+            if ($LASTEXITCODE) { throw 'Pre-upgrade fixture failed.' }
+        }
     }
     $p = Start-Process -FilePath $setup -ArgumentList $args -Wait -PassThru -WindowStyle Hidden
     if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode). Session retained for diagnosis or -Cleanup." }
 
     # Require byte-for-byte parity for every staged file and reject unaccounted installed files.
-    $stagedRoots = @('lile.exe','lile-launcher.exe','ordering','browser','demo','docs')
+    $stagedRoots = @('lile.exe','lile-launcher.exe','runtime','browser','demo','docs')
     $staged = @(
         foreach ($entry in $stagedRoots) {
             $source = Join-Path $stage $entry
@@ -103,9 +108,9 @@ try {
     }
     $unexpected = @($installed | Where-Object { $_ -notin $staged })
     if ($unexpected.Count) { throw "Installed files are absent from staged build: $($unexpected -join ', ')" }
-    $nodeFiles = @($staged | Where-Object { [IO.Path]::GetFileName($_) -ieq 'node.exe' })
-    foreach ($relative in $nodeFiles) { if (-not (Test-Path -LiteralPath (Join-Path $install $relative))) { throw "Bundled Node runtime missing: $relative" } }
-
+    foreach ($relative in @('runtime\lile-worker.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "Shared runtime file missing: $relative" }
+    }
     $shortcutPath = Join-Path (Join-Path $programs $group) 'lile.lnk'
     if (-not (Test-Path -LiteralPath $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)

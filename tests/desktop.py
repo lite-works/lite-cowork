@@ -96,6 +96,8 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
             results["previews"][name] = {"status": "failed", "error": f"{type(error).__name__}: {error}"}
         finally:
             page.screenshot(path=str(output / filename), full_page=True)
+        if any(message.startswith("pageerror:") for message in console_errors):
+            raise AssertionError(f"{name} runtime error: " + " | ".join(console_errors))
 
     with sync_playwright() as playwright:
         candidates = [

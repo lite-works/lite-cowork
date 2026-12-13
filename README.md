@@ -1,22 +1,24 @@
-# lile · private beta 0.2.0
+# lile · private beta 0.2.1
 
-**Prepare a weekly store order and an editable Word report on Windows.** Install for your Windows account, then start with the [installation walkthrough](docs/Quickstart.en.html) or [简体中文快速上手](docs/Quickstart.zh-CN.html). Each page is a standalone file you can keep or print.
+**A lightweight Go desktop platform for small, installable mini apps.** Lile provides shared components, page definitions, and TypeScript APIs. Install for your Windows account, then start with the [installation walkthrough](docs/Quickstart.en.html) or [简体中文快速上手](docs/Quickstart.zh-CN.html). Each page is a standalone file you can keep or print.
 
 ## Start here
 
-1. Install `lile-Setup.exe` for the current Windows user. No administrator account or Docker Desktop is needed to open and edit documents or use Ordering's local calculations.
-2. On **Home**, choose **Start an order**, **Open documents**, or **Ask AI**.
-3. Even for the sample, import the encrypted key, recovery JSON and password in **Settings**. Choose **Start an order → Verify and connect OpenRouter @preset/auto**. This connection check can incur a model charge. Leave report analysis off.
-4. In an empty ordering workspace, open **Reports & data → Try sample reports**. Confirm the four reports. Importing replaces the active dataset and clears old drafts.
+1. Install `lile-Setup.exe` for the current Windows user. No administrator account is needed.
+2. Open **Mini Apps → Choose package**, select the signed `Ordering.lileapp` package from your distributor, then choose **Install → Open**. Ordering is installed separately from the platform.
+3. Import the administrator-provided encrypted credentials in **Settings**, then choose **Verify and connect OpenRouter @preset/auto** in Ordering. This connection check can incur a model charge. Leave report analysis off for the sample.
+4. In Ordering, open **Reports & data → Try sample reports**. Confirm the four reports. Importing replaces the active dataset and clears old drafts.
 5. In Riverbend’s regular list, review SKU **100101**. Change the suggested transfer of **4 cases** to **Buy 2 cases**, enter a reason and save. Choose **Export draft**, then **Generate Order Report → Save and open**.
-6. Verify that the CSV and editable Word file contain one reviewed decision with the same evidence ID. Neither operation sends an order. After restarting, reconnect to see the saved decision.
+6. Verify that the CSV and editable Word file contain one reviewed decision with the same evidence ID. Neither operation sends an order. After removing and reinstalling the signed Ordering package, its data remains available.
 
 ## What the beta does
 
 - Open selected local workspaces and review AI-proposed file changes before applying them. Running Claude Code or Codex tasks requires Docker Desktop with its Linux engine.
 - Create or edit Markdown, text, and Word documents, including a memo, then save to a chosen workspace.
-- Import store reports, inspect a suggested order, and export a reviewed CSV draft. The app does not submit supplier orders.
+- Install signed mini app packages. Ordering is the first mini app; `Counter.lileapp` is an optional second example. Choosing **Remove** for a mini app preserves its data, including when upgrading from 0.2.0; reinstall Ordering to reopen its existing data.
+- Mini app code is trusted publisher code running same-origin with the host, not an untrusted-code sandbox. Install only signed packages from a publisher you trust.
 - Keep app data in your Windows user profile. Uninstalling removes the app but retains this data; make a backup before manually removing it.
+- Under **Settings → General → System Language**, choose **English** or **简体中文**. On first use, Lile starts in Simplified Chinese for Chinese Windows display languages and in English for all other languages. This setting affects Lile only, never Windows, and changing it keeps saved work.
 
 The app is a private beta. Keep a copy of important source files. AI output, forecasts, and order suggestions can be wrong; review every result. For known limitations and recovery steps, see [Installation, data, and troubleshooting](docs/installer.md).
 
@@ -26,13 +28,13 @@ Administrators provision OpenRouter credentials separately from the installer. F
 
 ## Developer notes
 
-The source tree includes Go host and CLI code, a React front end in `web`, and the ordering workspace in `ordering`. A Windows x64 development build uses PowerShell 7.4+, Go 1.26.3+, Node.js 22.12+, and Python 3 for the installer smoke check. The installer build downloads locked frontend dependencies and pinned build tools; network access is required.
+The source tree includes the Go host and CLI, shared platform UI in `web`, and Ordering mini app UI in `ordering`. A Windows x64 development build uses PowerShell 7.4+, Go 1.26.3+, Node.js 22.12+, and Python 3 for the installer smoke check. The installer build downloads locked frontend dependencies and pinned build tools; network access is required.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.0
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.1
 ```
 
-The build emits `installer\dist\lile-Setup.exe` and a SHA-256 file. The hash checks file integrity; it does not identify a publisher. Detailed build and installer lifecycle notes are in [docs/build.md](docs/build.md). [Verification notes](docs/verification.md) list local checks; instructions alone are not proof that a particular release artifact has passed them.
+The build emits `installer\dist\lile-Setup.exe` and a separately signed `Ordering.lileapp`, each with a SHA-256 file. The hashes check file integrity; they do not identify a publisher. Detailed build and installer lifecycle notes are in [docs/build.md](docs/build.md). [Verification notes](docs/verification.md) list local checks; instructions alone are not proof that a particular release artifact has passed them.
 
 ## CLI and task workflow
 

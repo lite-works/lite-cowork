@@ -1,0 +1,33 @@
+.language-group h3 {
+  color: var(--muted);
+  margin: 0 0 14px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.language-group .settings-label { flex-wrap: wrap; gap: 4px; }
+.language-group .settings-label small { font-size: 12px; }
+.language-group .selected::before { content: "✓"; color: var(--accent); }
+.internal-panel.miniapp-view { padding: 0; }
+.breadcrumbs:has(.miniapp-back) { color: var(--text); font-weight: 600; }
+.breadcrumbs .icon-button svg { color: var(--text); }
+.miniapp-view .internal-panel-frame { border: 0; border-radius: 0; background: white; }
+.miniapp-library { overflow-y: auto; }
+.miniapp-wrap { width: min(100%, 760px); margin: 0 auto; }
+.miniapp-wrap header, .miniapp-package, .miniapp-wrap article {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+}
+.miniapp-wrap header { justify-content: space-between; margin: 30px 0 8px; }
+.miniapp-wrap h1 { margin: 0; font-size: 28px; letter-spacing: -.8px; }
+.miniapp-wrap h2 { color: var(--muted); font-size: 13px; margin: 32px 0 12px; }
+.miniapp-wrap p, .miniapp-wrap small { font-size: 13px; color: var(--muted); line-height: 1.6; margin: 4px 0; }
+.miniapp-wrap small { margin-left: 10px; }
+.miniapp-wrap strong { font-size: 15px; font-weight: 600; }
+.miniapp-wrap :is(article, .miniapp-package) { border: 1px solid var(--line); padding: 18px; border-radius: 16px; margin: 12px 0; }
+.miniapp-wrap :is(article, .miniapp-package) > div { flex: 1 1 170px; overflow-wrap: anywhere; }
+.miniapp-icon { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 13px; font-size: 21px; font-weight: 650; color: white; background: #1862b8; }
+.miniapp-wrap article:nth-of-type(even) .miniapp-icon { background: #187957; }
+.miniapp-empty { text-align: center; border: 1px dashed var(--line-strong); padding: 48px 16px; border-radius: 16px; }
+.miniapp-empty svg { display: block; margin: 0 auto 14px; color: var(--accent); }
+.miniapp-package { background: var(--side); }
+.miniapp-error { color: var(--danger, #c14336); margin: 12px 0; font-size: 14px; }
+.miniapp-wrap button { flex-shrink: 0; }

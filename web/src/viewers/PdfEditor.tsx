@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, MousePointer2, PenLine, RotateCcw } from 'lu
 import { PDFDocument } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { useEditorText } from './language';
 import './pdf-editor.css';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -21,6 +22,31 @@ function sameBytes(left: Uint8Array, right: Uint8Array) {
     if (left[index] !== right[index]) return false;
   }
   return true;
+}
+
+function knownPdfError(error: string, t: ReturnType<typeof useEditorText>) {
+  const translations: Record<string, [string, string]> = {
+    'Canvas text is unavailable in this browser.': ['Canvas text is unavailable in this browser.', '此浏览器无法使用 Canvas 文本功能。'],
+    'Canvas rendering is unavailable.': ['Canvas rendering is unavailable.', '此浏览器无法使用 Canvas 渲染功能。'],
+    '无法打开这份 PDF': ['Could not open this PDF.', '无法打开这份 PDF'],
+    '无法显示这一页': ['Could not display this page.', '无法显示这一页'],
+    '写入 PDF 失败': ['Could not write to the PDF.', '写入 PDF 失败'],
+  };
+  const pair = translations[error];
+  return pair ? t(pair[0], pair[1]) : error;
+}
+
+function localizedPdfStatus(status: string, t: ReturnType<typeof useEditorText>) {
+  const known: Record<string, [string, string]> = {
+    '先输入要添加的文字': ['Enter text to add first', '先输入要添加的文字'],
+    '点击页面放置文字': ['Click the page to place the text', '点击页面放置文字'],
+    '正在写入 PDF…': ['Writing to PDF…', '正在写入 PDF…'],
+    '请调整文字或重新尝试': ['Adjust the text or try again', '请调整文字或重新尝试'],
+    '已取消放置': ['Placement cancelled', '已取消放置'],
+  };
+  if (known[status]) return t(...known[status]);
+  const added = /^已添加「(.*)」· 第 (\d+) 页$/.exec(status);
+  return added ? t(`Added “${added[1]}” · page ${added[2]}`, `已添加「${added[1]}」· 第 ${added[2]} 页`) : status;
 }
 
 function makeTextImage(text: string, color: string) {
@@ -59,6 +85,7 @@ function dataUrlBytes(dataUrl: string) {
 }
 
 export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
+  const t = useEditorText();
   const [workingBytes, setWorkingBytes] = useState(() => bytes.slice());
   const workingBytesRef = useRef(workingBytes);
   const [documentProxy, setDocumentProxy] = useState<pdfjs.PDFDocumentProxy>();
@@ -227,43 +254,43 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     setStatus('已取消放置');
   };
 
-  return <section className="pdf-editor" data-testid="pdf-editor" aria-label="PDF 文字标注">
+  return <section className="pdf-editor" data-testid="pdf-editor" aria-label={t('PDF text annotation', 'PDF 文字标注')}>
     <div className="pdf-editor-toolbar">
-      <div className="pdf-editor-title"><span className="pdf-editor-icon"><PenLine size={15}/></span><div><strong>添加文字</strong><small>点击页面放置 · 保存或另存副本</small></div></div>
-      <div className="pdf-editor-pages" aria-label="PDF page navigation">
-        <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1 || busy} aria-label="上一页"><ChevronLeft size={16}/></button>
-        <label><span className="sr-only">当前页</span><input aria-label="PDF page number" type="number" min={1} max={Math.max(totalPages, 1)} value={page} disabled={!totalPages || busy} onChange={event => {
+      <div className="pdf-editor-title"><span className="pdf-editor-icon"><PenLine size={15}/></span><div><strong>{t('Add text', '添加文字')}</strong><small>{t('Click the page to place · Save or save a copy', '点击页面放置 · 保存或另存副本')}</small></div></div>
+      <div className="pdf-editor-pages" aria-label={t('PDF page navigation', 'PDF 页面导航')}>
+        <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1 || busy} aria-label={t('Previous page', '上一页')}><ChevronLeft size={16}/></button>
+        <label><span className="sr-only">{t('Current page', '当前页')}</span><input aria-label={t('PDF page number', 'PDF 页码')} type="number" min={1} max={Math.max(totalPages, 1)} value={page} disabled={!totalPages || busy} onChange={event => {
           const next = Number.parseInt(event.target.value, 10);
           if (Number.isFinite(next)) goToPage(next);
         }}/></label>
         <span className="pdf-editor-page-total">/ {totalPages || '—'}</span>
-        <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= totalPages || busy} aria-label="下一页"><ChevronRight size={16}/></button>
+        <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= totalPages || busy} aria-label={t('Next page', '下一页')}><ChevronRight size={16}/></button>
       </div>
     </div>
 
     <div className="pdf-editor-controls">
-      <label className="pdf-editor-input-wrap"><span>文字</span><input data-testid="pdf-editor-text" value={text} maxLength={160} placeholder="输入中文或 English" onChange={event => setText(event.target.value)} onKeyDown={event => {
+      <label className="pdf-editor-input-wrap"><span>{t('Text', '文字')}</span><input data-testid="pdf-editor-text" value={text} maxLength={160} placeholder={t('Enter Chinese or English', '输入中文或 English')} onChange={event => setText(event.target.value)} onKeyDown={event => {
         if (event.key === 'Enter') {
           event.preventDefault();
           armPlacement();
         }
       }} /></label>
       <button type="button" className={`pdf-editor-add${placementMode ? ' is-armed' : ''}`} data-testid="pdf-editor-add" onClick={placementMode ? resetPlacement : armPlacement} disabled={busy || !totalPages}>
-        {placementMode ? <><RotateCcw size={14}/>取消</> : <><MousePointer2 size={14}/>放置文字</>}
+        {placementMode ? <><RotateCcw size={14}/>{t('Cancel', '取消')}</> : <><MousePointer2 size={14}/>{t('Place text', '放置文字')}</>}
       </button>
     </div>
 
-    <div className="pdf-editor-status" aria-live="polite" role="status">{busy ? '正在更新 PDF…' : status || '文字会直接写入所选页面'}</div>
+    <div className="pdf-editor-status" aria-live="polite" role="status">{busy ? t('Updating PDF…', '正在更新 PDF…') : status ? localizedPdfStatus(status, t) : t('Text is written directly to the selected page', '文字会直接写入所选页面')}</div>
 
     <div className="pdf-editor-stage" ref={hostRef}>
-      {error ? <div className="pdf-editor-error" role="alert">{error}</div>
-        : !documentProxy || !fitWidth ? <div className="pdf-editor-loading">正在打开 PDF…</div>
+      {error ? <div className="pdf-editor-error" role="alert">{knownPdfError(error, t)}</div>
+        : !documentProxy || !fitWidth ? <div className="pdf-editor-loading">{t('Opening PDF…', '正在打开 PDF…')}</div>
         : <div className={`pdf-editor-page-frame${placementMode ? ' is-placement-mode' : ''}`}>
-          <canvas ref={canvasRef} data-testid="pdf-editor-page" aria-label={`PDF 第 ${page} 页${placementMode ? '，点击此处添加文字' : ''}`} onClick={placeText}/>
-          {placementMode && <div className="pdf-editor-cursor-hint" aria-hidden="true">点击页面放置「{text.trim()}」</div>}
+          <canvas ref={canvasRef} data-testid="pdf-editor-page" aria-label={t(`PDF page ${page}${placementMode ? ', click to add text' : ''}`, `PDF 第 ${page} 页${placementMode ? '，点击此处添加文字' : ''}`)} onClick={placeText}/>
+          {placementMode && <div className="pdf-editor-cursor-hint" aria-hidden="true">{t(`Click to place “${text.trim()}”`, `点击页面放置「${text.trim()}」`)}</div>}
         </div>}
     </div>
-    <div className="pdf-editor-footer"><span>当前页 {page} / {totalPages || '—'}</span><span>适合宽度</span></div>
+    <div className="pdf-editor-footer"><span>{t('Page', '当前页')} {page} / {totalPages || '—'}</span><span>{t('Fit width', '适合宽度')}</span></div>
   </section>;
 }
 

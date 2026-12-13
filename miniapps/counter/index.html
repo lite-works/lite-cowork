@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f5f7fb" />
+    <title>Counter</title>
+    <style>
+      :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; color: #1e293b; background: #f5f7fb; }
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+      main { width: min(100%, 330px); }
+      .counter-card { padding: 24px; border: 1px solid #e2e8f0; border-radius: 18px; background: #fff; box-shadow: 0 12px 32px #1e293b12; }
+      h1 { margin: 0 0 22px; font-size: 1.35rem; }
+      .count-panel { padding: 20px; text-align: center; border-radius: 14px; background: #f1f5f9; }
+      .count-label { color: #64748b; font-size: .9rem; }
+      .count-value { margin: 2px 0 0; font-size: 3.3rem; line-height: 1.15; font-weight: 700; font-variant-numeric: tabular-nums; }
+      .actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 18px; }
+      button { min-height: 46px; border: 0; border-radius: 10px; font: inherit; font-weight: 650; cursor: pointer; }
+      button:focus-visible { outline: 3px solid #93c5fd; outline-offset: 2px; }
+      button.primary { color: #fff; background: #2563eb; }
+      button.secondary { color: #334155; background: #e2e8f0; }
+    </style>
+  </head>
+  <body>
+    <main id="app" aria-live="polite"></main>
+    <script type="module" src="./assets/app.js"></script>
+  </body>
+</html>

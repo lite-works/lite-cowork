@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react
 import { AlertCircle, FileCode2, LoaderCircle } from 'lucide-react';
 import { api } from '../api';
 import { DocumentEditor } from './DocumentEditor';
+import { useEditorText } from './language';
 import './viewers.css';
 
 const CSVViewer = lazy(() => import('./CSVViewer').then(m => ({ default: m.CSVViewer })));
@@ -26,6 +27,7 @@ function decode(bytes: Uint8Array) {
 }
 
 export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyChange }: { workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
+  const t = useEditorText();
   const [payload, setPayload] = useState<Uint8Array | null>(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
@@ -46,7 +48,7 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
     api.file(workspace, path, task).then(body => {
       if (active) setPayload(body.bytes);
     }).catch(e => {
-      if (active) setError(e instanceof Error ? e.message : 'Unable to open file');
+      if (active) setError(e instanceof Error ? e.message : t('Unable to open file', '无法打开文件'));
     });
     return () => { active = false; };
   }, [workspace, path, task, reload]);
@@ -81,7 +83,7 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
   const showBaselineLoading = Boolean(task && !isBinary && baselineState === 'loading');
   const editableKind = ['docx', 'pptx', 'xlsx', 'pdf', 'csv', 'md', 'markdown'].includes(ext) || !isBinary;
   const close = useCallback(() => {
-    if (dirty && !window.confirm('Discard your unsaved changes?')) return;
+    if (dirty && !window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) return;
     setDirty(false);
     onDirtyChange?.(false);
     onClose();
@@ -106,7 +108,7 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
     const guardFileNavigation = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (!target?.closest('.file-row, .drawer-head .icon-button')) return;
-      if (window.confirm('Discard your unsaved changes?')) {
+      if (window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) {
         setDirty(false);
         onDirtyChange?.(false);
         return;
@@ -118,13 +120,13 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
     return () => document.removeEventListener('click', guardFileNavigation, true);
   }, [dirty, onDirtyChange]);
   return <section className="file-viewer">
-    <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label="Close preview">×</button></header>
+    <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label={t('Close preview', '关闭预览')}>×</button></header>
     {error ? <div className="viewer-error"><AlertCircle size={16}/>{error}</div>
-      : payload === null ? <div className="viewer-loading"><LoaderCircle className="spin"/> Loading preview…</div>
-      : showBaselineLoading ? <div className="viewer-loading"><LoaderCircle className="spin"/> Loading original version…</div>
+      : payload === null ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading preview…', '正在加载预览…')}</div>
+      : showBaselineLoading ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading original version…', '正在加载原始版本…')}</div>
       : <div className="viewer-scroll">
-        {baselineState === 'error' && <div className="viewer-error" role="status">The original version could not be loaded. Showing the staged file without a diff.</div>}
-        <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> Opening viewer…</div>}>
+        {baselineState === 'error' && <div className="viewer-error" role="status">{t('The original version could not be loaded. Showing the staged file without a diff.', '无法加载原始版本。当前显示暂存文件，不提供差异对比。')}</div>}
+        <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div>}>
           {editableKind ? <DocumentEditor workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
             isCSV ? <div className="file-preview-stack"><CSVViewer content={text}/>{task && <TextViewer content={text} baseline={baseline} path={path}/>}</div>
               : ext === 'pdf' ? <PDFViewer bytes={bytes}/>
@@ -134,7 +136,7 @@ export function FileViewer({ workspace, path, task, onClose, onSaved, onDirtyCha
               : isImage ? <ImageViewer bytes={bytes} path={path} kind={ext}/>
               : <TextViewer content={text} baseline={baseline} path={path}/>
           }/> : <>
-            {isImage ? <ImageViewer bytes={bytes} path={path} kind={ext}/> : <pre className="plain-file">{text || (isBinary ? 'Unable to read this file.' : 'This file is empty.')}</pre>}
+            {isImage ? <ImageViewer bytes={bytes} path={path} kind={ext}/> : <pre className="plain-file">{text || (isBinary ? t('Unable to read this file.', '无法读取此文件。') : t('This file is empty.', '此文件为空。'))}</pre>}
           </>}
         </Suspense>
       </div>}

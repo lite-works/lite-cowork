@@ -8,33 +8,54 @@ py -m pip install playwright python-docx python-pptx reportlab pypdf pillow
 pwsh -NoProfile -File tests/check.ps1 -Docker -Desktop
 ```
 
-The default check installs frontend dependencies from the lockfile, builds the embedded assets, runs Go tests and vet, checks the administrator utility and validates the relay. The desktop test uses a temporary local profile, synthetic documents and an available Edge, Chrome or Playwright Chromium installation. It writes its report and screenshots under `build/desktop-qa`. With Microsoft Edge installed, run `python -B tests/credential_ui.py --exe build/lile.exe` on the installer build to check that plaintext is refused, an incorrect password leaves the cache empty, and only the protected key is persisted. It uses a synthetic key. The optional Docker check uses a test command shim to verify the real sandbox, dependency mirrors, network boundary and output retrieval. It makes no model calls.
+The default check installs frontend dependencies from the lockfile, builds the platform and Ordering frontend assets, runs Go tests and vet, checks the administrator utility and validates the relay. The desktop test uses a temporary local profile, synthetic documents and an available Edge, Chrome or Playwright Chromium installation. It writes its report and screenshots under `build/desktop-qa`. With Microsoft Edge installed, run `python -B tests/credential_ui.py --exe build/lile.exe` on the installer build to check that plaintext is refused, an incorrect password leaves the cache empty, and only the protected key is persisted. It uses a synthetic key. The optional Docker check uses a test command shim to verify the real sandbox, dependency mirrors, network boundary and output retrieval. It makes no model calls.
 
-## Installed weekly workflow
+## Installed mini app and Ordering checks
 
-Build the installer first. Use a Windows account with no registered lile installation. The checks below use isolated directories and synthetic files. The weekly comparator needs the original, clean Cellar checkout at `../liquor-ordering-poc`, commit `7d666c0682c2b88f94319b540a636fe03e569152`. It runs the original importer and rules on the same two weeks of CSV and XLSX input. The UI test can run independently of that checkout.
-
-Set `$env:LILE_TEST_PROFILE` to an authorized profile directory with an existing Windows-protected `openrouter.dpapi` file. Both ordering checks verify the OpenRouter preset and may incur charges. They leave report analysis off. Keep credentials outside the checkout and distribution.
+Build the host installer and signed `Ordering.lileapp` package first. Use a Windows account with no registered Lile installation. Installer checks use isolated directories and synthetic files. The Ordering UI workflow imports a real protected credential cache into a temporary profile to verify the configured OpenRouter preset; it can incur charges. Keep the profile outside the checkout and do not run the Ordering test without an authorized credential profile. Set `$env:LILE_TEST_PROFILE` to the authorized profile directory containing `openrouter.dpapi` before running the UI check.
 
 ```powershell
-py -m pip install openpyxl python-docx playwright
-node web/test-word.mjs
 $setup = 'installer/dist/lile-Setup.exe'
-pwsh -NoProfile -File installer/smoke.ps1 -SetupPath $setup
+$package = 'installer/dist/Ordering.lileapp'
 $session = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString('N')))
 ./tests/installed-beta.ps1 -SetupPath $setup -SessionDir $session.FullName
 try {
     $exe = Join-Path $session.FullName 'install/lile.exe'
-    py -B tests/weekly.py --exe $exe --profile $env:LILE_TEST_PROFILE
-    if ($LASTEXITCODE) { throw 'Weekly comparison failed' }
-    py -B tests/beta_ui.py --exe $exe --profile $env:LILE_TEST_PROFILE --output-dir build/beta-ui
-    if ($LASTEXITCODE) { throw 'Desktop workflow failed' }
+    py -B tests/beta_ui.py --exe $exe --package $package --profile $env:LILE_TEST_PROFILE --output-dir build/beta-ui
+    if ($LASTEXITCODE) { throw 'Installed Ordering workflow failed' }
 } finally {
     ./tests/installed-beta.ps1 -SessionDir $session.FullName -Cleanup
 }
 ```
 
-To verify an upgrade, pass the earlier setup to `smoke.ps1 -SetupPath` and the new one to `-UpgradeSetupPath`. Add `-UpgradeFrom <earlier-setup>` to the install step of `installed-beta.ps1` to exercise the same application checks after an upgrade. Use only trusted installers. The browser test uses the installed host and headless Edge or Chromium. Native startup, a clean Windows machine, and opening in Microsoft Word require separate verification.
+The UI check installs Ordering through the Mini Apps interface, verifies the preset, imports synthetic sample reports, reviews SKU `100101`, exports and independently opens the DOCX, edits and reopens the report, then removes and reinstalls Ordering to verify the saved data remains. It writes `beta-ui-result.json` and logs under the output directory. Analysis consent stays off. The preset verification may make model calls and incur charges.
+
+For a host upgrade test, pass the earlier setup to `installed-beta.ps1 -UpgradeFrom <earlier-setup>` while installing the current setup. `smoke.ps1` also accepts `-UpgradeSetupPath <newer-setup>`. These check host data retention; installed Ordering data is under the separate per-user data directory and should remain available when the signed app is reinstalled after a host upgrade from 0.2.0. Use only trusted installers and signed mini app packages.
+
+The smoke check refuses to run while another per-user Lile installation is registered. It uses a temporary program directory, Start Menu group, free loopback port, and isolated temporary data directory. It checks installed host files, shared runtime, browser files, CLI readiness, graceful stop, refusal behavior, and host data preservation across install, upgrade, and uninstall. It uses no real credentials and does not use the default port. A passing result starts with `PASS:`. This check does not test Ordering's paid UI flow.
+
+### Mini app and language checks
+
+With the signed examples in `installer/dist`, run `python -B tests/miniapps_ui.py --exe $exe` on the installed platform. It uses a fresh profile and no credentials. It checks the empty library, language defaults, live switching, the signed Counter app, rejection of a corrupt update and retained data on reinstall.
+
+For the optional upgrade check, use a fresh session and a disposable profile with a Windows-protected test credential. This makes preset verification calls on both versions. Set `$previous` to the trusted 0.2.0 installer. Keep the test directory private as it contains local session data.
+
+```powershell
+$root = Join-Path $env:TEMP ("lile-upgrade-" + [guid]::NewGuid().ToString("N"))
+$session = New-Item -ItemType Directory -Path "$root-install"
+try {
+    ./tests/installed-beta.ps1 -SetupPath installer/dist/lile-Setup.exe -SessionDir $session.FullName -UpgradeFrom $previous -BeforeUpgrade {
+        param($old)
+        python -B tests/language_upgrade.py --exe $old --profile $env:LILE_TEST_PROFILE --root $root --seed
+    }
+    if ($LASTEXITCODE) { throw "Upgrade installation failed" }
+    python -B tests/language_upgrade.py --exe (Join-Path $session.FullName "install/lile.exe") --profile $env:LILE_TEST_PROFILE --root $root
+    if ($LASTEXITCODE) { throw "Upgrade profile check failed" }
+} finally {
+    Remove-Item -LiteralPath (Join-Path $root "data/openrouter.dpapi") -ErrorAction SilentlyContinue
+    ./tests/installed-beta.ps1 -SessionDir $session.FullName -Cleanup
+}
+```
 
 ## Paid acceptance
 

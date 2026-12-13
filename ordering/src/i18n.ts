@@ -73,8 +73,48 @@ export function readLanguage(storage?: Pick<Storage, "getItem">): Language {
     return "en";
   }
 }
+/** Return the same-origin parent when Ordering is embedded by the Lile shell. */
+export function embeddedParentWindow(): Window | null {
+  if (typeof window === "undefined" || window.parent === window) return null;
+  try {
+    return window.parent.location.origin === window.location.origin
+      ? window.parent
+      : null;
+  } catch {
+    return null;
+  }
+}
+export function readInitialLanguage(): Language {
+  const parent = embeddedParentWindow();
+  if (parent) {
+    try {
+      const parentLanguage = parent.document.documentElement.lang;
+      if (parentLanguage === "en" || parentLanguage === "zh-CN")
+        return parentLanguage;
+    } catch {
+      // Fall back to the existing persisted preference when parent access fails.
+    }
+  }
+  return readLanguage();
+}
 type Rule = [RegExp, (...parts: string[]) => string];
 const rules: Rule[] = [
+  [
+    /^Could not load sample report (.+)\.$/,
+    (name) => `无法加载示例报表 ${name}。`,
+  ],
+  [
+    /^Invalid history date: (.+)$/,
+    (value) => `历史记录日期无效：${value}。`,
+  ],
+  [
+    /^Duplicate history date for (.+) \/ (.+)\.$/,
+    (store, sku) => `门店 ${store} / SKU ${sku} 的历史记录日期重复。`,
+  ],
+  [
+    /^Historical units sold must be a non-negative number\.$/,
+    () => "历史销量必须是非负数。",
+  ],
   [
     /^Draft saved for (.+)\. Nothing has been sent to a supplier\.$/,
     (sku) => `已保存 ${sku} 的决策草稿，未向供应商发送任何订单。`,

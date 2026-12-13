@@ -141,7 +141,7 @@ def import_payload(api, files, expected=200):
     return helpers.api_json(api, "POST", "/api/ordering/import", {"files": files}, expected=expected)
 
 
-def weekly_check(exe: Path, profile: Path):
+def weekly_check(exe: Path, profile: Path, package_path: Path):
     with tempfile.TemporaryDirectory(prefix="cellar-weekly-") as temp_name:
         temp = Path(temp_name)
         profile_copy = temp / "profile"
@@ -156,7 +156,9 @@ def weekly_check(exe: Path, profile: Path):
         api = None
         try:
             helpers.wait_ready(base_url, process, data_dir)
-            api = helpers.browser_api(base_url, helpers.read_local_bearer(data_dir))
+            local_bearer = helpers.read_local_bearer(data_dir)
+            package_manifest = helpers.install_package(base_url, local_bearer, package_path)
+            api = helpers.browser_api(base_url, local_bearer)
             state = helpers.api_json(api, "GET", "/api/ordering/state")
             helpers.assert_locked(state, "before provider verification")
             models = helpers.api_json(api, "POST", "/api/ordering/agent/provider/models", {}).get("models", [])
@@ -280,7 +282,11 @@ def weekly_check(exe: Path, profile: Path):
             helpers.wait_stopped(process)
             process = helpers.start_host(exe, data_dir, port, temp / "host.log", home, installed_only=True)
             helpers.wait_ready(base_url, process, data_dir)
-            api = helpers.browser_api(base_url, helpers.read_local_bearer(data_dir))
+            local_bearer = helpers.read_local_bearer(data_dir)
+            installed = helpers.installed_packages(base_url, local_bearer)
+            if not any(item.get("id") == package_manifest["id"] for item in installed):
+                raise RuntimeError("installed Ordering package did not persist after process restart")
+            api = helpers.browser_api(base_url, local_bearer)
             locked = helpers.api_json(api, "GET", "/api/ordering/state")
             helpers.assert_locked(locked, "after restart")
             if locked.get("dataset") is not None or locked.get("decisions") not in ({}, None):
@@ -295,7 +301,7 @@ def weekly_check(exe: Path, profile: Path):
             sku_decisions = reopened.get("decisions") or {}
             if sku_decisions.get(target["id"]) != saved:
                 raise RuntimeError("reviewed draft did not survive restart/reconnect")
-            return {"result": "passed", "comparisons": verified, "provider_calls": "catalog and preset checks only; no model analysis", "ordered_results_per_case": 31, "override": "SKU 100101 transfer 4 -> buy 2 with reason", "report": "structured evidence-linked draft checked", "restart": "locked, then reopened with draft and consent off"}
+            return {"result": "passed", "comparisons": verified, "provider_calls": "catalog and preset checks only; no model analysis", "ordered_results_per_case": 31, "override": "SKU 100101 transfer 4 -> buy 2 with reason", "report": "structured evidence-linked draft checked", "restart": "locked, then reopened with draft and consent off", "miniapp_restart": "signed Ordering package remained installed after process restart"}
         finally:
             if process.poll() is None:
                 if api is not None:
@@ -310,6 +316,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--profile", required=True, type=Path, help="profile directory containing openrouter.dpapi")
+    parser.add_argument("--package", type=Path, default=helpers.DEFAULT_PACKAGE, help="signed Ordering.lileapp package")
     args = parser.parse_args()
     revision = subprocess.check_output(["git", "-C", UPSTREAM, "rev-parse", "HEAD"], text=True).strip()
     if revision != "7d666c0682c2b88f94319b540a636fe03e569152" or subprocess.check_output(
@@ -318,9 +325,10 @@ def main():
         parser.error("reference requires clean Cellar 7d666c0 in sibling liquor-ordering-poc")
     exe = args.exe.resolve(strict=True)
     profile = args.profile.resolve(strict=True)
+    package_path = args.package.resolve(strict=True)
     if not (profile / "openrouter.dpapi").is_file():
         parser.error("--profile must contain openrouter.dpapi")
-    print(json.dumps(weekly_check(exe, profile), ensure_ascii=False))
+    print(json.dumps(weekly_check(exe, profile, package_path), ensure_ascii=False))
 
 
 if __name__ == "__main__":

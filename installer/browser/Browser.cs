@@ -66,6 +66,7 @@ namespace LileBrowser
         public MainForm(bool isApp, string initialAddress, bool allowLoopbackForTest = false)
         {
             appMode = isApp;
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             allowLoopbackForSmoke = allowLoopbackForTest;
             this.initialAddress = initialAddress;
             appAddress = isApp ? initialAddress : "";
@@ -156,6 +157,13 @@ namespace LileBrowser
             CoreWebView2Environment environment = tab.Kind == ViewKind.App ? appEnvironment : externalEnvironment;
             await tab.View.EnsureCoreWebView2Async(environment);
             CoreWebView2 core = tab.View.CoreWebView2;
+            if (tab.Kind == ViewKind.App)
+            {
+                // WebView content preferences can differ from the Windows display language.
+                string uiLanguage = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(
+                    "if(window===window.top) window.lileSystemLanguage='" + (uiLanguage == "zh" ? "zh-CN" : "en") + "';");
+            }
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = true;
             core.Settings.IsWebMessageEnabled = false;
@@ -225,7 +233,14 @@ namespace LileBrowser
             };
             core.DocumentTitleChanged += delegate
             {
-                if (tab.Kind == ViewKind.App) tab.Page.Text = "lile";
+                if (tab.Kind == ViewKind.App)
+                {
+                    tab.Page.Text = "lile";
+                    bool chinese = core.DocumentTitle == "lile · 工作区";
+                    go.Text = chinese ? "前往" : "Go";
+                    if (status.Text == "Ready" || status.Text == "就绪")
+                        status.Text = chinese ? "就绪" : "Ready";
+                }
                 else tab.Page.Text = CleanTitle(core.DocumentTitle);
             };
             tab.Ready = true;

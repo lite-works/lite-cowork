@@ -45,6 +45,7 @@ export function runForecastModelWorker(
     PYTHONHASHSEED: "0",
     PYTHONIOENCODING: "utf-8",
     PYTHONNOUSERSITE: "1",
+    LILE_ORDERING_WORKERS_DIR: process.env.LILE_ORDERING_WORKERS_DIR,
   };
   for (const name of ["SystemRoot", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramFiles"])
     if (process.env[name]) env[name] = process.env[name];

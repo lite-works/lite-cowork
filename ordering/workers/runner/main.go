@@ -56,6 +56,20 @@ func ensureImage(dir string) error {
 	return nil
 }
 
+// workerAssetsDir is set by the authenticated desktop host to the signed
+// Ordering package's workers directory. The executable itself lives in the
+// host runtime directory, so it must never be used to infer package assets.
+func workerAssetsDir(value string) (string, error) {
+	if value == "" || !filepath.IsAbs(value) {
+		return "", errors.New("local worker assets directory is unavailable")
+	}
+	info, err := os.Stat(filepath.Join(value, "Dockerfile"))
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("local worker assets are missing")
+	}
+	return value, nil
+}
+
 func parsePythonArgs(args []string) (string, []string, error) {
 	var script string
 	var rest []string
@@ -107,11 +121,11 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 1 && args[0] == "--ensure" {
-		exe, err := os.Executable()
+		dir, err := workerAssetsDir(os.Getenv("LILE_ORDERING_WORKERS_DIR"))
 		if err != nil {
-			return errors.New("cannot locate local worker runtime")
+			return err
 		}
-		return ensureImage(filepath.Dir(exe))
+		return ensureImage(dir)
 	}
 	script, rest, err := parsePythonArgs(args)
 	if err != nil {
@@ -123,11 +137,10 @@ func run(args []string) error {
 	if script == "forecast.py" && len(rest) != 0 {
 		return errors.New("forecast worker accepts input only on stdin")
 	}
-	exe, err := os.Executable()
+	dir, err := workerAssetsDir(os.Getenv("LILE_ORDERING_WORKERS_DIR"))
 	if err != nil {
-		return errors.New("cannot locate local worker runtime")
+		return err
 	}
-	dir := filepath.Dir(exe)
 	if err := ensureImage(dir); err != nil {
 		return err
 	}

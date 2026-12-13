@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -24,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"lile/internal/pairing"
 	"lile/internal/vault"
 )
 
@@ -35,6 +35,7 @@ type orderingHost struct {
 	gateway *http.Server
 	input   io.WriteCloser
 	done    chan struct{}
+	process *os.Process
 }
 
 func resources(name string) string {
@@ -59,21 +60,39 @@ func (o *orderingHost) stop() {
 		select {
 		case <-o.done:
 		case <-time.After(3 * time.Second):
+			if o.process != nil {
+				_ = o.process.Kill()
+				<-o.done
+			}
 		}
 		o.done = nil
 	}
+	o.process = nil
 	o.proxy = nil
 }
 
 func (a *App) orderingHTTP(w http.ResponseWriter, r *http.Request) error {
-	proxy, err := a.ordering.start(r.Context(), a.dir)
+	if !pairing.IsLocal(r) {
+		http.Error(w, "local access required", http.StatusForbidden)
+		return nil
+	}
+	a.miniappsMu.Lock()
+	root := a.miniappRoot("ordering")
+	manifest, err := readInstalledManifest(root)
+	if err != nil || manifest.ID != "ordering" {
+		a.miniappsMu.Unlock()
+		http.NotFound(w, r)
+		return nil
+	}
+	proxy, err := a.ordering.start(r.Context(), a.dir, root)
+	a.miniappsMu.Unlock()
 	if err != nil {
 		return err
 	}
 	proxy.ServeHTTP(w, r)
 	return nil
 }
-func (o *orderingHost) start(ctx context.Context, dir string) (*httputil.ReverseProxy, error) {
+func (o *orderingHost) start(ctx context.Context, dataDir, root string) (*httputil.ReverseProxy, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if o.proxy != nil {
@@ -84,13 +103,16 @@ func (o *orderingHost) start(ctx context.Context, dir string) (*httputil.Reverse
 			return o.proxy, nil
 		}
 	}
-	root := resources("ordering")
 	if _, err := os.Stat(filepath.Join(root, "service.mjs")); err != nil {
-		return nil, errors.New("Ordering bundle is missing. Repair the lile installation.")
+		return nil, errors.New("Ordering is not installed")
 	}
-	node, err := nodeRuntime(ctx, dir)
-	if err != nil {
-		return nil, fmt.Errorf("ordering runtime: %w", err)
+	node := filepath.Join(resources("runtime"), "node.exe")
+	worker := filepath.Join(resources("runtime"), "lile-worker.exe")
+	if !verifiedRuntime(node, nodeHash) {
+		return nil, errors.New("the pinned Node.js runtime is missing or invalid")
+	}
+	if st, err := os.Stat(worker); err != nil || !st.Mode().IsRegular() {
+		return nil, errors.New("the bundled lile worker is missing")
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -102,7 +124,7 @@ func (o *orderingHost) start(ctx context.Context, dir string) (*httputil.Reverse
 		return nil, err
 	}
 	token := hex.EncodeToString(secret)
-	o.gateway = &http.Server{Handler: orderingGateway(dir, token), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second}
+	o.gateway = &http.Server{Handler: orderingGateway(dataDir, token), ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 30 * time.Second}
 	go o.gateway.Serve(listener)
 	success := false
 	defer func() {
@@ -113,12 +135,12 @@ func (o *orderingHost) start(ctx context.Context, dir string) (*httputil.Reverse
 	cmd := exec.Command(node, "--no-warnings", "service.mjs")
 	cmd.Dir = root
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	workers := filepath.Join(root, "workers")
-	runner := filepath.Join(workers, "lile-worker.exe")
-	cmd.Env = []string{"PORT=0", "NODE_ENV=production", "CELLAR_DESKTOP=1", "CELLAR_DATA_DIR=" + filepath.Join(dir, "ordering"),
+	workersDir := filepath.Join(root, "workers")
+	cmd.Env = []string{"PORT=0", "NODE_ENV=production", "CELLAR_DESKTOP=1", "CELLAR_DATA_DIR=" + filepath.Join(dataDir, "ordering"),
 		"LILE_ORDERING_TOKEN=" + token, "LILE_ORDERING_GATEWAY=http://" + listener.Addr().String(),
-		"CELLAR_OCR_WORKER=" + filepath.Join(workers, "ocr.py"), "CELLAR_FORECAST_WORKER=" + filepath.Join(workers, "forecast.py"),
-		"CELLAR_OCR_MODELS=" + workers, "CELLAR_FORECAST_PYTHON=" + runner, "CELLAR_OCR_PYTHON=" + runner}
+		"CELLAR_OCR_WORKER=" + filepath.Join(workersDir, "ocr.py"), "CELLAR_FORECAST_WORKER=" + filepath.Join(workersDir, "forecast.py"),
+		"CELLAR_OCR_MODELS=" + workersDir, "CELLAR_FORECAST_PYTHON=" + worker, "CELLAR_OCR_PYTHON=" + worker,
+		"LILE_ORDERING_WORKERS_DIR=" + workersDir}
 	for _, name := range []string{"SystemRoot", "WINDIR", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "ProgramFiles", "PATH"} {
 		cmd.Env = append(cmd.Env, name+"="+os.Getenv(name))
 	}
@@ -133,6 +155,7 @@ func (o *orderingHost) start(ctx context.Context, dir string) (*httputil.Reverse
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
+	o.process = cmd.Process
 	ready := make(chan int, 1)
 	done := make(chan struct{})
 	o.done = done
@@ -244,57 +267,4 @@ func verifiedRuntime(path, expectedHash string) bool {
 	_, copyErr := io.Copy(h, f)
 	closeErr := f.Close()
 	return copyErr == nil && closeErr == nil && hex.EncodeToString(h.Sum(nil)) == expectedHash
-}
-
-func nodeRuntime(ctx context.Context, dir string) (string, error) {
-	// Prefer the installer-shipped runtime, which is validated before use.
-	bundled := filepath.Join(resources("ordering"), "node.exe")
-	if verifiedRuntime(bundled, nodeHash) {
-		return bundled, nil
-	}
-	// Only reuse a system installation in the OS program directory.
-	system := filepath.Join(os.Getenv("ProgramFiles"), "nodejs", "node.exe")
-	if filepath.IsAbs(system) {
-		cmd := exec.CommandContext(ctx, system, "-v")
-		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-		cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot")}
-		var major, minor int
-		if v, e := cmd.Output(); e == nil {
-			if n, _ := fmt.Sscanf(string(v), "v%d.%d", &major, &minor); n == 2 && (major > 24 || major == 24 && minor >= 13) {
-				return system, nil
-			}
-		}
-	}
-	cache := filepath.Join(dir, "runtime")
-	if err := os.MkdirAll(cache, 0700); err != nil {
-		return "", err
-	}
-	dest := filepath.Join(cache, "node-24.21.0.exe")
-	if verifiedRuntime(dest, nodeHash) {
-		return dest, nil
-	}
-	req, _ := http.NewRequestWithContext(ctx, "GET", "https://nodejs.org/dist/v24.21.0/win-x64/node.exe", nil)
-	client := &http.Client{Timeout: 8 * time.Minute}
-	response, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != 200 {
-		return "", errors.New("unable to download Node.js from nodejs.org")
-	}
-	f, err := os.CreateTemp(cache, "node-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(f.Name())
-	h := sha256.New()
-	_, e := io.Copy(io.MultiWriter(f, h), io.LimitReader(response.Body, 160<<20))
-	if err = errors.Join(e, f.Close()); err != nil {
-		return "", err
-	}
-	if hex.EncodeToString(h.Sum(nil)) != nodeHash {
-		return "", errors.New("Node.js checksum mismatch")
-	}
-	return dest, os.Rename(f.Name(), dest)
 }

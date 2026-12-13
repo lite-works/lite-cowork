@@ -44,14 +44,15 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	ordering orderingHost
-	db       *sql.DB
-	dir      string
-	mu       sync.Mutex
-	files    sync.Mutex
-	running  map[string]context.CancelFunc
-	stop     func()
-	stopping bool
+	ordering   orderingHost
+	miniappsMu sync.Mutex
+	db         *sql.DB
+	dir        string
+	mu         sync.Mutex
+	files      sync.Mutex
+	running    map[string]context.CancelFunc
+	stop       func()
+	stopping   bool
 }
 
 func Open(dir string, stop func()) (*App, error) {

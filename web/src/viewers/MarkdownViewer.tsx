@@ -7,9 +7,11 @@ import { markdown } from '@codemirror/lang-markdown';
 import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { useEditorText } from './language';
 
 marked.setOptions({ gfm: true, breaks: false });
 export function MarkdownViewer({ content, path, baseline, workspace, task }: { content: string; path: string; baseline?: string | null; workspace: string; task?: string }) {
+  const t = useEditorText();
   const mount = useRef<HTMLDivElement>(null);
   const [sourceOpen, setSourceOpen] = useState(false);
   const hasBaseline = typeof baseline === 'string';
@@ -34,5 +36,5 @@ export function MarkdownViewer({ content, path, baseline, workspace, task }: { c
     const view = new EditorView({ state: EditorState.create({ doc: content, extensions }), parent: mount.current });
     return () => view.destroy();
   }, [content, baseline, hasBaseline, sourceOpen]);
-  return <div className="markdown-viewer"><div className="md-preview"><div className="viewer-kicker">PREVIEW <span>·</span> {path}</div><article className="markdown-body" dangerouslySetInnerHTML={{ __html: rendered }} /></div><div className="md-source"><button className="md-source-toggle" type="button" aria-expanded={sourceOpen} onClick={() => setSourceOpen(open => !open)}>{sourceOpen ? 'HIDE SOURCE' : 'SHOW SOURCE'} <span>·</span> {hasBaseline ? 'ORIGINAL → STAGED DIFF' : baseline === null ? 'NEW FILE' : 'CodeMirror 6'}</button>{sourceOpen && <div ref={mount} />}</div></div>;
+  return <div className="markdown-viewer"><div className="md-preview"><div className="viewer-kicker">{t('PREVIEW', '预览')} <span>·</span> {path}</div><article className="markdown-body" dangerouslySetInnerHTML={{ __html: rendered }} /></div><div className="md-source"><button className="md-source-toggle" type="button" aria-expanded={sourceOpen} aria-label={sourceOpen ? t('Hide source', '隐藏源文件') : t('Show source', '显示源文件')} onClick={() => setSourceOpen(open => !open)}>{sourceOpen ? t('HIDE SOURCE', '隐藏源文件') : t('SHOW SOURCE', '显示源文件')} <span>·</span> {hasBaseline ? t('ORIGINAL → STAGED DIFF', '原始版本 → 暂存版本差异') : baseline === null ? t('NEW FILE', '新文件') : 'CodeMirror 6'}</button>{sourceOpen && <div ref={mount} />}</div></div>;
 }

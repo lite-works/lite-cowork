@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  Button as SdkButton,
+  View as SdkView,
+  defineApp,
+  definePage,
+  getLanguage,
+  mountApp,
+  onLanguageChange,
+  postToHost,
+} from "../../miniapps/sdk/index";
+import {
   Package,
   ArrowUpRight,
   Upload,
@@ -51,7 +61,8 @@ import { analyzeDemandHistory, type HistoryAnalytics } from "./analytics";
 import "./styles.css";
 import {
   languageKey,
-  readLanguage,
+  readInitialLanguage,
+  embeddedParentWindow,
   translator,
   translateError,
   formatMoney,
@@ -240,9 +251,38 @@ function AgentFailure({ error, language }: { error: string; language: Language }
   );
 }
 
+function MiniAppSampleReportsButton({
+  language,
+  disabled,
+  onClick,
+}: {
+  language: Language;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!host.current) return;
+    const label = translator(language)("Try sample reports");
+    const button = SdkButton({
+      children: label,
+      ariaLabel: label,
+      className: "secondary",
+      disabled,
+      testId: "sample-reports",
+      onClick,
+    });
+    host.current.replaceChildren(button);
+    return () => button.remove();
+  }, [disabled, language, onClick]);
+  return <div ref={host} />;
+}
+
 function App() {
   const detailViewport = useRef<HTMLElement>(null);
-  const [language, setLanguage] = useState<Language>(() => readLanguage());
+  const embeddedParent = useMemo(() => embeddedParentWindow(), []);
+  const embedded = embeddedParent !== null;
+  const [language, setLanguage] = useState<Language>(() => readInitialLanguage());
   const t = translator(language);
   const number = (n: number | null) => formatNumber(language, n);
   const money = (n: number | null) => formatMoney(language, n);
@@ -274,12 +314,19 @@ function App() {
       language === "zh-CN"
         ? "Cellar · 订货工作台"
         : "Cellar · Ordering workspace";
-    try {
-      localStorage.setItem(languageKey, language);
-    } catch {
-      /* A blocked storage does not prevent switching. */
+    if (!embedded) {
+      try {
+        localStorage.setItem(languageKey, language);
+      } catch {
+        /* A blocked storage does not prevent switching. */
+      }
     }
-  }, [language]);
+  }, [embedded, language]);
+  useEffect(() => {
+    if (!embedded) return;
+    setLanguage(readInitialLanguage());
+    return onLanguageChange(() => setLanguage(getLanguage()));
+  }, [embedded]);
   const [token, setToken] = useState("");
   const [desktop, setDesktop] = useState(false);
   const [dataset, setDataset] = useState<Dataset | null>(null);
@@ -336,6 +383,15 @@ function App() {
   const [question, setQuestion] = useState(
     t("Which products need attention first, and why?"),
   );
+  useEffect(() => {
+    if (!embedded) return;
+    const prompt = "Which products need attention first, and why?";
+    setQuestion((current) =>
+      current === translator("en")(prompt) || current === translator("zh-CN")(prompt)
+        ? translator(language)(prompt)
+        : current,
+    );
+  }, [embedded, language]);
   const [agent, setAgent] = useState<AgentResult | null>(null);
   const [agentError, setAgentError] = useState("");
   const [scenario, setScenario] = useState(14);
@@ -676,13 +732,14 @@ function App() {
       .then((s) => {
         setToken(s.token);
         setDesktop(s.desktop === true);
-        if (s.desktop && ["en", "zh-CN"].includes(s.language)) {
+        if (!embedded && s.desktop && ["en", "zh-CN"].includes(s.language)) {
           setLanguage(s.language);
-          setQuestion(
-            translator(s.language)(
-              "Which products need attention first, and why?",
-            ),
-          );
+          setQuestion((current) => {
+            const prompt = "Which products need attention first, and why?";
+            return current === translator("en")(prompt) || current === translator("zh-CN")(prompt)
+              ? translator(s.language)(prompt)
+              : current;
+          });
         }
         setDataset(s.dataset);
         setHistoryAnalytics(s.historyAnalytics ?? analyzeDemandHistory([]));
@@ -695,7 +752,7 @@ function App() {
       .catch(() =>
         setError("Cannot reach the local server. Check the run instructions."),
       );
-  }, []);
+  }, [embedded]);
   useEffect(() => {
     if (
       !token ||
@@ -1079,7 +1136,7 @@ function App() {
     const report = await (await api("report", { store, settings })).json();
     if (!Array.isArray(report.rows) || report.rows.length === 0)
       throw new Error(t("Review at least one decision before generating an order report."));
-    window.parent.postMessage({ type: "lile:order-report", report }, location.origin);
+    postToHost({ type: "lile:order-report", report });
     setNotice(t("Order report sent to the host for saving."));
   }
   async function analyze() {
@@ -1113,10 +1170,10 @@ function App() {
   useEffect(() => {
     if (workspaceReady && token) {
       priorWorkspaceReady.current = true;
-      window.parent.postMessage({ type: "lile:draft-count", count: Object.keys(decisions).length }, location.origin);
+      postToHost({ type: "lile:draft-count", count: Object.keys(decisions).length });
     } else if (priorWorkspaceReady.current) {
       priorWorkspaceReady.current = false;
-      window.parent.postMessage({ type: "lile:draft-count", count: 0 }, location.origin);
+      postToHost({ type: "lile:draft-count", count: 0 });
     }
   }, [decisions, workspaceReady, token]);
   const draftCost = reviewed.reduce(
@@ -1155,15 +1212,15 @@ function App() {
   );
   if (!workspaceReady)
     return (
-      <div className="setup-shell">
-        <header className="setup-header">
+      <div className={embedded ? "setup-shell embedded-setup" : "setup-shell"}>
+        {!embedded && <header className="setup-header">
           <div className="setup-brand">
             <span className="brand-icon">
               <Wine size={24} />
             </span>
             <strong>Cellar</strong>
           </div>
-          <label className="language-control">
+          {!embedded && <label className="language-control">
             <span>语言 / Language</span>
             <select
               aria-label="Language / 语言"
@@ -1171,12 +1228,13 @@ function App() {
               onChange={(event) => {
                 const next = event.target.value as Language;
                 setLanguage(next);
-                setQuestion(
-                  translator(next)(
-                    "Which products need attention first, and why?",
-                  ),
-                );
-                if (desktop && token)
+                setQuestion((current) => {
+                  const prompt = "Which products need attention first, and why?";
+                  return current === translator("en")(prompt) || current === translator("zh-CN")(prompt)
+                    ? translator(next)(prompt)
+                    : current;
+                });
+                if (!embedded && desktop && token)
                   void api("preferences", { language: next }).catch(() =>
                     setError(
                       "Language preference could not be saved. Try again.",
@@ -1187,8 +1245,8 @@ function App() {
               <option value="en">English</option>
               <option value="zh-CN">简体中文</option>
             </select>
-          </label>
-        </header>
+          </label>}
+        </header>}
         <main className="setup-card" aria-labelledby="setup-title">
           <span className="setup-step">{t("Required setup")}</span>
           <h1 id="setup-title">{t("Connect OpenRouter @preset/auto")}</h1>
@@ -1233,7 +1291,41 @@ function App() {
     (forecastPage + 1) * forecastPageSize,
   );
   return (
-    <div className="app">
+    <div className={embedded ? "app embedded" : "app"}>
+      {embedded ? (
+        <nav className="embedded-toolbar" aria-label={t("Main navigation")}>
+          <button
+            className={view === "workspace" ? "nav active" : "nav"}
+            onClick={() => setView("workspace")}
+          >
+            <ClipboardList size={16} />{t("Order workspace")}
+          </button>
+          <button className="nav" onClick={() => setModal("reports")}>
+            <FileSpreadsheet size={16} />{t("Reports & data")}
+            <span className="nav-count">{dataset?.sources.length ?? 0}</span>
+          </button>
+          <button
+            className={view === "review" ? "nav active" : "nav"}
+            onClick={() => setView("review")}
+          >
+            <Check size={16} />{t("Reviewed draft")}
+            <span className="nav-count">{reviewed.length}</span>
+          </button>
+          <button className="nav" onClick={() => setModal("rules")}>
+            <SlidersHorizontal size={16} />{t("Ordering rules")}
+          </button>
+          {dataset && stores.length > 0 && <label className="embedded-store">
+            <Building2 size={15} />
+            <select aria-label={t("Selected store")} value={store} onChange={(e) => setStore(e.target.value as typeof store)}>
+              {stores.map((s) => <option key={s}>{s}</option>)}
+            </select>
+            <ChevronDown size={13} />
+          </label>}
+          <button className="nav embedded-help" aria-label={t("Pilot guide")} title={t("Pilot guide")} onClick={() => setModal("help")}>
+            <CircleHelp size={17} />
+          </button>
+        </nav>
+      ) : (
       <aside className="sidebar">
         <a className="brand" href="#" onClick={(e) => e.preventDefault()}>
           <span className="brand-icon">
@@ -1316,8 +1408,9 @@ function App() {
           </div>
         </div>
       </aside>
+      )}
       <main>
-        <header className="topbar">
+        {!embedded && <header className="topbar">
           <div>
             <Building2 size={16} />
             <select
@@ -1334,7 +1427,7 @@ function App() {
             <span className="top-muted">{t("Order workspace")}</span>
           </div>
           <div className="top-actions">
-            <label className="language-control">
+            {!embedded && <label className="language-control">
               <span>语言 / Language</span>
               <select
                 aria-label="Language / 语言"
@@ -1349,7 +1442,7 @@ function App() {
                   )
                     setQuestion(translator(next)(preset));
                   setLanguage(next);
-                  if (desktop)
+                  if (!embedded && desktop)
                     void api("preferences", { language: next }).catch(() =>
                       setError(
                         "Language preference could not be saved. Try again.",
@@ -1360,15 +1453,15 @@ function App() {
                 <option value="en">English</option>
                 <option value="zh-CN">简体中文</option>
               </select>
-            </label>
+            </label>}
             <div className="local-chip">
               <span />
               {t(" Local pilot")}
             </div>
           </div>
-        </header>
+        </header>}
         <div className="content">
-          <div className="page-heading">
+          {!embedded && <div className="page-heading">
             <div>
               <div className="eyebrow">{t("A CLEARER WAY TO ORDER")}</div>
               <h1>
@@ -1390,7 +1483,7 @@ function App() {
               <Upload size={16} />
               {t(" Upload reports")}
             </button>
-          </div>
+          </div>}
           {error && (
             <div role="alert" className="alert error">
               <AlertTriangle size={18} />
@@ -1417,17 +1510,17 @@ function App() {
           )}
           {!dataset ? (
             <section className="empty-hero">
-              <div className="empty-art">
+              {embedded ? <FileSpreadsheet size={34} color="#0a84ff" /> : <div className="empty-art">
                 <Wine size={58} />
                 <span />
                 <Package size={36} />
-              </div>
-              <div className="eyebrow">{t("YOUR NEXT ORDER STARTS HERE")}</div>
-              <h2>
+              </div>}
+              {!embedded && <div className="eyebrow">{t("YOUR NEXT ORDER STARTS HERE")}</div>}
+              {embedded ? <h2>{t("Upload reports")}</h2> : <h2>
                 {t("Bring your reports.")}
                 <br />
                 {t("Leave the busywork.")}
-              </h2>
+              </h2>}
               <p>
                 {t(
                   "One workspace for inventory, sales, price changes and the stock sitting at your other stores.",
@@ -1442,7 +1535,7 @@ function App() {
                   {t(" Upload my reports")}
                 </button>
               </div>
-              <div className="empty-features">
+              {!embedded && <div className="empty-features">
                 <span>
                   <FileSpreadsheet />
                   {t(" Flexible report headers")}
@@ -1455,7 +1548,7 @@ function App() {
                   <Sparkles />
                   {t(" OpenRouter @preset/auto analysis workspace")}
                 </span>
-              </div>
+              </div>}
             </section>
           ) : (
             <>
@@ -2343,14 +2436,11 @@ function App() {
                     "Add CSV/TSV, XLS/XLSX/XLSB/ODS workbooks, PDF reports, or scanned PNG/JPEG images in any order. We detect common delimited-text separators, check each worksheet's columns and records, identify report types and tell you what is missing before importing. Scans use local OCR and require your review.",
                   )}
                 </p>
-                <button
-                  className="secondary"
-                  data-testid="sample-reports"
+                <MiniAppSampleReportsButton
+                  language={language}
                   disabled={busy || agentBusy || inspecting || uploads.length > 0}
                   onClick={() => void trySampleReports()}
-                >
-                  {t("Try sample reports")}
-                </button>
+                />
                 <label
                   className={`report-dropzone${dragging ? " dragging" : ""}${busy || agentBusy ? " disabled" : ""}`}
                   onDragOver={(event) => {
@@ -3888,8 +3978,55 @@ function App() {
     </div>
   );
 }
-createRoot(document.getElementById("root")!).render(
+const orderingReactHost = document.createElement("div");
+orderingReactHost.className = "ordering-react-host";
+const orderingPageRoot = SdkView({
+  className: "ordering-page-host",
+  children: orderingReactHost,
+});
+const orderingPage = definePage({
+  title: {
+    en: "Cellar · Ordering workspace",
+    "zh-CN": "Cellar · 订货工作台",
+  },
+  render: () => orderingPageRoot,
+  onLoad: ({ appId, pageId }) => {
+    document.documentElement.dataset.miniapp = appId;
+    document.documentElement.dataset.miniappPage = pageId;
+  },
+  onShow: ({ appId, pageId }) => {
+    document.documentElement.dataset.miniapp = appId;
+    document.documentElement.dataset.miniappPage = pageId;
+    postToHost({ type: "lile:miniapp-lifecycle", appId, pageId, event: "show" });
+  },
+  onHide: ({ appId, pageId }) => {
+    postToHost({ type: "lile:miniapp-lifecycle", appId, pageId, event: "hide" });
+  },
+  onUnload: ({ appId, pageId }) => {
+    postToHost({ type: "lile:miniapp-lifecycle", appId, pageId, event: "unload" });
+    delete document.documentElement.dataset.miniapp;
+    delete document.documentElement.dataset.miniappPage;
+  },
+});
+const orderingApp = defineApp({
+  id: "ordering",
+  pages: { ordering: orderingPage },
+  initialPage: "ordering",
+});
+const unmountOrderingApp = mountApp(orderingApp, {
+  root: document.getElementById("root")!,
+});
+const reactRoot = createRoot(orderingReactHost);
+reactRoot.render(
   <React.StrictMode>
     <App />
   </React.StrictMode>,
+);
+window.addEventListener(
+  "pagehide",
+  () => {
+    reactRoot.unmount();
+    unmountOrderingApp();
+  },
+  { once: true },
 );

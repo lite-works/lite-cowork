@@ -8,6 +8,7 @@ import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
 import { markdown } from '@codemirror/lang-markdown';
+import { useEditorText } from './language';
 
 function languageFor(path: string) {
   const ext = path.split('.').pop()?.toLowerCase();
@@ -19,6 +20,7 @@ function languageFor(path: string) {
 }
 
 export function TextViewer({ content, baseline, path }: { content: string; baseline?: string | null; path: string }) {
+  const t = useEditorText();
   const mount = useRef<HTMLDivElement>(null);
   const hasOriginal = typeof baseline === 'string';
 
@@ -50,8 +52,8 @@ export function TextViewer({ content, baseline, path }: { content: string; basel
   }, [content, baseline, path, hasOriginal]);
 
   return <section className="text-viewer">
-    <div className="viewer-kicker">{hasOriginal ? 'ORIGINAL  →  STAGED' : baseline === null ? 'NEW FILE' : 'SOURCE'} <span>·</span> CodeMirror 6</div>
+    <div className="viewer-kicker">{hasOriginal ? t('ORIGINAL → STAGED', '原始版本 → 暂存版本') : baseline === null ? t('NEW FILE', '新文件') : t('SOURCE', '源文件')} <span>·</span> CodeMirror 6</div>
     <div ref={mount}/>
-    {!content && <div className="text-empty">This file is empty.</div>}
+    {!content && <div className="text-empty">{t('This file is empty.', '此文件为空。')}</div>}
   </section>;
 }

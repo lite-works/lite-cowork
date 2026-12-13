@@ -2,6 +2,11 @@
   "Inventory or prices are missing, stale or future-dated. Your reviewed draft was kept. Choose current reports.": "库存或价格报表缺失、过期或日期在未来。已保留审核草稿，请选择当前报表。",
   " Generate Order Report": "生成订货报告",
   "Try sample reports": "试用示例报表",
+  "OpenRouter @preset/auto analysis workspace": "OpenRouter @preset/auto 分析工作区",
+  "Ask OpenRouter @preset/auto": "询问 OpenRouter @preset/auto",
+  "Generate Order Report": "生成订货报表",
+  "unclassified": "未分类",
+  "Compared": "对比组",
   "Review at least one decision before generating an order report.": "请至少审核一个决策，然后再生成订货报告。",
   "Order report sent to the host for saving.": "订货报告已发送至主程序保存。",
   "Dates come from the uploaded report.": "日期来自上传的报表。",
@@ -54,6 +59,11 @@
 
 
   "Cannot reach the local server. Check the run instructions.": "无法连接本地服务器，请检查运行说明。",
+  "Sample inventory has no snapshot date.": "示例库存报表缺少快照日期。",
+  "Could not load sample reports.": "无法加载示例报表。",
+  "Could not create an upload session.": "无法创建上传会话。",
+  "Could not upload this report.": "无法上传此报表。",
+  "Upload session expired. Please select the reports again.": "上传会话已过期，请重新选择报表。",
 
 
 

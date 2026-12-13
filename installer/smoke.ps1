@@ -102,16 +102,9 @@ function Test-PackagedAssetsAndQuickstartLinks {
     $expectedFiles = @(
         'lile.exe',
         'lile-launcher.exe',
-        'ordering\dist\index.html',
-        'ordering\service.mjs',
-        'ordering\pdf.worker.mjs',
-        'ordering\node.exe',
-        'ordering\NODE-LICENSE.txt',
-        'ordering\workers\lile-worker.exe',
-        'ordering\workers\Dockerfile',
-        'ordering\workers\forecast.py',
-        'ordering\workers\ocr.py',
-        'ordering\workers\requirements.txt',
+        'runtime\node.exe',
+        'runtime\NODE-LICENSE.txt',
+        'runtime\lile-worker.exe',
         'browser\lile-browser.exe',
         'browser\Microsoft.Web.WebView2.Core.dll',
         'browser\Microsoft.Web.WebView2.WinForms.dll',
@@ -142,6 +135,59 @@ function Test-PackagedAssetsAndQuickstartLinks {
             throw "Quickstart link has the wrong document target: $($shortcut.TargetPath)"
         }
     }
+}
+
+function Add-LegacyOrderingRuntimeFixture {
+    $legacy = @(
+        'ordering\node.exe',
+        'ordering\NODE-LICENSE.txt',
+        'ordering\service.mjs',
+        'ordering\pdf.worker.mjs',
+        'ordering\dist\index.html',
+        'ordering\dist\sample-reports\SYNTHETIC_Reorder_Riverbend.csv',
+        'ordering\dist\sample-reports\SYNTHETIC_Other_Stores.csv',
+        'ordering\dist\sample-reports\SYNTHETIC_Future_Prices.csv',
+        'ordering\dist\sample-reports\SYNTHETIC_Current_Prices.csv',
+        'ordering\dist\assets\index-legacy00.js',
+        'ordering\dist\assets\index-legacy00.css',
+        'ordering\workers\lile-worker.exe',
+        'ordering\workers\Dockerfile',
+        'ordering\workers\forecast.py',
+        'ordering\workers\ocr.py',
+        'ordering\workers\requirements.txt'
+    )
+    foreach ($relative in $legacy) {
+        $path = Join-Path $install $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+        [IO.File]::WriteAllText($path, 'legacy 0.2.0 ordering asset', [Text.UTF8Encoding]::new($false))
+    }
+}
+
+function Test-LegacyOrderingRuntimeRemoved {
+    foreach ($relative in @(
+        'ordering\node.exe',
+        'ordering\NODE-LICENSE.txt',
+        'ordering\service.mjs',
+        'ordering\pdf.worker.mjs',
+        'ordering\dist\index.html',
+        'ordering\dist\sample-reports\SYNTHETIC_Reorder_Riverbend.csv',
+        'ordering\dist\sample-reports\SYNTHETIC_Other_Stores.csv',
+        'ordering\dist\sample-reports\SYNTHETIC_Future_Prices.csv',
+        'ordering\dist\sample-reports\SYNTHETIC_Current_Prices.csv',
+        'ordering\dist\assets\index-legacy00.js',
+        'ordering\dist\assets\index-legacy00.css',
+        'ordering\workers\lile-worker.exe',
+        'ordering\workers\Dockerfile',
+        'ordering\workers\forecast.py',
+        'ordering\workers\ocr.py',
+        'ordering\workers\requirements.txt'
+    )) {
+        if (Test-Path -LiteralPath (Join-Path $install $relative)) { throw "Legacy Ordering asset remains after upgrade: $relative" }
+    }
+    foreach ($relative in @('runtime\node.exe','runtime\NODE-LICENSE.txt','runtime\lile-worker.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "Shared runtime file is missing after upgrade: $relative" }
+    }
+    if (Test-Path -LiteralPath (Join-Path $install 'miniapps\Ordering.lileapp')) { throw 'Installer unexpectedly embedded the separately distributed Ordering package.' }
 }
 
 try {
@@ -221,9 +267,12 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
     Copy-Item -LiteralPath $cliBackup -Destination $installedCli -Force
     $cliMutated = $false
 
-    # Reinstall a newer setup over the same per-user app ID and check real task/db data.
+    # Seed only known 0.2.0 application assets; the upgrade must remove them
+    # while preserving user data and installing the shared runtime.
+    Add-LegacyOrderingRuntimeFixture
     Invoke-Setup $upgradeSetup | Out-Null
     Test-PackagedAssetsAndQuickstartLinks
+    Test-LegacyOrderingRuntimeRemoved
     if (-not (Test-Path (Join-Path $data 'upgrade-sentinel.txt'))) { throw 'Upgrade removed the isolated user-data sentinel.' }
     Test-DatabaseFixture
 
@@ -238,7 +287,7 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
     if (Test-Path $startMenuGroup) { throw 'Uninstall left the temporary Start Menu group behind.' }
     if ((Test-Path $desktopShortcut) -and -not $desktopBefore) { throw 'A desktop shortcut remained after smoke cleanup.' }
     if ($desktopBefore -and (Get-FileHash -Algorithm SHA256 $desktopShortcut).Hash -ne $desktopBefore) { throw 'The existing desktop shortcut changed.' }
-    'PASS: per-user install, shortcut icon, isolated doctor, safe stop/missing-CLI upgrade failures, task/database preservation, upgrade, uninstall, and user-state cleanup.'
+    'PASS: per-user install, shortcut icon, isolated doctor, safe stop/missing-CLI upgrade failures, legacy Ordering cleanup, shared runtime install, task/database preservation, upgrade, uninstall, and user-state cleanup.'
 } catch {
     $testFailed = $true
     throw

@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
+import { useEditorText } from "./viewers/language";
 
 const allowedTags = [
   "p",
@@ -32,6 +33,7 @@ const allowedTags = [
 ];
 
 export function ReplyRenderer({ content }: { content: string }) {
+  const t = useEditorText();
   const html = useMemo(() => {
     const rendered = marked.parse(content, {
       gfm: true,
@@ -45,6 +47,7 @@ export function ReplyRenderer({ content }: { content: string }) {
   return (
     <div
       className="agent-output markdown-reply"
+      aria-label={t("Agent response", "智能体回复")}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );
