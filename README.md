@@ -13,6 +13,7 @@
 ## Mini apps and workspace navigation
 
 - **News Editor** (`News.lileapp`, 新闻采编) is an independent mini app with its own local articles and drafts. It does not share or replace Ordering's data. Source refresh is manual; launching the app does not refresh sources or generate AI content.
+- **Ecommerce** (`Ecommerce.lileapp`) checks product listing claims against source facts. Product records and review history stay local; AI review requires consent for each use. Copy and Word report actions require approval, and the app does not publish to a store. See the [English guide](miniapps/ecommerce/Guide.en.md) or [简体中文指南](miniapps/ecommerce/Guide.zh-CN.md).
 - **Ordering** (`Ordering.lileapp`) is installed independently. To upgrade it, select and install the new signed package in **Mini Apps**; its existing data is preserved.
 - **Counter** (`Counter.lileapp`) is an optional example mini app.
 - Mini apps open in an immersive capsule. **Back** at the app's root returns to the mini app library. **Close** restores the workspace that was open before the capsule.

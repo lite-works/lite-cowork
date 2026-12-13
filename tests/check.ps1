@@ -19,6 +19,9 @@ try {
     }
     node web/node_modules/typescript/bin/tsc -p miniapps/news
     node miniapps/news/build.mjs
+    node web/node_modules/typescript/bin/tsc -p miniapps/ecommerce
+    node miniapps/ecommerce/build.mjs
+    node miniapps/ecommerce/test.mjs
     node web/test-word.mjs
     go test -count=1 -timeout=3m ./...
     go vet ./...

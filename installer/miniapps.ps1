@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('news','counter')][string[]] $Apps = @('news','counter'),
+    [ValidateSet('news','counter','ecommerce')][string[]] $Apps = @('news','counter','ecommerce'),
     [string] $PublisherKeyPath = (Join-Path $env:LOCALAPPDATA 'lile-publisher\private.key')
 )
 $ErrorActionPreference = 'Stop'
@@ -9,7 +9,7 @@ Push-Location (Join-Path $PSScriptRoot '..')
 try {
     New-Item -ItemType Directory -Force -Path 'installer/dist' | Out-Null
     foreach ($id in $Apps) {
-        $name = if ($id -eq 'news') { 'News' } else { 'Counter' }
+        $name = @{ news = 'News'; counter = 'Counter'; ecommerce = 'Ecommerce' }[$id]
         $out = "installer/dist/$name.lileapp"
         if (Test-Path -LiteralPath "miniapps/$id/tsconfig.json") {
             node web/node_modules/typescript/bin/tsc --noEmit -p "miniapps/$id"

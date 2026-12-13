@@ -62,3 +62,9 @@ node .\miniapps\counter\build.mjs
 ```
 
 The output is ignored at `build/counter/dist/`. It contains a relative `index.html`, bundled `assets/app.js`, and manifest. To package it with the host's signer, pass `-root build/counter` and `-manifest miniapps/counter/manifest.json` to `lile-pack`. The counter persists its value across relaunches. Its increment and reset buttons expose `data-testid="increment"` and `data-testid="reset"` and localized accessible names.
+
+## Ecommerce Assistant
+
+[English](ecommerce/Guide.en.md) · [简体中文](ecommerce/Guide.zh-CN.md)
+
+Run `node miniapps/ecommerce/test.mjs` after installing web dependencies. Sign the independent package with `pwsh -NoProfile -File installer/miniapps.ps1 -Apps ecommerce`. The result installs on the Windows 0.3.0 host without a host rebuild. See [installed checks](../docs/verification.md).

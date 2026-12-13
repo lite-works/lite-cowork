@@ -48,6 +48,15 @@ python -B tests/news_ui.py --exe $exe
 node web/test-word.mjs
 ```
 
+For Ecommerce, sign Ecommerce and News with the matching publisher key. Run both tests against the built or installed host.
+
+```powershell
+python -B tests/ecommerce_ui.py --exe $exe
+python -B tests/ecommerce_install.py --exe $exe
+```
+
+The workflow uses the bundled synthetic sample and checks the product facts, language controls, local checks, claim evidence selection, approval invalidation after edits, gated copy and Word report actions, local persistence, and retention after reinstall. The UI test intercepts AI responses and clipboard writes and parses the saved file with `python-docx`. The install test verifies isolation from News with distinct values, rejects a tampered package and restarts the host. Neither requires service credentials.
+
 For an opt-in network check, run `python -B tests/news_sources.py --exe $exe`. It requests 23 public indexes and up to one article detail per host, reports counts and checks offline search after reopening. Some publishers may block requests or have no current stories. No article is sent to an AI service in this check.
 
 For the optional upgrade check, use a fresh session and a disposable profile with a Windows-protected test credential. This makes preset verification calls on both versions. Set `$previous` to the trusted 0.2.1 installer and `$previousApp` to its signed Ordering package. For a 0.2.0 baseline omit the `--previous-package` option. Keep the test directory private as it contains local session data.
