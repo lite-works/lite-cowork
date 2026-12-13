@@ -14,7 +14,7 @@ The optional Docker test runs with the local Linux container engine and a test c
 
 ## Earlier combined builds
 
-[The 0.3.1 verification record](https://github.com/stancsz/lile/blob/f979a7d/docs/verification.md) preserves the combined installer and Ordering tests. The [Apps suite](https://github.com/stancsz/lite-cowork-apps) owns business workflow checks and the offline transition. Run those separately.
+[The 0.3.1 verification record](https://github.com/stancsz/lite-cowork/blob/f979a7d/docs/verification.md) preserves the combined installer and Ordering tests. The [Apps suite](https://github.com/stancsz/lite-cowork-apps) owns business workflow checks and the offline transition. Run those separately.
 
 ## Paid acceptance
 
