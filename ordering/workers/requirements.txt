@@ -1,0 +1,5 @@
+lightgbm==4.7.0
+numpy==2.3.5
+pillow==13.0.0
+pypdfium2==5.14.0
+scipy==1.17.1
