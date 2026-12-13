@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, Check, FileText, LoaderCircle, Save, X } from 'lucide-react';
 import { api } from '../api';
+import { useEditorText } from './language';
 import './editor-toolbar.css';
 
 const OfficeDocumentEditor = lazy(() => import('./OfficeEditor').then(module => ({ default: module.OfficeDocumentEditor })));
@@ -95,6 +96,7 @@ export function DocumentEditor({
   onInPlaceSaved: () => void;
   onDirtyChange?: (dirty: boolean) => void;
 }) {
+  const t = useEditorText();
   const [editing, setEditing] = useState(false);
   const baseValue = useMemo(() => initialValue(source, kind), [source, kind]);
   const [value, setValue] = useState<EditorValue>(() => initialValue(source, kind));
@@ -130,7 +132,7 @@ export function DocumentEditor({
       if (!active) return;
       setAccessMode('ask');
       setAccessReady(true);
-      setError(e instanceof Error ? `无法读取保存模式：${e.message}` : '无法读取保存模式。');
+      setError(e instanceof Error ? t('Could not read save mode', '无法读取保存模式') + ' · ' + e.message : t('Could not read save mode', '无法读取保存模式。'));
     });
     return () => { active = false; };
   }, [editing, readOnly, accessReady]);
@@ -142,7 +144,7 @@ export function DocumentEditor({
   };
 
   const onDiscard = () => {
-    if (dirty && !window.confirm('放弃尚未保存的修改吗？')) return;
+    if (dirty && !window.confirm(t('Discard unsaved changes?', '放弃尚未保存的修改吗？'))) return;
     setValue(baseValue);
     setError('');
     setEditing(false);
@@ -151,7 +153,7 @@ export function DocumentEditor({
   const saveInPlace = useCallback(async () => {
     if (readOnly || !editing || !dirty || saving || !accessReady) return;
     if (accessMode === 'ask' && !confirmedOverwrite) {
-      if (!window.confirm(`确定覆盖原文件“${path}”吗？`)) return;
+      if (!window.confirm(t(`Overwrite the original file “${path}”?`, `确定覆盖原文件“${path}”吗？`))) return;
       setConfirmedOverwrite(true);
     }
     setSaving(true);
@@ -174,7 +176,7 @@ export function DocumentEditor({
       setConfirmedOverwrite(false);
       onInPlaceSaved();
     } catch (e) {
-      setError(e instanceof Error ? `保存失败：${e.message}` : '文件保存失败。');
+      setError(e instanceof Error ? t('Save failed', '保存失败') + ' · ' + e.message : t('Save failed', '文件保存失败。'));
     } finally {
       setSaving(false);
     }
@@ -215,7 +217,7 @@ export function DocumentEditor({
       const result = await api.upload(workspace, new File([fileData(editing ? value : baseValue, kind)], unique, { type: mimeFor(kind) }));
       onSaved(result.path, true);
     } catch (e) {
-      setError(e instanceof Error ? `另存失败：${e.message}` : '文件副本保存失败。');
+      setError(e instanceof Error ? t('Could not save copy', '另存失败') + ' · ' + e.message : t('Could not save copy', '文件副本保存失败。'));
     } finally {
       setSaving(false);
     }
@@ -230,20 +232,20 @@ export function DocumentEditor({
 
   return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
     <div className="document-editor-toolbar">
-      <div className="document-editor-file"><FileText size={14}/><span>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">未保存</i>}</div>
-      <label className="document-copy-name"><span>副本文件名</span><input data-testid="copy-name" aria-label="副本文件名" value={copyName} onChange={event => setCopyName(event.target.value)}/></label>
+      <div className="document-editor-file"><FileText size={14}/><span>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">{t('Unsaved', '未保存')}</i>}</div>
+      <label className="document-copy-name"><span>{t('Copy name', '副本文件名')}</span><input data-testid="copy-name" aria-label={t('Copy name', '副本文件名')} value={copyName} onChange={event => setCopyName(event.target.value)}/></label>
       {!editing ? <div className="document-editor-actions">
-        {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>编辑</button>}
-        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? '保存中…' : '另存副本'}</button>
+        {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>{t('Edit', '编辑')}</button>}
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : t('Save a copy', '另存副本')}</button>
       </div> : <div className="document-editor-actions">
-        <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? '保存中…' : '保存'}</button>
-        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? '保存中…' : '另存副本'}</button>
-        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>放弃</button>
+        <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : t('Save a copy', '另存副本')}</button>
+        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>{t('Discard', '放弃')}</button>
       </div>}
     </div>
     {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{error}</div>}
     <div className="document-editor-content">
-      {editing ? <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> 正在打开编辑器…</div>}>{editorContent()}</Suspense> : viewer}
+      {editing ? <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening editor…', '正在打开编辑器…')}</div>}>{editorContent()}</Suspense> : viewer}
     </div>
   </div>;
 }

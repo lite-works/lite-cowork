@@ -107,6 +107,14 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
                         name_field.fill(name)
                         page.get_by_test_id("create-document").click()
                         page.locator(".file-viewer-header .file-name span").filter(has_text=name).wait_for(timeout=15_000)
+                    edit = page.get_by_test_id("edit-document")
+                    assert edit.inner_text().strip() == "Edit"
+                    page.locator(".lang-button").click()
+                    edit.filter(has_text="编辑").wait_for()
+                    page.locator(".lang-button").click()
+                    edit.filter(has_text="Edit").wait_for()
+                    assert page.get_by_test_id("save-copy").inner_text().strip() == "Save a copy"
+                    report["language"] = "Word toolbar switched between English and Chinese"
                     assert independent_docx(workspace / "beta-blank.docx").strip() == ""
                     assert "Memorandum" in independent_docx(workspace / "beta-memo.docx")
                     report["documents"] = "blank and memo DOCX documents created in disposable workspace"

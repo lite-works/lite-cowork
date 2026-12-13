@@ -1,3 +1,4 @@
+import { EditorLanguage } from "./viewers/language";
 import {
   lazy,
   Suspense,
@@ -1525,6 +1526,7 @@ function App() {
           </div>
           {file && (
             <div className="viewer-shell">
+              <EditorLanguage.Provider value={lang}>
               <Suspense
                 fallback={<div className="viewer-loading">{c.loading}</div>}
               >
@@ -1557,6 +1559,7 @@ function App() {
                   }}
                 />
               </Suspense>
+              </EditorLanguage.Provider>
             </div>
           )}
           <input

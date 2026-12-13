@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEditorText } from './language';
 import JSZip from 'jszip';
 import './office-editor.css';
 
@@ -15,6 +16,7 @@ export function OfficeDocumentEditor({
   onChange?: (updatedBytes: Uint8Array) => void;
   readOnly?: boolean;
 }) {
+  const t = useEditorText();
   const [model, setModel] = useState<OfficeModel | null>(null);
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
@@ -88,25 +90,25 @@ export function OfficeDocumentEditor({
     return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry));
   }, [commitXml]);
 
-  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>无法打开 Office 文件</strong><span>{error}</span></div>;
-  if (!model) return <div className="office-editor office-editor-loading" data-testid="office-document-editor" data-office-kind={kind}>正在读取文件…</div>;
+  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{error}</span></div>;
+  if (!model) return <div className="office-editor office-editor-loading" data-testid="office-document-editor" data-office-kind={kind}>{t('Reading file…', '正在读取文件…')}</div>;
 
   return <div className="office-editor" data-testid="office-document-editor" data-office-kind={kind}>
     <div className="office-editor-topline">
-      <span className="office-editor-kind">{kind === 'docx' ? 'WORD 文档' : kind === 'pptx' ? 'POWERPOINT 演示文稿' : 'EXCEL 工作簿'}</span>
-      <span className="office-editor-hint">{readOnly ? '只读预览' : '本地编辑'}</span>
-      {working && <span className="office-editor-saving" role="status">正在更新文件…</span>}
+      <span className="office-editor-kind">{kind === 'docx' ? t('Word document', 'WORD 文档') : kind === 'pptx' ? t('PowerPoint presentation', 'POWERPOINT 演示文稿') : t('Excel workbook', 'EXCEL 工作簿')}</span>
+      <span className="office-editor-hint">{readOnly ? t('Read-only preview', '只读预览') : t('Local edits', '本地编辑')}</span>
+      {working && <span className="office-editor-saving" role="status">{t('Updating file…', '正在更新文件…')}</span>}
     </div>
     {kind === 'xlsx' && model.type === 'workbook'
       ? <WorkbookEditor model={model} readOnly={readOnly} commitCell={commitCell}/>
       : model.type === 'texts' && kind !== 'xlsx'
         ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly} commitTextRun={commitTextRun}/>
-        : <div className="office-editor-empty">没有找到可编辑的文本内容。</div>}
+        : <div className="office-editor-empty">{t('No editable text found.', '没有找到可编辑的文本内容。')}</div>}
   </div>;
 }
 
 type TextRun = { id: string; value: string };
-type TextBlock = { id: string; title: string; runs: TextRun[] };
+type TextBlock = { id: string; title: (translate: ReturnType<typeof useEditorText>) => string; runs: TextRun[] };
 type TextModel = { type: 'texts'; blocks: TextBlock[] };
 type Cell = { address: string; type: string; value: string; formula: string | null };
 type Sheet = { name: string; path: string; cells: Map<string, Cell>; rowCount: number; colCount: number };
@@ -149,9 +151,10 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
         id: `${path}:${index}`,
         value: node.textContent || '',
       }));
+      const slideNumber = blocks.length + 1;
       if (runs.length) blocks.push({
         id: path,
-        title: `第 ${blocks.length + 1} 张幻灯片`,
+        title: t => t(`Slide ${slideNumber}`, `第 ${slideNumber} 张幻灯片`),
         runs,
       });
       continue;
@@ -171,7 +174,7 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       if (!runs.length) continue;
       blocks.push({
         id: `${path}:${paragraphIndex}`,
-        title: `${path.replace('word/', '').replace('.xml', '')} · 段落 ${paragraphIndex + 1}`,
+        title: t => `${path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
         runs,
       });
     }
@@ -362,25 +365,26 @@ function TextDocumentEditor({
   readOnly: boolean;
   commitTextRun: (path: string, id: string, text: string) => Promise<void>;
 }) {
+  const t = useEditorText();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   useEffect(() => setDrafts({}), [blocks]);
   const runCount = blocks.reduce((count, block) => count + block.runs.length, 0);
   const pathFor = (id: string) => id.slice(0, id.lastIndexOf(':'));
   return <div className={`office-text-editor office-text-editor-${kind}`}>
-    <div className="office-content-summary"><span>{blocks.length} 个文本段落</span><i>·</i><span>{runCount} 个文字片段</span><span className="office-content-note">逐段编辑会保留字体、位置和格式设置</span></div>
+    <div className="office-content-summary"><span>{blocks.length} {t('paragraphs', '个文本段落')}</span><i>·</i><span>{runCount} {t('text runs', '个文字片段')}</span><span className="office-content-note">{t('Edit each section to keep its formatting', '逐段编辑会保留字体、位置和格式设置')}</span></div>
     {blocks.length ? <div className="office-text-blocks">
       {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
-        <header><span>{block.title}</span><small>{block.runs.length} 段文字</small></header>
+        <header><span>{block.title(t)}</span><small>{block.runs.length} {t('runs', '段文字')}</small></header>
         <div className="office-text-runs">
           {block.runs.map((run, runIndex) => <label className="office-text-run" key={run.id}>
             <span className="office-run-index">{String(runIndex + 1).padStart(2, '0')}</span>
             <textarea
               data-testid="office-text-run"
-              aria-label={`${block.title} 文字 ${runIndex + 1}`}
+              aria-label={`${block.title(t)} ${t('Text', '文字')} ${runIndex + 1}`}
               value={drafts[run.id] ?? run.value}
               readOnly={readOnly}
               rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
-              placeholder="空白文字片段"
+              placeholder={t('Enter text', '空白文字片段')}
               onChange={(event) => setDrafts((current) => ({ ...current, [run.id]: event.target.value }))}
               onBlur={() => {
                 const next = drafts[run.id];
@@ -397,7 +401,7 @@ function TextDocumentEditor({
           </label>)}
         </div>
       </section>)}
-    </div> : <div className="office-editor-empty">文档中没有可编辑的文本内容。</div>}
+    </div> : <div className="office-editor-empty">{t('No editable text found.', '文档中没有可编辑的文本内容。')}</div>}
   </div>;
 }
 
@@ -410,6 +414,7 @@ function WorkbookEditor({
   readOnly: boolean;
   commitCell: (path: string, address: string, text: string, formulaEntry?: boolean) => Promise<void>;
 }) {
+  const t = useEditorText();
   const [activeIndex, setActiveIndex] = useState(0);
   const [selected, setSelected] = useState('A1');
   const [formulaDraft, setFormulaDraft] = useState('');
@@ -483,7 +488,7 @@ function WorkbookEditor({
           }
         }}
       />
-      {selectedCell?.formula && <span className="office-formula-badge">公式</span>}
+      {selectedCell?.formula && <span className="office-formula-badge">{t('Formula', '公式')}</span>}
     </div>
     <div className="office-sheet-grid-wrap">
       <table className="office-sheet-grid" data-testid="office-sheet-grid" aria-label={`${sheet.name} 单元格网格`}>
@@ -514,6 +519,6 @@ function WorkbookEditor({
         </tr>)}</tbody>
       </table>
     </div>
-    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><span>{sheet.rowCount} 行 × {sheet.colCount} 列</span><i>·</i><span>{readOnly ? '只读网格预览' : '点击单元格编辑；公式不会在浏览器中运行'}</span></footer>
+    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><span>{sheet.rowCount} {t('rows', '行')} × {sheet.colCount} {t('columns', '列')}</span><i>·</i><span>{readOnly ? t('Read-only preview', '只读网格预览') : t('Select a cell to edit. Formulas do not run here.', '点击单元格编辑；公式不会在浏览器中运行')}</span></footer>
   </div>;
 }
