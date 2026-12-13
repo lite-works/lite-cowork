@@ -224,9 +224,9 @@ const rules: Rule[] = [
       `${units} 单位 ÷ ${pack} 单位/箱；最少 ${moq} 箱，增量 ${increment} 箱；向上取整 = ${cases} 箱。`,
   ],
   [
-    /^AGENT_RUNTIME: Badlands analysis could not complete \((.+)\)\. No offline fallback was run\.$/,
+    /^AGENT_RUNTIME: AI service analysis could not complete \((.+)\)\. No offline fallback was run\.$/,
     (detail) =>
-      `AGENT_RUNTIME：OpenRouter @preset/auto 未能完成（技术信息：${detail}）。未自动切换到离线模式。`,
+      `AGENT_RUNTIME：AI 服务未能完成（技术信息：${detail}）。未自动切换到离线模式。`,
   ],
   [
     /^Forecast requirement: at least (\d+) untouched outer windows; scored: (\d+)\.$/,
@@ -262,11 +262,11 @@ export function translate(language: Language, text: string): string {
 export function translateError(language: Language, text: string): string {
   if (language === "zh-CN") {
     const badlands =
-      /^BADLANDS_CONFIG: model discovery returned HTTP (\d+)\. Check the key and account access\.$/.exec(
+      /^AI_SERVICE_CONFIG: model discovery returned HTTP (\d+)\. Check the key and account access\.$/.exec(
         text,
       );
     if (badlands)
-      return `BADLANDS_CONFIG：模型验证返回 HTTP ${badlands[1]}，请检查 OpenRouter 连接及账户权限。`;
+      return `AI_SERVICE_CONFIG：模型验证返回 HTTP ${badlands[1]}，请检查 AI 服务连接及账户权限。`;
   }
   const translated = translate(language, text);
   if (language === "en" || translated !== text) return translated;

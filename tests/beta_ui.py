@@ -2,7 +2,7 @@
 """Desktop acceptance check for the beta Ordering to DOCX flow.
 
 The installed executable and copied DPAPI cache live in a disposable profile.
-The GUI verifies the approved provider preset. Only synthetic ordering reports
+The GUI verifies the approved AI service connection. Only synthetic ordering reports
 are loaded, and the test does not request report analysis or expose credentials.
 """
 
@@ -42,7 +42,9 @@ def ensure_english(page: Page) -> None:
 
 def set_host_language(page: Page, language: str) -> None:
     """Change the host language through Settings while the embedded app is open."""
-    settings = page.locator(".topbar-settings, [data-testid='open-settings']").first
+    settings = page.get_by_test_id("open-settings")
+    if not settings.is_visible():
+        page.get_by_test_id("miniapp-menu").click()
     settings.click()
     page.get_by_test_id(f"language-{language}").click()
     page.keyboard.press("Escape")
@@ -76,6 +78,9 @@ def independent_docx(path: Path) -> str:
 
 
 def install_ordering_from_ui(page: Page, package: Path) -> None:
+    close = page.get_by_test_id("close-miniapp")
+    if close.is_visible():
+        close.click()
     page.get_by_test_id("miniapps-nav").click()
     page.get_by_test_id("miniapp-file").set_input_files(str(package))
     page.get_by_test_id("install-miniapp").click()
@@ -126,7 +131,7 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                 browser_token = api_json(base, "/api/bootstrap", cli, {}).get("token")
                 if not browser_token:
                     raise RuntimeError("local browser session could not be initialized")
-                report: dict[str, object] = {"workspace": "synthetic disposable workspace", "provider_verification": "not started"}
+                report: dict[str, object] = {"workspace": "synthetic disposable workspace", "connection_verification": "not started"}
                 with sync_playwright() as pw:
                     try:
                         browser = pw.chromium.launch(channel="msedge", headless=True)
@@ -183,17 +188,17 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     page.wait_for_function("() => document.querySelector('iframe.internal-panel-frame')?.contentWindow?.__lileConflictingStateResolved === true", timeout=15_000)
                     frame.locator("html").wait_for(state="attached")
                     expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
-                    frame.get_by_role("heading", name="连接 OpenRouter @preset/auto").wait_for(state="visible", timeout=10_000)
+                    frame.get_by_role("heading", name="连接 AI 服务").wait_for(state="visible", timeout=10_000)
                     # A conflicting preference in the embedded document must
                     # not undo the live host choice.
                     frame.locator("html").evaluate("() => localStorage.setItem('cellar.language', 'en')")
                     expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
                     set_host_language(page, "en")
                     expect(frame.locator("html")).to_have_attribute("lang", "en")
-                    frame.get_by_role("heading", name="Connect OpenRouter @preset/auto").wait_for(state="visible")
-                    connect = frame.get_by_role("button", name="Verify and connect OpenRouter @preset/auto")
+                    frame.get_by_role("heading", name="Connect your AI service").wait_for(state="visible")
+                    connect = frame.get_by_role("button", name="Verify and connect the AI service")
                     connect.wait_for(state="visible", timeout=30_000)
-                    # This explicit GUI action verifies the approved preset. The
+                    # This explicit GUI action verifies the approved AI service. The
                     # test never sends uploaded report data to an analysis model.
                     connect.click()
                     try:
@@ -201,8 +206,10 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     except Exception as error:
                         page.screenshot(path=str(output / "ordering-connect-failed.png"), full_page=True)
                         setup_text = frame.locator("body").inner_text()[:800]
-                        raise RuntimeError(f"Ordering did not open after GUI provider verification: {setup_text}") from error
-                    report["provider_verification"] = "completed through Ordering GUI"
+                        raise RuntimeError(f"Ordering did not open after GUI connection verification: {setup_text}") from error
+                    report["connection_verification"] = "completed through Ordering GUI"
+                    expect(page.get_by_test_id("back-to-miniapps")).to_be_visible()
+                    expect(page.get_by_test_id("close-miniapp")).to_be_visible()
                     expect(frame.locator(".embedded-toolbar")).to_be_visible()
                     expect(frame.locator(".sidebar, .topbar, .page-heading")).to_have_count(0)
                     expect(page.locator(".miniapp-view header")).to_have_count(0)
@@ -334,7 +341,9 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     assert "100101" in text and "Riverbend" in text and "QA edit" in text
                     assert "QA edit" not in independent_docx(workspace / name)
                     # Confirm uninstall removes the app entry, then reinstall
-                    # the same package and reconnect through its verified preset.
+                    # the same package and reconnect through its approved AI service.
+                    # The report is open in the workspace after the reload.
+                    expect(page.get_by_test_id("close-miniapp")).to_have_count(0)
                     page.get_by_test_id("miniapps-nav").click()
                     page.get_by_test_id("remove-miniapp-ordering").wait_for(state="visible")
                     page.once("dialog", lambda dialog: dialog.accept())
@@ -345,7 +354,7 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     report["miniapp_uninstall"] = "uninstall confirmation accepted and installed app entry removed"
                     install_ordering_from_ui(page, package)
                     frame = page.frame_locator('iframe.internal-panel-frame')
-                    reconnect = frame.get_by_role("button", name="Verify and connect OpenRouter @preset/auto")
+                    reconnect = frame.get_by_role("button", name="Verify and connect the AI service")
                     reconnect.wait_for(state="visible", timeout=30_000)
                     reconnect.click()
                     frame.get_by_role("button", name="Reports & data").wait_for(timeout=30_000)
@@ -353,7 +362,7 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     draft.wait_for(timeout=15_000)
                     draft.click()
                     frame.locator("tbody tr").filter(has_text="100101").get_by_text("Buy", exact=True).wait_for()
-                    report["miniapp_reinstall"] = "reinstalled package, reverified preset, and recovered the reviewed SKU 100101 draft"
+                    report["miniapp_reinstall"] = "reinstalled package, reapproved AI service, and recovered the reviewed SKU 100101 draft"
                     report["automated_flow_seconds"] = round(time.monotonic()-started, 2)
                     report["docx_parser"] = "python-docx independently verified order data and saved edit"
                     context.close(); browser.close()

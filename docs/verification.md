@@ -12,7 +12,7 @@ The default check installs frontend dependencies from the lockfile, builds the p
 
 ## Installed mini app and Ordering checks
 
-Build the host installer and signed `Ordering.lileapp` package first. Use a Windows account with no registered Lile installation. Installer checks use isolated directories and synthetic files. The Ordering UI workflow imports a real protected credential cache into a temporary profile to verify the configured OpenRouter preset; it can incur charges. Keep the profile outside the checkout and do not run the Ordering test without an authorized credential profile. Set `$env:LILE_TEST_PROFILE` to the authorized profile directory containing `openrouter.dpapi` before running the UI check.
+Build the host installer and signed `Ordering.lileapp` package first. Use a Windows account with no registered Lile installation. Installer checks use isolated directories and synthetic files. The Ordering UI workflow imports a real protected credential cache into a temporary profile to verify the configured AI connection; it can incur charges. Keep the profile outside the checkout and do not run the Ordering test without an authorized credential profile. Set `$env:LILE_TEST_PROFILE` to the authorized profile directory containing `openrouter.dpapi` before running the UI check.
 
 ```powershell
 $setup = 'installer/dist/lile-Setup.exe'
@@ -38,7 +38,19 @@ The smoke check refuses to run while another per-user Lile installation is regis
 
 With the signed examples in `installer/dist`, run `python -B tests/miniapps_ui.py --exe $exe` on the installed platform. It uses a fresh profile and no credentials. It checks the empty library, language defaults, live switching, the signed Counter app, rejection of a corrupt update and retained data on reinstall.
 
-For the optional upgrade check, use a fresh session and a disposable profile with a Windows-protected test credential. This makes preset verification calls on both versions. Set `$previous` to the trusted 0.2.0 installer. Keep the test directory private as it contains local session data.
+To test navigation and News Editor, run these commands before uninstalling the test host. The fixture test uses synthetic feeds and simulated AI replies. It checks the real document export and captures the clipboard argument without changing the system clipboard.
+
+```powershell
+node web/node_modules/typescript/bin/tsc -p miniapps/news
+node tests/build-probe.mjs "$env:LOCALAPPDATA/lile-publisher/private.key"
+python -B tests/miniapps_ui.py --exe $exe --probes
+python -B tests/news_ui.py --exe $exe
+node web/test-word.mjs
+```
+
+For an opt-in network check, run `python -B tests/news_sources.py --exe $exe`. It requests 23 public indexes and up to one article detail per host, reports counts and checks offline search after reopening. Some publishers may block requests or have no current stories. No article is sent to an AI service in this check.
+
+For the optional upgrade check, use a fresh session and a disposable profile with a Windows-protected test credential. This makes preset verification calls on both versions. Set `$previous` to the trusted 0.2.1 installer and `$previousApp` to its signed Ordering package. For a 0.2.0 baseline omit the `--previous-package` option. Keep the test directory private as it contains local session data.
 
 ```powershell
 $root = Join-Path $env:TEMP ("lile-upgrade-" + [guid]::NewGuid().ToString("N"))
@@ -46,7 +58,7 @@ $session = New-Item -ItemType Directory -Path "$root-install"
 try {
     ./tests/installed-beta.ps1 -SetupPath installer/dist/lile-Setup.exe -SessionDir $session.FullName -UpgradeFrom $previous -BeforeUpgrade {
         param($old)
-        python -B tests/language_upgrade.py --exe $old --profile $env:LILE_TEST_PROFILE --root $root --seed
+        python -B tests/language_upgrade.py --exe $old --profile $env:LILE_TEST_PROFILE --root $root --seed --previous-package $previousApp
     }
     if ($LASTEXITCODE) { throw "Upgrade installation failed" }
     python -B tests/language_upgrade.py --exe (Join-Path $session.FullName "install/lile.exe") --profile $env:LILE_TEST_PROFILE --root $root
@@ -63,10 +75,10 @@ try {
 python -B tests/live.py --live --exe build/lile.exe
 ```
 
-This opt-in check requires a locally provisioned account with the OpenRouter preset `@preset/auto`. The account pays for two real tasks. It copies the current Windows user's protected credential into a temporary test profile, runs the real Claude Code and Codex executables on separate copies of the CSV, checks the script verification marker and reads the staged report through the CLI. It checks both IDs, the total, unchanged input, exact applied bytes and repeated apply. Temporary directories are deleted on normal exit.
+This opt-in check requires a locally provisioned account with the configured AI service. The account pays for two real tasks. It copies the current Windows user's protected credential into a temporary test profile, runs the real Claude Code and Codex executables on separate copies of the CSV, checks the script verification marker and reads the staged report through the CLI. It checks both IDs, the total, unchanged input, exact applied bytes and repeated apply. Temporary directories are deleted on normal exit.
 
 ## Limits
 
-Task-level network access uses Docker `--network none` with a local relay for model requests and npm/PyPI package downloads. Workspaces exclude selected secret and configuration filenames, dependencies, build folders, links and files outside the selected folder. Review the folder before sharing it. Plaintext credentials inside ordinary files are not automatically detected. Relevant content may reach OpenRouter and the selected provider. Imported scripts and package install hooks execute inside the task, and access to allowed services still has privacy and cost implications. Use trusted skills and set an OpenRouter credit limit.
+Task-level network access uses Docker `--network none` with a local relay for model requests and npm/PyPI package downloads. Workspaces exclude selected secret and configuration filenames, dependencies, build folders, links and files outside the selected folder. Review the folder before sharing it. Plaintext credentials inside ordinary files are not automatically detected. Relevant content may reach the configured AI service. Imported scripts and package install hooks execute inside the task, and access to allowed services still has privacy and cost implications. Use trusted skills and set a spending limit.
 
 Each task has a 15-minute timeout and up to 24 model requests. The Linux container is limited to two CPUs, 2 GiB of memory and 160 processes. Inputs are limited to 20,000 eligible files, 64 MiB per file and 256 MiB total. Snapshot copies and event history are stored locally. Disposable containers share Docker Desktop's storage budget. Monitor available disk space, especially when using large workspaces. This release supports Linux-compatible scripts and package installs, with no host command execution by agents.

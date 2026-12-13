@@ -137,7 +137,7 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
         # Exercise the settings surface and verify the theme controls update CSS.
         page.locator(".top-actions button[title='Settings']").click()
         page.get_by_role("heading", name="Workspace settings").wait_for()
-        page.get_by_text("Ask your administrator to provision OpenRouter on Windows.").wait_for()
+        page.get_by_text("Ask your administrator to configure the AI service.").wait_for()
         page.get_by_role("button", name="Dark").click()
         dark_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         page.screenshot(path=str(output / "settings-dark.png"), full_page=True)

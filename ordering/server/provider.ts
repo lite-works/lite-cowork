@@ -53,7 +53,7 @@ export function workspaceReady() {
 export function captureProviderLease(): ProviderLease {
   if (!active)
     throw new Error(
-      "AGENT_KEY_REQUIRED: connect a verified OpenRouter API key to use this workspace.",
+      "AGENT_KEY_REQUIRED: connect a verified AI service API key to use this workspace.",
     );
   const lease = Object.freeze({
     identity: active.identity,
@@ -104,7 +104,7 @@ export async function requestProviderCompletion(
   assertProviderLease(lease);
   const reader = response.body?.getReader();
   if (!reader)
-    throw new Error("AGENT_PROVIDER: OpenRouter returned an empty response.");
+    throw new Error("AGENT_PROVIDER: AI service returned an empty response.");
   const chunks: Uint8Array[] = [];
   let length = 0;
   try {
@@ -117,7 +117,7 @@ export async function requestProviderCompletion(
       if (length > (response.ok ? 2_000_000 : 8192)) {
         await reader.cancel();
         throw new Error(
-          "AGENT_PROVIDER: Badlands response exceeded the analysis limit.",
+          "AGENT_PROVIDER: AI service response exceeded the analysis limit.",
         );
       }
       chunks.push(next.value);
@@ -135,22 +135,21 @@ export async function requestProviderCompletion(
       /* A provider HTML error is not user-facing diagnostic text. */
     }
     throw new Error(
-      `AGENT_PROVIDER: OpenRouter returned HTTP ${response.status}: ${redactProviderLeaseError(lease, detail)}`,
+      `AGENT_PROVIDER: AI service returned HTTP ${response.status}: ${redactProviderLeaseError(lease, detail)}`,
     );
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error("AGENT_PROVIDER: OpenRouter returned invalid JSON.");
+    throw new Error("AGENT_PROVIDER: AI service returned invalid JSON.");
   }
 }
 export function publicProviderState() {
   const config = runtimeConfiguration();
   return {
     liveEnabled: config.enabled,
-    provider:
-      config.provider === "badlands" ? "OpenRouter" : "Codex runtime",
-    model: config.provider === "badlands" ? (config.model ?? null) : null,
+    provider: config.enabled ? "AI service" : null,
+    model: null,
     workspaceReady: workspaceReady(),
   };
 }
@@ -161,7 +160,7 @@ export function disconnectProvider() {
   return publicProviderState();
 }
 // Only an ephemeral local capability reaches this service. The Windows host
-// validates the preset directly and never puts the OpenRouter key in Node.
+// validates the preset directly and never puts the AI service key in Node.
 export async function discoverBadlands() {
   const version = ++discoveryVersion;
   revokeActiveSelection();
@@ -173,7 +172,7 @@ export async function discoverBadlands() {
     signal: AbortSignal.timeout(65000), redirect: "error",
   });
   if (!response.ok || version !== discoveryVersion)
-    throw new Error("Verify your encrypted OpenRouter credential and @preset/auto in lile Settings.");
+    throw new Error("Verify your encrypted AI service credential and configured model in lile Settings.");
   const models = ["@preset/auto"];
   pending = { key, models, expires: Date.now() + 600000 };
   return { models };
@@ -184,7 +183,7 @@ export function selectProvider(input: {
 }) {
   if (input.provider === "runtime") {
     throw new Error(
-      "AGENT_KEY_REQUIRED: connect a verified OpenRouter API key to use this workspace.",
+      "AGENT_KEY_REQUIRED: connect a verified AI service API key to use this workspace.",
     );
   } else {
     if (pending && pending.expires < Date.now()) pending = null;
@@ -195,7 +194,7 @@ export function selectProvider(input: {
       !pending.models.includes(input.model)
     )
       throw new Error(
-        "BADLANDS_CONFIG: verify the key and select an accessible model first.",
+        "AI_SERVICE_CONFIG: verify the key and select an accessible model first.",
       );
     revokeActiveSelection();
     active = {
@@ -219,6 +218,7 @@ export function selectProvider(input: {
 }
 export function redactProviderError(message: string, key?: string) {
   return (key ? message.split(key).join("[redacted]") : message)
+    .replace(/openrouter|badlands|@preset\/auto/gi, "AI service")
     .replace(/(?:sk-|gho_)[A-Za-z0-9_-]+/g, "[redacted]")
     .slice(0, 250);
 }

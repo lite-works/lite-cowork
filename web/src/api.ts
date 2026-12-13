@@ -29,9 +29,15 @@ export type MiniApp = {
   version: string;
   name: { en: string; zh?: string };
   description: { en: string; zh?: string };
+  permissions?: string[];
+  allowedHosts?: string[];
 };
 
 export const api = {
+  invoke: (id: string, method: string, args: object) =>
+    request<{value: unknown}>(`/api/app-bridge/${encodeURIComponent(id)}`, {
+      method: "POST", body: JSON.stringify({ ...args, method }),
+    }),
   miniApps: () => request<{ apps: MiniApp[] }>("/api/miniapps"),
   installMiniApp: (file: File) => request<MiniApp>("/api/miniapps", {
     method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,

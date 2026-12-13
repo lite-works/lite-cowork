@@ -6,6 +6,7 @@ import {
   defineApp,
   definePage,
   getLanguage,
+  lile,
   mountApp,
   onLanguageChange,
   postToHost,
@@ -818,7 +819,7 @@ function App() {
         });
         const body = await response.json();
         if (!response.ok)
-          throw new Error(body.error ?? "OpenRouter @preset/auto diagnosis failed.");
+          throw new Error(body.error ?? "AI service diagnosis failed.");
         if (!controller.signal.aborted) setDiagnostic(body);
       } catch (error) {
         if (!controller.signal.aborted)
@@ -834,7 +835,7 @@ function App() {
             error:
               error instanceof Error
                 ? error.message
-                : "OpenRouter @preset/auto diagnosis failed.",
+                : "AI service diagnosis failed.",
           });
       }
     }, 400);
@@ -869,7 +870,7 @@ function App() {
         );
         const body = await response.json();
         if (!response.ok)
-          throw new Error(body.error ?? "OpenRouter @preset/auto diagnosis failed.");
+          throw new Error(body.error ?? "AI service diagnosis failed.");
         if (controller.signal.aborted) return;
         setDiagnostic(body);
         if (["queued", "running"].includes(body.status))
@@ -884,7 +885,7 @@ function App() {
                   error:
                     error instanceof Error
                       ? error.message
-                      : "OpenRouter @preset/auto diagnosis failed.",
+                      : "AI service diagnosis failed.",
                 }
               : previous,
           );
@@ -911,7 +912,7 @@ function App() {
       );
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : "OpenRouter @preset/auto diagnosis failed.",
+        error instanceof Error ? error.message : "AI service diagnosis failed.",
       );
     }
   }
@@ -923,7 +924,7 @@ function App() {
         await api("agent/provider/models", {})
       ).json();
       if (!Array.isArray(catalog.models) || catalog.models.length === 0)
-        throw new Error("BADLANDS_CONFIG: no accessible models were returned.");
+        throw new Error("AI_SERVICE_CONFIG: no accessible models were returned.");
       const response = await (
         await api("agent/provider", {
           provider: "badlands",
@@ -998,6 +999,44 @@ function App() {
   const activePage = Math.min(page, pageCount - 1);
   const pageRows = visible.slice(activePage * 50, activePage * 50 + 50);
   const row = visible.find((r) => r.id === selected) ?? pageRows[0];
+  useEffect(() => {
+    if (!embedded) return;
+    return lile.onBack(() => {
+      if (modal) {
+        dismissModal();
+        return true;
+      }
+      if (view === "review") {
+        setView("workspace");
+        return true;
+      }
+      if (panel === "agent") {
+        setPanel("calculation");
+        return true;
+      }
+      if (selected) {
+        setSelected("");
+        return true;
+      }
+      return false;
+    });
+  }, [embedded, modal, view, panel, selected]);
+  useEffect(() => {
+    if (!embedded) return;
+    return lile.onBeforeClose(() => {
+      if (!row) return true;
+      const saved = decisions[row.id];
+      const initialAction = saved?.action ?? row.action;
+      const initialCases = saved?.cases ??
+        (row.action === "wait" || row.action === "no-action" ? 0 : (row.cases ?? 0));
+      const initialDonor = saved?.donor ??
+        row.donors.find((candidate) => (candidate.cases ?? 0) >= (row.cases ?? 1))?.store ?? "";
+      const initialNote = saved?.note ?? "";
+      const dirty = action !== initialAction || cases !== initialCases ||
+        donor !== initialDonor || note !== initialNote;
+      return !dirty || window.confirm(t("You have unsaved changes to this draft decision. Close this mini app anyway?"));
+    });
+  }, [embedded, row, decisions, action, cases, donor, note, t]);
   useEffect(() => {
     detailViewport.current?.scrollTo({ top: 0 });
   }, [row?.id, view, panel]);
@@ -1192,17 +1231,17 @@ function App() {
   const providerForm = (
     <>
       <p>
-        {t("Connect OpenRouter @preset/auto to continue. Model usage may be charged.")}
+        {t("Connect an AI service to continue. Usage may be charged.")}
       </p>
       <p className="muted">
-        {t("Your existing OpenRouter connection is checked before the ordering workspace opens.")}
+        {t("Your existing AI service connection is checked before the ordering workspace opens.")}
       </p>
       <button
         className="primary connect-provider"
         disabled={providerBusy || agentBusy || !token}
         onClick={() => void connectProvider()}
       >
-        {providerBusy ? t("Verifying OpenRouter @preset/auto…") : t("Verify and connect OpenRouter @preset/auto")}
+        {providerBusy ? t("Verifying AI service…") : t("Verify and connect the AI service")}
       </button>
       {providerBusy && <p role="status">{t("Checking the approved model catalog…")}</p>}
       {providerError && (
@@ -1249,10 +1288,10 @@ function App() {
         </header>}
         <main className="setup-card" aria-labelledby="setup-title">
           <span className="setup-step">{t("Required setup")}</span>
-          <h1 id="setup-title">{t("Connect OpenRouter @preset/auto")}</h1>
+          <h1 id="setup-title">{t("Connect your AI service")}</h1>
           <p className="setup-intro">
             {t(
-              "Verify the approved OpenRouter @preset/auto connection before opening reports, calculating suggestions or exporting drafts.",
+              "Verify the approved AI service connection before opening reports, calculating suggestions or exporting drafts.",
             )}
           </p>
           <div className="provider-settings">{providerForm}</div>
@@ -1391,7 +1430,7 @@ function App() {
           <div className="agent-badge">
             <Sparkles size={18} />
             <span>
-              {t("OpenRouter @preset/auto")}
+              {t("AI service")}
               <small>{t("Evidence-led recommendations")}</small>
             </span>
           </div>
@@ -1546,7 +1585,7 @@ function App() {
                 </span>
                 <span>
                   <Sparkles />
-                  {t(" OpenRouter @preset/auto analysis workspace")}
+                  {t(" AI service analysis workspace")}
                 </span>
               </div>}
             </section>
@@ -1585,14 +1624,14 @@ function App() {
                     });
                   }}
                 >
-                  {t("Ask OpenRouter @preset/auto ")}
+                  {t("Ask AI ")}
                   <ArrowUpRight size={18} />
                 </button>
               </section>
               {diagnostic && diagnostic.status !== "not-needed" && (
                 <section
                   className={`automatic-diagnostic ${diagnostic.status}`}
-                  aria-label={t("Automatic OpenRouter @preset/auto diagnosis")}
+                  aria-label={t("Automatic AI service diagnosis")}
                 >
                   <div className="diagnostic-heading">
                     {["queued", "running"].includes(diagnostic.status) ? (
@@ -1603,14 +1642,14 @@ function App() {
                     <strong>
                       {t(
                         diagnostic.status === "completed"
-                          ? "OpenRouter @preset/auto diagnosis complete"
+                          ? "AI service diagnosis complete"
                           : diagnostic.status === "running"
-                            ? "OpenRouter @preset/auto is checking data issues"
+                            ? "AI service is checking data issues"
                             : diagnostic.status === "queued"
-                              ? "OpenRouter @preset/auto diagnosis queued"
+                              ? "AI service diagnosis queued"
                               : diagnostic.status === "disabled"
                                 ? "Agent permission needed"
-                                : "OpenRouter @preset/auto diagnosis could not complete",
+                                : "AI service diagnosis could not complete",
                       )}
                     </strong>
                     <small>
@@ -1960,7 +1999,7 @@ function App() {
                       onClick={() => setPanel("agent")}
                     >
                       <Sparkles size={14} />
-                      {t(" OpenRouter @preset/auto")}
+                      {t(" AI service")}
                     </button>
                   </div>
                   {panel === "calculation" ? (
@@ -2211,13 +2250,13 @@ function App() {
                         <h2>{t("A second pair of eyes.")}</h2>
                         <p>
                           {t(
-                            "Ask about your order. OpenRouter @preset/auto uses read-only calculation tools and returns evidence-linked recommendations.",
+                            "Ask about your order. AI service uses read-only calculation tools and returns evidence-linked recommendations.",
                           )}
                         </p>
                       </div>
                       <div className="agent-mode">
                         <span />
-                        {t("OpenRouter @preset/auto enabled · usage may be charged")}
+                        {t("AI service enabled · usage may be charged")}
                       </div>
                       <details className="provider-settings">
                         <summary>{t("Configure agent connection")}</summary>
@@ -2250,7 +2289,7 @@ function App() {
                             />
                             <span>
                               {t(
-                                "Allow relevant uploaded inventory and price records to be sent to OpenRouter @preset/auto's configured model service for diagnosis.",
+                                "Allow relevant uploaded inventory and price records to be sent to AI service's configured model service for diagnosis.",
                               )}
                             </span>
                           </label>
@@ -2326,8 +2365,8 @@ function App() {
                         <div className="agent-answer">
                           <div className="eyebrow">
                             {agent.mode === "live"
-                              ? t("LIVE BADLANDS RESPONSE")
-                              : t("OFFLINE RULE DEMO — NOT BADLANDS")}
+                              ? t("LIVE AI RESPONSE")
+                              : t("OFFLINE RULE DEMO")}
                           </div>
                           <p>{t(displayedAnswer!.summary)}</p>
                           {displayedAnswer!.recommendations.map((r) => (
@@ -3947,7 +3986,7 @@ function App() {
                   </li>
                   <li>
                     {t(
-                      "An OpenRouter @preset/auto connection is required. Data blockers are diagnosed automatically after connection and separate report permissions are enabled.",
+                      "An AI service connection is required. Data blockers are diagnosed automatically after connection and separate report permissions are enabled.",
                     )}
                   </li>
                   <li>

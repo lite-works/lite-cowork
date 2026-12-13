@@ -78,7 +78,7 @@ type Task struct {
 
 func (t Task) Run(ctx context.Context) error {
 	if t.Key == "" {
-		return errors.New("configure OpenRouter in Settings")
+		return errors.New("configure the AI service in Settings")
 	}
 	if err := Prepare(ctx, t.Emit); err != nil {
 		return err
@@ -96,7 +96,7 @@ func (t Task) Run(ctx context.Context) error {
 	if err = t.input(ctx, id); err != nil {
 		return err
 	}
-	t.Emit("tool", "Starting "+t.Engine+" · "+t.Model)
+	t.Emit("tool", "Starting "+t.Engine)
 	p := &gateway.Proxy{Engine: t.Engine, Model: t.Model, Key: t.Key}
 	err = t.stream(ctx, id, p)
 	t.Emit("tool", p.Summary())

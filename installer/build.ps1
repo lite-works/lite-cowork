@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.2.1',
+    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.3.0',
     [string] $CompilerRoot = '',
     [string] $PublisherKeyPath = '',
     [switch] $UseExistingWebDist,
@@ -259,6 +259,7 @@ try {
             if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Package command did not create $package." }
             $packageHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $package).Hash
             "$packageHash  $([IO.Path]::GetFileName($package))" | Set-Content -Encoding ascii ($package + '.sha256')
+            & (Join-Path $PSScriptRoot 'miniapps.ps1') -PublisherKeyPath $PublisherKeyPath
         }
 
         $hostLdflags = "-s -w -X main.version=$Version -X lile/internal/miniapp.PublicKeyHex=$publicKey"

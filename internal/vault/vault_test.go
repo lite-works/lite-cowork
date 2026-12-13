@@ -77,7 +77,11 @@ func TestGoImportAndLoadWithPythonCiphertext(t *testing.T) {
 	if err := Import(cacheDir, artifact.Cipher, "wrong password", artifact.Recovery); err == nil {
 		t.Fatal("wrong password unexpectedly succeeded")
 	}
-	if err := Import(cacheDir, artifact.Cipher[:len(artifact.Cipher)-1]+"0", "", artifact.Recovery); err == nil {
+	last := "0"
+	if artifact.Cipher[len(artifact.Cipher)-1] == '0' {
+		last = "1"
+	}
+	if err := Import(cacheDir, artifact.Cipher[:len(artifact.Cipher)-1]+last, "", artifact.Recovery); err == nil {
 		t.Fatal("tampered ciphertext unexpectedly succeeded")
 	}
 	if err := Import(cacheDir, artifact.Cipher, "", json.RawMessage(`{"version":"sk-bar-v1"}`)); err == nil {

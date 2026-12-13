@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -41,11 +42,15 @@ var (
 // Manifest describes an installable mini app. Localized strings use en and
 // zh keys; English name is mandatory for catalog display and fallback.
 type Manifest struct {
-	ID          string            `json:"id"`
-	Version     string            `json:"version"`
-	Name        map[string]string `json:"name"`
-	Description map[string]string `json:"description"`
+	ID           string            `json:"id"`
+	Version      string            `json:"version"`
+	Name         map[string]string `json:"name"`
+	Description  map[string]string `json:"description"`
+	Permissions  []string          `json:"permissions,omitempty"`
+	AllowedHosts []string          `json:"allowedHosts,omitempty"`
 }
+
+var validPermissions = map[string]bool{"storage": true, "request": true, "ai": true, "documents": true, "clipboard": true, "openExternal": true}
 
 type archiveEntry struct {
 	name string
@@ -347,7 +352,45 @@ func validateManifest(m Manifest) error {
 			}
 		}
 	}
+	seenPermissions := map[string]bool{}
+	for _, permission := range m.Permissions {
+		if !validPermissions[permission] || seenPermissions[permission] {
+			return fmt.Errorf("invalid or duplicate mini app permission %q", permission)
+		}
+		seenPermissions[permission] = true
+	}
+	seenHosts := map[string]bool{}
+	for _, host := range m.AllowedHosts {
+		if !validDNSHost(host) || seenHosts[host] {
+			return fmt.Errorf("invalid or duplicate allowed host %q", host)
+		}
+		seenHosts[host] = true
+	}
+	if len(m.AllowedHosts) > 0 && !seenPermissions["request"] {
+		return errors.New("allowedHosts requires the request permission")
+	}
 	return nil
+}
+
+// ValidateManifest checks the same schema and capability declarations used by
+// the package signer and verifier. It is also used when loading installed metadata.
+func ValidateManifest(m Manifest) error { return validateManifest(m) }
+
+func validDNSHost(host string) bool {
+	if host == "" || len(host) > 253 || !strings.Contains(host, ".") || strings.ToLower(host) != host || strings.HasSuffix(host, ".") || net.ParseIP(host) != nil {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func validateArchiveName(name string, isDir bool) error {

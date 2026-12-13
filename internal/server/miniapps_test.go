@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"lile/internal/miniapp"
 )
@@ -146,6 +148,98 @@ func TestMiniappListHasEmptyApps(t *testing.T) {
 	res := request(t, h, http.MethodGet, "/api/miniapps", nil)
 	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"apps":[]`) {
 		t.Fatalf("empty list = %d %s", res.Code, res.Body)
+	}
+}
+
+func TestMiniappCapabilityStoragePermissionAndPersistence(t *testing.T) {
+	a, state, h := testApp(t)
+	manifest := miniapp.Manifest{ID: "storage-probe", Version: "1.0.0", Name: map[string]string{"en": "Storage Probe"}, Permissions: []string{"storage"}}
+	root := filepath.Join(state, "miniapps", manifest.ID)
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(manifest)
+	if err := os.WriteFile(filepath.Join(root, ".lile-manifest.json"), b, 0600); err != nil {
+		t.Fatal(err)
+	}
+	set := request(t, h, http.MethodPost, "/api/app-bridge/storage-probe", map[string]any{"method": "storage.set", "key": "probe", "value": map[string]any{"count": 7}})
+	if set.Code != http.StatusOK || !strings.Contains(set.Body.String(), `"value":true`) {
+		t.Fatalf("storage.set = %d %s", set.Code, set.Body)
+	}
+	get := request(t, h, http.MethodPost, "/api/app-bridge/storage-probe", map[string]any{"method": "storage.get", "key": "probe"})
+	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), `"count":7`) {
+		t.Fatalf("storage.get = %d %s", get.Code, get.Body)
+	}
+	missing := request(t, h, http.MethodPost, "/api/app-bridge/storage-probe", map[string]any{"method": "storage.get", "key": "missing"})
+	if missing.Code != http.StatusOK || !strings.Contains(missing.Body.String(), `"value":null`) {
+		t.Fatalf("missing storage.get = %d %s", missing.Code, missing.Body)
+	}
+	uninstalled := request(t, h, http.MethodPost, "/api/app-bridge/not-installed", map[string]any{"method": "storage.get", "key": "probe"})
+	if uninstalled.Code != http.StatusNotFound {
+		t.Fatalf("uninstalled bridge app = %d %s", uninstalled.Code, uninstalled.Body)
+	}
+	other := miniapp.Manifest{ID: "storage-other", Version: "1.0.0", Name: map[string]string{"en": "Other"}, Permissions: []string{"storage"}}
+	otherRoot := filepath.Join(state, "miniapps", other.ID)
+	if err := os.MkdirAll(otherRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	otherBytes, _ := json.Marshal(other)
+	if err := os.WriteFile(filepath.Join(otherRoot, ".lile-manifest.json"), otherBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+	isolated := request(t, h, http.MethodPost, "/api/app-bridge/storage-other", map[string]any{"method": "storage.get", "key": "probe"})
+	if isolated.Code != http.StatusOK || !strings.Contains(isolated.Body.String(), `"value":null`) {
+		t.Fatalf("cross-app storage read = %d %s", isolated.Code, isolated.Body)
+	}
+	denied := request(t, h, http.MethodPost, "/api/app-bridge/storage-probe", map[string]any{"method": "ai.generate", "prompt": "no"})
+	if denied.Code < 400 || strings.Contains(denied.Body.String(), "OpenRouter") {
+		t.Fatalf("undeclared permission not safely denied: %d %s", denied.Code, denied.Body)
+	}
+	a.Close()
+	reopened, err := Open(state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	persisted := request(t, reopened.Handler(fstest.MapFS{}), http.MethodPost, "/api/app-bridge/storage-probe", map[string]any{"method": "storage.get", "key": "probe"})
+	if persisted.Code != http.StatusOK || !strings.Contains(persisted.Body.String(), `"count":7`) {
+		t.Fatalf("persisted value = %d %s", persisted.Code, persisted.Body)
+	}
+}
+
+func TestMiniappRequestCapabilityRejectsUnsafeDestinationsAndTypes(t *testing.T) {
+	for _, target := range []string{
+		"http://api.example.com/data", "https://sub.api.example.com/data", "https://user@api.example.com/data",
+		"https://api.example.com:444/data", "https://127.0.0.1/data", "https://localhost/data",
+	} {
+		if _, err := miniappRequest(t.Context(), target, []string{"api.example.com"}); err == nil {
+			t.Errorf("unsafe request target accepted: %s", target)
+		}
+	}
+	for _, target := range []string{"https://api.example.com/next", "https://api.example.com/redirected"} {
+		u, err := url.Parse(target)
+		if err != nil || !validCapabilityURL(u, []string{"api.example.com"}) {
+			t.Errorf("allowed HTTPS redirect rejected: %s", target)
+		}
+	}
+	for _, target := range []string{"http://api.example.com/redirect", "https://other.example.com/redirect", "https://api.example.com:8443/redirect", "https://localhost/redirect"} {
+		u, _ := url.Parse(target)
+		if validCapabilityURL(u, []string{"api.example.com"}) {
+			t.Errorf("unsafe redirect accepted: %s", target)
+		}
+	}
+	if _, err := resolvePublic(t.Context(), "localhost"); err == nil {
+		t.Fatal("loopback DNS answer accepted")
+	}
+	for _, contentType := range []string{"text/plain; charset=utf-8", "application/json", "application/xml", "application/rss+xml", "application/atom+xml"} {
+		if !textContentType(contentType) {
+			t.Errorf("text content type rejected: %s", contentType)
+		}
+	}
+	for _, contentType := range []string{"application/octet-stream", "image/png", "application/pdf"} {
+		if textContentType(contentType) {
+			t.Errorf("non-text content type accepted: %s", contentType)
+		}
 	}
 }
 

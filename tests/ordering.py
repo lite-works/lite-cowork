@@ -1,8 +1,8 @@
-"""Opt-in Windows ordering parity check. Uses synthetic fixtures and a paid preset check.
+"""Opt-in Windows ordering parity check. Uses synthetic fixtures and a paid AI service verification.
 
 Run with --exe PATH --live. The disposable profile receives only the existing
 DPAPI-protected credential cache; the local bearer and browser session stay in
-memory and are never printed. Provider model discovery uses a short OpenRouter preset check. No report data is sent to the model.
+memory and are never printed. AI service verification performs a short connection check. No report data is sent to the model.
 """
 
 import argparse
@@ -302,12 +302,12 @@ def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
             catalog = api_json(api, "POST", "/api/ordering/agent/provider/models", {})
             models = catalog.get("models")
             if not isinstance(models, list) or "@preset/auto" not in models:
-                raise RuntimeError("verified model catalog did not include @preset/auto")
+                raise RuntimeError("verified model catalog was unavailable")
             connected = api_json(api, "POST", "/api/ordering/agent/provider", {
                 "provider": "badlands", "model": "@preset/auto",
             })
             if connected.get("workspaceReady") is not True:
-                raise RuntimeError("provider selection did not unlock the ordering workspace")
+                raise RuntimeError("AI service selection did not unlock the ordering workspace")
 
             state = api_json(api, "GET", "/api/ordering/state")
             if state.get("allowUploadedReports") is not False:
@@ -438,7 +438,7 @@ def main():
     parser.add_argument("--live", action="store_true", required=True)
     parser.add_argument("--fixtures", type=Path, default=UPSTREAM / "fixtures")
     parser.add_argument("--package", type=Path, default=DEFAULT_PACKAGE, help="signed Ordering.lileapp package")
-    parser.add_argument("--analyze", action="store_true", help="Send synthetic evidence to OpenRouter for a paid analysis")
+    parser.add_argument("--analyze", action="store_true", help="Send synthetic evidence to the configured AI service for a paid analysis")
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     fixture_dir = args.fixtures.resolve(strict=True)

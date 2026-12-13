@@ -18,6 +18,7 @@ import (
 const maxMiniappUpload = 96 << 20
 
 var miniappIDPattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+var legacyOrdering = regexp.MustCompile(`^0\.[012]\.`)
 
 func (a *App) miniappsRoot() string         { return filepath.Join(a.dir, "miniapps") }
 func (a *App) miniappRoot(id string) string { return filepath.Join(a.miniappsRoot(), id) }
@@ -89,8 +90,8 @@ func readInstalledManifest(root string) (miniapp.Manifest, error) {
 		return m, err
 	}
 	err = json.Unmarshal(b, &m)
-	if err == nil && !validMiniappID(m.ID) {
-		err = errors.New("invalid installed mini app manifest")
+	if err == nil {
+		err = miniapp.ValidateManifest(m)
 	}
 	return m, err
 }
@@ -217,7 +218,7 @@ func (a *App) miniappStatic(w http.ResponseWriter, r *http.Request, id, rest str
 	root := a.miniappRoot(id)
 	manifest, err := readInstalledManifest(root)
 	a.miniappsMu.Unlock()
-	if err != nil || manifest.ID != id {
+	if err != nil || manifest.ID != id || id == "ordering" && legacyOrdering.MatchString(manifest.Version) {
 		http.NotFound(w, r)
 		return
 	}

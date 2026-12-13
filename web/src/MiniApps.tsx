@@ -1,46 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, Boxes, FileUp, Plus, Trash2 } from "lucide-react";
 import { api, type MiniApp } from "./api";
-import type { OrderReport } from "./word";
-import { useEditorText, type Lang } from "./viewers/language";
+import { MiniAppWindow, type WindowProps } from "./MiniAppWindow";
+import { useEditorText } from "./viewers/language";
 import "./miniapps.css";
 
-type Props = {
+type Props = Omit<WindowProps, "app"> & {
   current?: MiniApp;
   onOpen: (app: MiniApp) => void;
-  lang: Lang;
   onBack: () => void;
-  onReport: (value: OrderReport) => void;
 };
-
-function MiniAppView({ app, lang, onReport }: Props & { app: MiniApp }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  const name = app.name[lang] || app.name.en;
-  const sendLanguage = () => {
-    frame.current?.contentWindow?.postMessage({
-      type: "lile:language", language: lang === "zh" ? "zh-CN" : "en",
-    }, location.origin);
-  };
-  useEffect(sendLanguage, [lang]);
-  useEffect(() => {
-    function receive(event: MessageEvent) {
-      if (event.origin !== location.origin || !frame.current ||
-          event.source !== frame.current.contentWindow) return;
-      const data = event.data;
-      if (app.id !== "ordering" || data?.type !== "lile:order-report" ||
-          !Array.isArray(data.report?.rows) || !data.report.rows.length ||
-          typeof data.report.store !== "string" || typeof data.report.date !== "string") return;
-      onReport(data.report);
-    }
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
-  }, [app.id, onReport]);
-
-  return <section className="internal-panel miniapp-view">
-    <iframe ref={frame} src={`/api/desktop/miniapps/${app.id}/`} title={name}
-      onLoad={sendLanguage} className="internal-panel-frame" />
-  </section>;
-}
 
 export default function MiniApps(props: Props) {
   const t = useEditorText();
@@ -83,7 +52,7 @@ export default function MiniApps(props: Props) {
     } catch { setError("remove"); }
     finally { setBusy(false); }
   }
-  if (current) return <MiniAppView {...props} app={current}/>;
+  if (current) return <MiniAppWindow {...props} app={current}/>;
   return <section className="internal-panel miniapp-library">
     <div className="miniapp-wrap">
       <button className="back-link" onClick={props.onBack}><ArrowLeft size={15}/> {t("Workspace", "工作区")}</button>
@@ -124,8 +93,10 @@ export default function MiniApps(props: Props) {
         <span className="miniapp-icon">{Array.from(name(app))[0]}</span>
         <div><strong>{name(app)}</strong><small>v{app.version}</small>
           <p>{app.description?.[lang] || app.description?.en}</p></div>
-        <button className="secondary-button" disabled={busy} onClick={() => onOpen(app)}
-          data-testid={`open-miniapp-${app.id}`}>{t("Open","打开")}</button>
+        {app.id === "ordering" && /^0\.[012]\./.test(app.version)
+          ? <button className="secondary-button" onClick={() => input.current?.click()}>{t("Update to open", "更新后打开")}</button>
+          : <button className="secondary-button" disabled={busy} onClick={() => onOpen(app)}
+          data-testid={`open-miniapp-${app.id}`}>{t("Open","打开")}</button>}
         <button className="icon-button" aria-label={t(`Remove ${name(app)}`, `移除${name(app)}`)}
           title={t("Remove", "移除")} disabled={busy} onClick={() => remove(app)}
           data-testid={`remove-miniapp-${app.id}`}><Trash2 size={16}/></button>

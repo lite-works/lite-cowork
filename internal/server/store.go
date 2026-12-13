@@ -311,7 +311,7 @@ func (a *App) execute(ctx context.Context, t Task, root, mode string) {
 func (a *App) work(ctx context.Context, t *Task, root string) error {
 	key, err := vault.Load(a.dir)
 	if err != nil {
-		return errors.New("Import your encrypted OpenRouter key in Settings on this PC.")
+		return errors.New("Import your encrypted AI service key in Settings on this PC.")
 	}
 	base := a.folder(t.ID, "base")
 	stage := a.folder(t.ID, "stage")

@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import JSZip from 'jszip';
-import { makeWord } from './src/word.ts';
+import { makeArticleWord, makeWord } from './src/word.ts';
 
 const blank = await makeWord('blank', 'en');
 const memo = await makeWord('memo', 'zh');
@@ -36,4 +39,25 @@ assert.match(orderXml, /Editable note 1499/);
 assert.match(orderXml, /proof-1499/);
 assert.equal((orderXml.match(/<w:tr>/g) || []).length, 1501);
 assert.ok(orderBytes.byteLength > 0);
-console.log(`PASS: blank (${blank.byteLength} bytes), bilingual memo (${memo.byteLength} bytes), order with ${report.rows.length} rows (${orderBytes.byteLength} bytes)`);
+
+const articleInput = {
+  title: '标题 & <reviewed>',
+  body: '第一段 & <正文>\ncontinued line\n\nSecond paragraph with "quotes" and > sign.',
+  sources: ['https://example.test/?a=1&b=2', '来源二 <参考>'],
+};
+const articleBytes = await makeArticleWord(articleInput, 'zh');
+const articleZip = await JSZip.loadAsync(articleBytes);
+const articleXml = await articleZip.file('word/document.xml').async('string');
+const coreXml = await articleZip.file('docProps/core.xml').async('string');
+assert.match(articleXml, /标题 &amp; &lt;reviewed&gt;/);
+assert.match(articleXml, /第一段 &amp; &lt;正文&gt;/);
+assert.match(articleXml, /continued line/);
+assert.match(articleXml, /Second paragraph with &quot;quotes&quot; and &gt; sign\./);
+assert.match(articleXml, /来源/);
+assert.match(articleXml, /1\. https:\/\/example\.test\/\?a=1&amp;b=2/);
+assert.match(articleXml, /2\. 来源二 &lt;参考&gt;/);
+assert.match(coreXml, /<dc:title>标题 &amp; &lt;reviewed&gt;<\/dc:title>/);
+const articleFixturePath = join(tmpdir(), 'lile-article-word-test.docx');
+await writeFile(articleFixturePath, articleBytes);
+console.log(`ARTICLE_FIXTURE=${articleFixturePath}`);
+console.log(`PASS: blank (${blank.byteLength} bytes), bilingual memo (${memo.byteLength} bytes), order with ${report.rows.length} rows (${orderBytes.byteLength} bytes), article (${articleBytes.byteLength} bytes)`);

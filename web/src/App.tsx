@@ -1,3 +1,4 @@
+import type { ArticleDocument } from "./MiniAppWindow";
 import MiniApps from "./MiniApps";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
 import {
@@ -15,7 +16,6 @@ import {
   Maximize2,
   Minimize2,
   ArrowUpRight,
-  ArrowLeft,
   Brain,
   Globe2,
   FilePlus2,
@@ -125,9 +125,9 @@ const copy = {
     noFiles: "此项目还没有文件",
     loading: "正在载入…",
     settingsTitle: "工作区设置",
-    credentials: "OpenRouter 凭据",
+    credentials: "AI 服务设置",
     configured: "已配置",
-    askAdmin: "请联系管理员在 Windows 上配置 OpenRouter。",
+    askAdmin: "请联系管理员配置 AI 服务。",
     checkConnection: "检查连接",
     checkOk: "连接正常",
     checkFailed: "连接检查失败",
@@ -239,9 +239,9 @@ const copy = {
     noFiles: "No files in this project yet",
     loading: "Loading…",
     settingsTitle: "Workspace settings",
-    credentials: "OpenRouter credentials",
+    credentials: "AI service settings",
     configured: "Configured",
-    askAdmin: "Ask your administrator to provision OpenRouter on Windows.",
+    askAdmin: "Ask your administrator to configure the AI service.",
     checkConnection: "Check connection",
     checkOk: "Connection is healthy",
     checkFailed: "Connection check failed",
@@ -313,8 +313,8 @@ const errorMessages = new Map<string, string>([
   ["Could not create document", "无法创建文档。"],
   ["Could not import credentials", "无法导入凭据。"],
   ["Invalid recovery JSON", "恢复文件的 JSON 格式无效。"],
-  ["OpenRouter is not configured", "尚未配置 OpenRouter。"],
-  ["OpenRouter connection failed", "无法连接 OpenRouter。"],
+  ["AI service is not configured", "尚未配置 AI 服务。"],
+  ["AI service connection failed", "无法连接 AI 服务。"],
   ["decryption failed: password, ciphertext, or recovery data is incorrect", "解密失败，请核对密码、密文和恢复数据。"],
   ["Apply failed", "无法应用更改。"],
   ["Unable to stop task", "无法停止任务。"],
@@ -332,10 +332,36 @@ function App() {
     () => localStorage.getItem("lile-theme") || "light",
   );
   const c = copy[lang];
-  const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? message : message;
+  const serviceText = (message: string) => message.replace(/openrouter(?:\s*[·/]?\s*@preset\/auto)?|@preset\/auto|badlands/gi, lang === "zh" ? "AI 服务" : "AI service");
+  const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? serviceText(message) : serviceText(message);
   const [modal, setModal] = useState<Modal>(null);
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
+  const [article, setArticle] = useState<ArticleDocument | null>(null);
+  const pendingDocument = useRef<{resolve:()=>void; reject:()=>void} | null>(null);
+  const originPanel = useRef<MainPanel>("workspace");
+  const openLibrary = () => {
+    if (activePanel !== "miniapps") originPanel.current = activePanel;
+    setMiniApp(undefined);
+    setActivePanel("miniapps");
+    setSidebarOpen(false);
+  };
+  const exitMiniApp = (action: "back" | "close") => {
+    if (pendingDocument.current) return;
+    setMiniApp(undefined);
+    if (action === "close") setActivePanel(originPanel.current);
+  };
+  const openDocument = (doc: ArticleDocument) => new Promise<void>((resolve, reject) => {
+    if (pendingDocument.current || modal) { reject(); return; }
+    pendingDocument.current = {resolve, reject};
+    setReport(null);
+    setArticle(doc);
+    setDestination(workspace);
+    setDocumentName((doc.title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-").slice(0, 72).trim() || "Article") + ".docx");
+    setDocumentError("");
+    setModal("new-document");
+  });
   const [miniApp, setMiniApp] = useState<MiniApp>();
+  const immersive = activePanel === "miniapps" && !!miniApp;
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [accessSaving, setAccessSaving] = useState(false);
@@ -633,6 +659,9 @@ function App() {
     }
   };
   const closeDocument = () => {
+    pendingDocument.current?.reject();
+    pendingDocument.current = null;
+    setArticle(null);
     setModal(null);
     setReport(null);
     setDocumentError("");
@@ -640,15 +669,15 @@ function App() {
   const createDocument = async () => {
     const name = documentName.trim();
     const isWord = /\.docx$/i.test(name);
-    if (!/^[^\\/:*?"<>|]+\.(md|txt|docx)$/i.test(name) || !destination || (report && !isWord)) {
+    if (!/^[^\\/:*?"<>|]+\.(md|txt|docx)$/i.test(name) || !destination || ((report || article) && !isWord)) {
       setDocumentError(
-        report ? (lang === "zh" ? "请输入 .docx 文件名。" : "Enter a .docx filename.") : c.documentHint,
+        report || article ? (lang === "zh" ? "请输入 .docx 文件名。" : "Enter a .docx filename.") : c.documentHint,
       );
       return;
     }
     setCreatingDocument(true);
     try {
-      const content = isWord
+      const content = article ? new Uint8Array(await (await import("./word")).makeArticleWord(article, lang)) : isWord
         ? new Uint8Array(await (await import("./word")).makeWord(report ? "order" : template, lang, report ?? undefined))
         : "\n";
       const uploaded = await api.upload(
@@ -659,6 +688,13 @@ function App() {
             : "text/plain",
         }),
       );
+      if (article) {
+        pendingDocument.current?.resolve();
+        pendingDocument.current = null;
+        closeDocument();
+        if (destination === workspace) setFiles(old => old.includes(uploaded.path) ? old : [...old, uploaded.path]);
+        return;
+      }
       setFiles((old) =>
         old.includes(uploaded.path) ? old : [...old, uploaded.path],
       );
@@ -666,6 +702,7 @@ function App() {
       setWorkspace(destination);
       closeDocument();
       setSelected(null);
+      setMiniApp(undefined);
       setActivePanel("workspace");
       setFile(uploaded.path);
       setWorkspaceFile(true);
@@ -769,7 +806,7 @@ function App() {
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.altKey) return;
+      if (miniApp || !event.ctrlKey || event.altKey) return;
       if (event.key.toLowerCase() === "k") {
         event.preventDefault();
         createThread();
@@ -781,7 +818,7 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, []);
+  }, [miniApp]);
   const activateTask = (task: Task) => {
     setActivePanel("workspace");
     setSelected(task.id);
@@ -872,7 +909,7 @@ function App() {
   return (
     <EditorLanguage.Provider value={lang}>
     <div className="app-shell" data-theme={theme}>
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+      {!immersive && <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
             <img className="brand-mark" src="/favicon.svg?v=2" alt="" />
@@ -906,12 +943,7 @@ function App() {
         <button
           data-testid="miniapps-nav"
           className={`nav-row panel-nav ${activePanel === "miniapps" ? "active" : ""}`}
-          onClick={() => {
-            setMiniApp(undefined);
-            setActivePanel("miniapps");
-            setDrawer(false);
-            setSidebarOpen(false);
-          }}
+          onClick={openLibrary}
         >
           <LayoutGrid size={17} />
           {c.miniApps}
@@ -1014,8 +1046,8 @@ function App() {
             </span>
           </button>
         </div>
-      </aside>
-      {sidebarOpen && (
+      </aside>}
+      {!immersive && sidebarOpen && (
         <button
           className="mobile-shade"
           aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
@@ -1023,7 +1055,7 @@ function App() {
         />
       )}
       <main className="main-column">
-        <header className="topbar">
+        {!immersive && <header className="topbar">
           <button
             className="icon-button mobile-only"
             onClick={() => setSidebarOpen(true)}
@@ -1032,12 +1064,6 @@ function App() {
             <Menu size={18} />
           </button>
           <div className="breadcrumbs">
-            {activePanel === "miniapps" && miniApp && (
-              <button className="icon-button miniapp-back" data-testid="back-to-miniapps" aria-label={c.miniApps}
-                title={c.miniApps} onClick={() => setMiniApp(undefined)}>
-                <ArrowLeft size={17} />
-              </button>
-            )}
             <span>
               {activePanel === "miniapps"
                 ? miniApp?.name[lang] || miniApp?.name.en || c.miniApps
@@ -1125,7 +1151,7 @@ function App() {
               <Settings2 size={17} />
             </button>
           </div>
-        </header>
+        </header>}
         {error && (
           <div className="toast">
             <span>{localizeError(error)}</span>
@@ -1136,7 +1162,10 @@ function App() {
         )}
         <section className="workspace-content">
           {activePanel === "miniapps" ? (
-            <MiniApps current={miniApp} onOpen={setMiniApp} lang={lang} onBack={() => setActivePanel("workspace")} onReport={openReport} />
+            <MiniApps current={miniApp} onOpen={setMiniApp} lang={lang}
+              onBack={() => setActivePanel(originPanel.current)} onExit={exitMiniApp}
+              onLanguage={() => setLang(lang === "zh" ? "en" : "zh")}
+              onSettings={() => setModal("settings")} onDocument={openDocument} onReport={openReport} />
           ) : activePanel === "brain" ? (
             <Suspense
               fallback={<div className="viewer-loading">{c.loading}</div>}
@@ -1157,11 +1186,7 @@ function App() {
                 <p>{c.subtitle}</p>
               </div>
               <div className="start-actions">
-                <button data-testid="open-miniapps" onClick={() => {
-                  setMiniApp(undefined);
-                  setActivePanel("miniapps");
-                  setDrawer(false);
-                }}>
+                <button data-testid="open-miniapps" onClick={openLibrary}>
                   <LayoutGrid size={21} />
                   <b>{c.miniApps}</b>
                   <small>{lang === "zh" ? "安装和打开小程序" : "Install and open apps"}</small>
@@ -1285,9 +1310,7 @@ function App() {
                     >
                       <Activity size={16} />
                     </button>
-                    <span className="model-chip">
-                      OpenRouter · @preset/auto
-                    </span>
+
                   </div>
                   {current.status === "running" ||
                   current.status === "queued" ? (
@@ -1320,7 +1343,7 @@ function App() {
                           {tools.map((item) => (
                             <div key={item.seq} className="tool-event">
                               <span className="tool-bullet" />
-                              <code>{item.text}</code>
+                              <code>{serviceText(item.text)}</code>
                             </div>
                           ))}
                         </div>
@@ -1329,9 +1352,9 @@ function App() {
                   )}
                   {output && (
                     <Suspense
-                      fallback={<div className="agent-output">{output}</div>}
+                      fallback={<div className="agent-output">{serviceText(output)}</div>}
                     >
-                      <ReplyRenderer content={output} />
+                      <ReplyRenderer content={serviceText(output)} />
                     </Suspense>
                   )}
                   {current.error && (
@@ -1424,7 +1447,7 @@ function App() {
                       {c.stop}
                     </button>
                   )}
-                  <span>OpenRouter · @preset/auto</span>
+
                 </div>
               </div>
             </div>
@@ -1433,6 +1456,7 @@ function App() {
       </main>
       {drawer && (
         <aside
+          style={activePanel === "miniapps" ? {display:"none"} : undefined}
           className={`artifact-drawer ${file ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
         >
           <div className="drawer-head">
@@ -1636,7 +1660,7 @@ function App() {
         </div>
       )}
       {modal === "new-document" && (
-        <ModalShell title={report ? (lang === "zh" ? "保存订货报告" : "Save order report") : c.newDocument}
+        <ModalShell title={article ? (lang === "zh" ? "导出 Word 稿件" : "Export article to Word") : report ? (lang === "zh" ? "保存订货报告" : "Save order report") : c.newDocument}
           close={() => { if (!creatingDocument) closeDocument(); }}>
           <form
             className="new-document-form"
@@ -1645,7 +1669,7 @@ function App() {
               void createDocument();
             }}
           >
-            {report ? <p>{report.store} · {report.date} · {lang === "zh"
+            {article ? <p>{article.title}</p> : report ? <p>{report.store} · {report.date} · {lang === "zh"
               ? `${report.rows.length} 条已审核记录。仅生成本地草稿，不提交订单。`
               : `${report.rows.length} reviewed. Local draft only. No order will be sent.`}</p> : <>
               <p>{c.documentHint}</p>
@@ -1684,7 +1708,7 @@ function App() {
               autoComplete="off"
             />
             {documentError && <div className="form-error">{localizeError(documentError)}</div>}
-            <div className="document-format-hint">{report ? ".docx" : ".docx · .md · .txt"}</div>
+            <div className="document-format-hint">{article || report ? ".docx" : ".docx · .md · .txt"}</div>
             <div className="new-document-actions">
               <button
                 type="button"
@@ -1697,7 +1721,7 @@ function App() {
               <button
                 type="submit"
                 className="primary-button"
-                data-testid={report ? "save-order-report" : "create-document"}
+                data-testid={article ? "save-article" : report ? "save-order-report" : "create-document"}
                 disabled={creatingDocument || !destination || !documentName.trim()}
               >
                 {creatingDocument ? (
@@ -1705,7 +1729,7 @@ function App() {
                 ) : (
                   <FilePlus2 size={15} />
                 )}
-                {report ? (lang === "zh" ? "保存并打开" : "Save and open") : c.createDocument}
+                {article ? (lang === "zh" ? "保存" : "Save") : report ? (lang === "zh" ? "保存并打开" : "Save and open") : c.createDocument}
               </button>
             </div>
           </form>
@@ -1777,7 +1801,7 @@ function App() {
           <div className="settings-group">
             <div className="settings-label">
               <span>{c.credentials}</span>
-              <small>OpenRouter · @preset/auto</small>
+
             </div>
             <div className="credential-status">
               <span
