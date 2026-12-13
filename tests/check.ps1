@@ -17,6 +17,9 @@ try {
             npm run build
         } finally { Pop-Location }
     }
+    node web/node_modules/typescript/bin/tsc -p miniapps/news
+    node miniapps/news/build.mjs
+    node web/test-word.mjs
     go test -count=1 -timeout=3m ./...
     go vet ./...
     python -B -m unittest discover -s admin -p "test_*.py"

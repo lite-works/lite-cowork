@@ -40,10 +40,10 @@ function serializedBytes(value: unknown, label: string): number {
   try {
     serialized = JSON.stringify(value);
   } catch {
-    throw new Error(`OpenRouter ${label} is not JSON serializable.`);
+    throw new Error(`AI service ${label} is not JSON serializable.`);
   }
   if (serialized === undefined)
-    throw new Error(`OpenRouter ${label} is not JSON serializable.`);
+    throw new Error(`AI service ${label} is not JSON serializable.`);
   return Buffer.byteLength(serialized, "utf8");
 }
 
@@ -53,7 +53,7 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function check(input: BadlandsAgentInput): void {
   input.assertCurrent();
-  if (input.signal.aborted) throw new Error("OpenRouter agent request aborted.");
+  if (input.signal.aborted) throw new Error("AI service agent request aborted.");
 }
 
 function validateTools(tools: readonly BadlandsToolDefinition[]): void {
@@ -61,15 +61,15 @@ function validateTools(tools: readonly BadlandsToolDefinition[]): void {
   for (const tool of tools) {
     if (!ALLOWED_TOOLS.has(tool.name) || seen.has(tool.name))
       throw new Error(
-        `OpenRouter tool definition is unknown or duplicated: ${tool.name}`,
+        `AI service tool definition is unknown or duplicated: ${tool.name}`,
       );
     if (typeof tool.description !== "string" || !record(tool.parameters))
-      throw new Error(`OpenRouter tool definition is invalid: ${tool.name}`);
+      throw new Error(`AI service tool definition is invalid: ${tool.name}`);
     seen.add(tool.name);
   }
   if (seen.size !== ALLOWED_TOOLS.size)
     throw new Error(
-      "OpenRouter tool definitions must contain exactly the four allowed tools.",
+      "AI service tool definitions must contain exactly the four allowed tools.",
     );
 }
 
@@ -79,7 +79,7 @@ export async function runBadlandsAgent(
   validateTools(input.tools);
   if (input.requiredFirstTool && !ALLOWED_TOOLS.has(input.requiredFirstTool))
     throw new Error(
-      `OpenRouter first tool is not allowed: ${input.requiredFirstTool}`,
+      `AI service first tool is not allowed: ${input.requiredFirstTool}`,
     );
 
   const tools = input.tools.map((tool) => ({
@@ -119,13 +119,13 @@ export async function runBadlandsAgent(
       max_tokens: 8192,
     };
     if (serializedBytes(payload, "request") > MAX_MESSAGE_BYTES)
-      throw new Error("OpenRouter request exceeds the 2 MB limit.");
+      throw new Error("AI service request exceeds the 2 MB limit.");
     requests++;
     check(input);
     const raw = await input.request(payload, input.signal);
     check(input);
     if (serializedBytes(raw, "response") > MAX_MESSAGE_BYTES)
-      throw new Error("OpenRouter response exceeds the 2 MB limit.");
+      throw new Error("AI service response exceeds the 2 MB limit.");
     if (
       !record(raw) ||
       raw.error != null ||
@@ -133,7 +133,7 @@ export async function runBadlandsAgent(
       raw.choices.length !== 1
     )
       throw new Error(
-        "OpenRouter returned an invalid Chat Completions response.",
+        "AI service returned an invalid Chat Completions response.",
       );
     const choice = raw.choices[0];
     if (
@@ -141,16 +141,16 @@ export async function runBadlandsAgent(
       !record(choice.message) ||
       choice.message.role !== "assistant"
     )
-      throw new Error("OpenRouter returned an invalid assistant message.");
+      throw new Error("AI service returned an invalid assistant message.");
     const message = choice.message;
-    if (message.refusal) throw new Error("OpenRouter declined this analysis.");
+    if (message.refusal) throw new Error("AI service declined this analysis.");
     const rawCalls = message.tool_calls ?? [];
     if (!Array.isArray(rawCalls))
-      throw new Error("OpenRouter tool calls are invalid.");
+      throw new Error("AI service tool calls are invalid.");
     const calls: Record<string, unknown>[] = [];
     for (const call of rawCalls) {
       if (!record(call) || call.type !== "function" || !record(call.function))
-        throw new Error("OpenRouter requested an unsupported tool type.");
+        throw new Error("AI service requested an unsupported tool type.");
       calls.push({
         call_id: call.id,
         name: call.function.name,
@@ -159,29 +159,29 @@ export async function runBadlandsAgent(
     }
     if (choice.finish_reason !== (calls.length ? "tool_calls" : "stop"))
       throw new Error(
-        `OpenRouter completion was interrupted or unfinished (${String(choice.finish_reason).slice(0, 32)}).`,
+        `AI service completion was interrupted or unfinished (${String(choice.finish_reason).slice(0, 32)}).`,
       );
     const finalText =
       typeof message.content === "string" ? message.content : "";
 
     if (calls.length > MAX_CALLS_PER_RESPONSE)
-      throw new Error("OpenRouter response exceeds four tool calls.");
+      throw new Error("AI service response exceeds four tool calls.");
     if (calls.length === 0) {
       if (forceFirst)
         throw new Error(
-          "OpenRouter response omitted the required first tool call.",
+          "AI service response omitted the required first tool call.",
         );
       if (
         finalText.length === 0 ||
         Buffer.byteLength(finalText, "utf8") > MAX_FINAL_BYTES
       )
-        throw new Error("OpenRouter final output is empty or exceeds 32 KB.");
+        throw new Error("AI service final output is empty or exceeds 32 KB.");
       return { text: finalText, toolCalls };
     }
     if (requests >= MAX_REQUESTS)
-      throw new Error("OpenRouter agent exceeds eight model requests.");
+      throw new Error("AI service agent exceeds eight model requests.");
     if (totalCalls + calls.length > MAX_TOOL_CALLS)
-      throw new Error("OpenRouter agent exceeds sixteen tool calls.");
+      throw new Error("AI service agent exceeds sixteen tool calls.");
 
     const knownNames = new Set(input.tools.map((tool) => tool.name));
     const parsedCalls: {
@@ -196,26 +196,26 @@ export async function runBadlandsAgent(
         callIds.has(call.call_id)
       )
         throw new Error(
-          "OpenRouter response contains a missing or duplicate tool call ID.",
+          "AI service response contains a missing or duplicate tool call ID.",
         );
       if (typeof call.name !== "string" || !knownNames.has(call.name))
-        throw new Error("OpenRouter response requested an unknown tool.");
+        throw new Error("AI service response requested an unknown tool.");
       if (
         typeof call.arguments !== "string" ||
         Buffer.byteLength(call.arguments, "utf8") > MAX_ARGUMENT_BYTES
       )
-        throw new Error("OpenRouter tool arguments are invalid or exceed 16 KB.");
+        throw new Error("AI service tool arguments are invalid or exceed 16 KB.");
       let args: unknown;
       try {
         args = JSON.parse(call.arguments);
       } catch {
-        throw new Error("OpenRouter tool arguments are not valid JSON.");
+        throw new Error("AI service tool arguments are not valid JSON.");
       }
       if (!record(args))
-        throw new Error("OpenRouter tool arguments must be a JSON object.");
+        throw new Error("AI service tool arguments must be a JSON object.");
       if (forceFirst && call.name !== input.requiredFirstTool)
         throw new Error(
-          "OpenRouter response did not call the required first tool.",
+          "AI service response did not call the required first tool.",
         );
       callIds.add(call.call_id);
       totalCalls++;
@@ -235,7 +235,7 @@ export async function runBadlandsAgent(
         typeof result !== "string" ||
         Buffer.byteLength(result, "utf8") > MAX_TOOL_RESULT_BYTES
       )
-        throw new Error("OpenRouter tool result is invalid or exceeds 512 KB.");
+        throw new Error("AI service tool result is invalid or exceeds 512 KB.");
       toolCalls.push(call.name);
       conversation.push({
         role: "tool",
@@ -244,7 +244,7 @@ export async function runBadlandsAgent(
       });
     }
     if (serializedBytes(conversation, "conversation") > MAX_MESSAGE_BYTES)
-      throw new Error("OpenRouter conversation exceeds the 2 MB limit.");
+      throw new Error("AI service conversation exceeds the 2 MB limit.");
   }
-  throw new Error("OpenRouter agent exceeds eight model requests.");
+  throw new Error("AI service agent exceeds eight model requests.");
 }

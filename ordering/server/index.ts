@@ -283,7 +283,7 @@ app.use("/api", (req, res, next) => {
       .status(403)
       .json({
         error:
-          "AGENT_KEY_REQUIRED: connect a verified OpenRouter API key to use this workspace.",
+          "AGENT_KEY_REQUIRED: connect a verified AI service API key to use this workspace.",
       });
   next();
 });

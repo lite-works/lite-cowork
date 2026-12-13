@@ -1,67 +1,79 @@
 # Installation, data, and troubleshooting
 
-This guide covers the **lile 0.2.1 private beta for Windows 10 or 11, x64**. The setup is per-user: it installs under `%LOCALAPPDATA%\Programs\lile` and does not need administrator access. Lile is a lightweight Go platform; Ordering is a separately installed signed mini app. The platform includes the shared Node runtime and handles WebView2 setup when needed. The host does not sandbox mini app code: publisher-signed apps run as trusted same-origin code.
+This guide covers the **lile 0.3.0 private beta for Windows 10 or 11, x64**. Setup is per-user under `%LOCALAPPDATA%\Programs\lile` and does not require administrator access. News Editor, Ordering, and Counter are separate signed mini app packages. Mini app code runs with host access and is not an untrusted-code sandbox; install only packages from publishers you trust.
 
-For the short user walkthrough, open [Quickstart (English)](Quickstart.en.html) or [快速上手（简体中文）](Quickstart.zh-CN.html).
+For the short walkthrough, open [Quickstart (English)](Quickstart.en.html) or [快速上手（简体中文）](Quickstart.zh-CN.html).
 
-## Install and open
+## Install and open a mini app
 
-1. Obtain `lile-Setup.exe` from the beta distributor and check its accompanying SHA-256 file if one is provided. A matching hash confirms file integrity; it does not verify publisher identity.
+1. Obtain `lile-Setup.exe` from the beta distributor. If a SHA-256 file is supplied, compare it with the installer; a matching hash checks file integrity but does not verify publisher identity.
 2. Run setup as your Windows user and accept the per-user install location. Open **lile** from the Start menu.
-3. For Ordering, obtain the signed `Ordering.lileapp` package from your distributor. In Lile, choose **Mini Apps → Choose package**, select the package, then choose **Install → Open**. `Counter.lileapp` is an optional second example.
+3. In **Mini Apps**, choose **Choose package**, select the signed package from a publisher you trust, then choose **Install → Open**. The platform installer does not include mini apps.
 
-The app runs its host locally and opens its desktop interface. Its shared Node runtime and WebView2 requirements are handled by setup. Network access may still be needed for model requests, OpenRouter checks, and optional runtime or model-related downloads. A SHA-256 file checks package integrity; it does not establish publisher identity. No claim is made here that an installer artifact has passed a particular machine's smoke test; check the release's own verification record.
+Use these package names:
 
-## Choose the app language
+- **News Editor (新闻采编):** `News.lileapp`
+- **Ordering:** `Ordering.lileapp`
+- **Counter:** `Counter.lileapp` (optional example)
 
-Open **Settings → General → System Language** and choose **English** or **简体中文**. The segmented choice applies immediately throughout Lile, including Ordering, and preserves saved work. On first use, Lile starts in Simplified Chinese for Chinese Windows display languages and in English for all other languages. This preference changes Lile only and does not change Windows. Select either option later to switch languages at any time.
+To upgrade Ordering, select and install the new signed `Ordering.lileapp` package. Existing Ordering data is preserved. Installing a package verifies its publisher signature before extraction. A signature associates the package with a publisher key; it does not prove the app is risk-free.
 
-## Mini app installation, removal, and data
+## Capsule navigation and settings
 
-Install only publisher-signed mini app packages from a publisher you trust. Mini app code has access to the host's same-origin APIs and is not an untrusted-code sandbox. Lile verifies the package signature before installation.
+Mini apps open in an immersive capsule. At an app's root, **Back** returns to the mini app library. **Close** restores the workspace that was open before entering the capsule. News Editor saves drafts as you work; leaving the capsule preserves saved work.
 
-Ordering is not built into the host installer. Obtain `Ordering.lileapp` separately and use **Mini Apps → Choose package → Install → Open**. Choose **Remove / 移除** in Mini Apps to remove Ordering and its installed files while preserving its data. Installed files are under `%LOCALAPPDATA%\lile\data\miniapps\ordering`; Ordering's database and saved workflow data are under `%LOCALAPPDATA%\lile\data\ordering`. Upgrading from 0.2.0 also preserves the existing data; install `Ordering.lileapp` again to reopen it. The optional `Counter.lileapp` package is a small second example.
+Open **Settings** from the app-title dropdown. Set Lile's language to **English** or **简体中文** there. The selection applies across the host and mini apps and does not change Windows.
 
-## Ordering setup and consent
+## News Editor
 
-Ordering requires an encrypted admin packet from your administrator. In **Settings → Import encrypted credentials**, import that packet. Each time you open Ordering, choose **Verify and connect OpenRouter @preset/auto**; reconnect after closing Lile. The connection must be verified before using reports, calculating suggestions, or exporting drafts. Consent for sending relevant report data to the configured model service is a separate choice; it may remain off for the synthetic sample. Connecting credentials alone does not grant consent.
+News Editor is independent of Ordering and keeps its articles and drafts in its own local data. On first use, refresh the 23 configured Canadian sources manually. The source list shows refresh status. Search the collected articles by keyword, date, or region; launching News Editor does not refresh sources or generate AI content.
 
-To try the workflow without live reports, first complete the Settings import and Ordering reconnection above. Open the report import dialog and choose **Try sample reports**. This creates four dated synthetic CSV reports through the standard preview flow. Importing replaces the active report bundle and clears its previous drafts; validation failure preserves the current bundle. Use the Riverbend sample to find product `100101`, review the proposed transfer of 4 cases, and change the purchase quantity to 2 cases with a reason. Export only after review; the workflow produces a single reviewed CSV. The sample contains invented data and is not evidence of a real forecast or model result.
+Open an article to review its source and create a draft. Before each AI generation, explicitly consent to sending the article content to the configured service. This request can incur charges. The default output language is Simplified Chinese; select English per story when needed. Generated text may be wrong or incomplete, so compare the draft with the original article and edit it.
 
-To make an order report, select **Generate Order Report**. In the **Save order report** dialog, choose a workspace, save as DOCX, then choose **Save and open** to review or edit it. Verify case quantities, prices, dates, and the receiving store before using any exported draft.
+Approve the current draft only after review. Approval is tied to the article and the exact source snapshot and draft; edits or source changes require a new review. **Copy** and Word export are available only for the currently approved draft. These actions do not publish the story. Dismissing a consent prompt creates no AI output. Collected articles and drafts are stored locally; if you consent to AI generation, the selected article text is also sent to the configured service.
+
+## Ordering
+
+Ordering may require an encrypted setup packet from an administrator. Import it through **Settings** and use Ordering's connection check when requested. Connection and consent for report analysis are separate: report content is sent to the configured service only after you consent. AI requests can incur charges. Never include credentials, recovery materials, or customer and report data in support messages.
+
+For a synthetic tour, use **Try sample reports**. The sample creates four dated synthetic CSV reports. Importing replaces the active report bundle and clears its previous drafts; validation failure preserves the current bundle. In the Riverbend sample, review product `100101`, change the suggested transfer of 4 cases to a purchase of 2 cases, and enter a reason. Review before exporting. Ordering creates drafts and does not submit supplier orders.
+
+To make an order report, choose **Generate Order Report**. In **Save order report**, select a workspace and save as Word, then choose **Save and open** to review or edit it. Verify quantities, prices, dates, and receiving store before using any exported draft.
 
 ## Data and uninstall
 
-Lile keeps application data under `%LOCALAPPDATA%\lile\data`, including mini app data. Removing a mini app does not delete its saved data. The installer preserves this directory when upgrading. Uninstall from **Settings → Apps → Installed apps → lile → Uninstall** to remove the app and its shortcuts. Uninstall deliberately retains user data.
+Lile stores app data under `%LOCALAPPDATA%\lile\data`. Removing or upgrading a mini app preserves its data. News Editor data is independent of Ordering data. Uninstalling Lile removes the app and shortcuts but deliberately retains user data.
 
-Before uninstalling or manually changing data, copy `%LOCALAPPDATA%\lile\data` and any important workspaces to a location you control. To remove retained app data, first inspect the directory and confirm the backup is usable, then delete it yourself. Workspaces outside this app-data folder are not managed as backups by Lile. Do not treat uninstall as a data-erasure operation.
+Before uninstalling or manually changing data, copy `%LOCALAPPDATA%\lile\data` and important workspaces to a location you control. Check that the backup is usable. Workspaces outside this app-data folder are not managed as backups by Lile.
 
 ## Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |
-| The app does not open | Retry from the Start menu. If Windows reports a WebView2 issue, close Lile, reconnect to the internet, start it again, and allow its WebView2 handling to finish. If it still fails, record the displayed error and Windows version for support. |
-| Ordering asks for setup | In **Settings**, import the current encrypted admin packet and run the OpenRouter connection check. Ask the administrator for a replacement packet if it cannot be decrypted or verified. |
-| Ordering cannot connect | Confirm internet access and that the provisioned OpenRouter preset is active for this account, then run the connection check again. Do not paste credentials into support messages. |
-| A sample or live report looks wrong | Reopen its preview, check the store, SKU, date, case quantities, and mapping, then correct or discard the draft. Keep the original source report unchanged. |
-| An order export is missing or unexpected | Return to the order review, inspect each line and its reason, then regenerate the single reviewed CSV. Lile does not place the order with a supplier. |
-| A document is not where expected | Check the workspace chosen when saving. Use **Open documents** to browse and open it. Keep a separate backup of important originals. |
+| The app does not open | Retry from the Start menu. If Windows reports a browser-runtime issue, close Lile, reconnect to the internet, start it again, and allow setup to finish. If it still fails, record the displayed error and Windows version for support. |
+| A mini app does not appear | In **Mini Apps**, choose **Choose package** and install its signed package. If signature verification fails, obtain a fresh package from the trusted distributor. |
+| News Editor shows no recent articles | Refresh its sources manually. Check each source's status and internet access; some publishers may be unavailable or publish no new items. |
+| A draft or article seems missing | Confirm the correct mini app is open. News Editor and Ordering keep independent data. Check the selected article and local search filters. |
+| AI generation is unavailable | Check the configured connection in **Settings**. Review the consent prompt for the current generation request. Never paste credentials into support messages. |
+| Ordering setup or connection fails | Ask the administrator for the current encrypted setup packet and follow the connection check. Do not include credentials in a support request. |
+| An order export is missing or unexpected | Return to order review, inspect each line and its reason, then regenerate the draft. Lile does not place supplier orders. |
+| A document is not where expected | Check the workspace selected when saving. Use **Open documents** to browse and open it. Keep a separate backup of important originals. |
 
-When reporting a problem, include the app version, Windows version, the steps that led to it, and the exact non-sensitive error text. Remove store, customer, and credential data from screenshots or logs before sharing. Never send an encrypted packet, recovery file, or password to support.
+When reporting a problem, include the app version, Windows version, steps, and exact non-sensitive error text. Remove store, customer, article, and credential data from screenshots or logs before sharing. Never send credentials or recovery materials to support.
 
 ## Scope and limits
 
-This is a private beta for Windows x64. Results need human review. The app does not submit supplier orders. AI features require a working configured model route, and relevant data is sent to the configured model service only after the separate consent. Store reports, forecasts, and generated documents may contain errors. Keep source files and review all generated or edited output before using it. Packaging and setup instructions do not themselves establish that a build is signed, secure, or verified on every Windows machine.
+This is a private beta for Windows x64. Refreshing a source does not guarantee it is available or current. Search only covers locally collected articles. AI features require a working configured service and may incur charges; story text is sent only after explicit consent. AI drafts can contain errors and are not publication-ready without human review and approval. Word export and copy require approval of the current draft. Ordering outputs are drafts and do not place orders. Keep original sources and back up important work.
 
 ## Build from source
 
-For maintainers: use Windows x64, PowerShell 7.4+, Go 1.26.3+, and Node.js 22.12+. The locked frontend builds need network access. The installer build is:
+For maintainers: use Windows x64, PowerShell 7.4+, Go 1.26.3+, and Node.js 22.12+. Locked frontend builds need network access.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.1
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.0
 ```
 
-It writes `installer\dist\lile-Setup.exe` and `lile-Setup.exe.sha256`. Python 3 with its standard `sqlite3` module is needed for the installer smoke check. To run the check against a built setup, use:
+The build writes `installer\dist\lile-Setup.exe` and signed mini app packages with SHA-256 files. Python 3 with its standard SQLite module is needed for the installer smoke check:
 
 ```powershell
 pwsh -NoProfile -File .\installer\smoke.ps1 -SetupPath .\installer\dist\lile-Setup.exe

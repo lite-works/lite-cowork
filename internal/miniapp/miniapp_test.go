@@ -100,6 +100,25 @@ func TestOrderingPayloadAllowlist(t *testing.T) {
 	}
 }
 
+func TestManifestCapabilityDeclarations(t *testing.T) {
+	m := validManifest("sample-app")
+	m.Permissions = []string{"storage", "request", "ai", "documents", "clipboard", "openExternal"}
+	m.AllowedHosts = []string{"api.example.com"}
+	if err := ValidateManifest(m); err != nil {
+		t.Fatalf("valid capabilities rejected: %v", err)
+	}
+	for _, tc := range []struct{ permission, host string }{
+		{"unknown", "api.example.com"}, {"storage", "bad host"}, {"storage", "127.0.0.1"}, {"request", "-bad.example"},
+	} {
+		bad := validManifest("sample-app")
+		bad.Permissions = []string{tc.permission}
+		bad.AllowedHosts = []string{tc.host}
+		if err := ValidateManifest(bad); err == nil {
+			t.Errorf("invalid declaration accepted: %#v", tc)
+		}
+	}
+}
+
 func TestExtractRejectsUntrustedTamperedAndUnsafePackages(t *testing.T) {
 	pub, key := testKey(t)
 	otherPub, _ := testKey(t)

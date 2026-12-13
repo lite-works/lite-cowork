@@ -81,11 +81,11 @@ export class DiagnosticRunner {
     if (!rows.length && !calculationError) job.status = "not-needed";
     else if (!(this.options.enabled?.() ?? runtimeConfiguration().enabled)) {
       job.status = "disabled";
-      job.error = "Automatic OpenRouter diagnosis is disabled for this process.";
+      job.error = "Automatic AI service diagnosis is disabled for this process.";
     } else if (!request.dataset.synthetic && !this.options.allowUploaded?.()) {
       job.status = "disabled";
       job.error =
-        "Allow uploaded report analysis before OpenRouter can inspect these records.";
+        "Allow uploaded report analysis before AI service can inspect these records.";
     }
     // Keep one run per issue fingerprint. Configuration changes can unlock a
     // disabled job; polling and renders never retry failed inference.
@@ -184,7 +184,7 @@ export class DiagnosticRunner {
         record.job.status = "failed";
         record.job.result = null;
         record.job.error =
-          error instanceof Error ? error.message : "OpenRouter diagnosis failed.";
+          error instanceof Error ? error.message : "AI service diagnosis failed.";
       })
       .finally(() => {
         this.active = null;

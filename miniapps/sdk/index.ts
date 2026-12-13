@@ -182,7 +182,72 @@ function localizedTitle(title: PageDefinition["title"], current: Language): stri
 }
 
 /** Mount a page lifecycle host. Calling the returned function unmounts the active page. */
+type ArticleDocument = { title: string; body: string; sources?: string[] };
+type ExitGuard = () => boolean | Promise<boolean>;
+let guard: ExitGuard | undefined;
+let handleBack: (() => boolean) | undefined;
+let router: { push(id: string): void; pop(): boolean } | undefined;
+let exiting = false;
+
+// Message ports bind replies to one call, including when an iframe is replaced.
+function invoke<T>(method: string, args: Record<string, unknown>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (window.parent === window) return reject(new Error("Host unavailable"));
+    const {port1, port2} = new MessageChannel();
+    const timer = setTimeout(() => {
+      port1.close();
+      reject(new Error("Request timed out"));
+    }, method === "documents.create" ? 600000 : 150000);
+    port1.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      port1.close();
+      if (data?.ok) resolve(data.value as T);
+      else reject(new Error(data?.error || "Request failed"));
+    };
+    window.parent.postMessage({ type: "lile:invoke", method, args }, location.origin, [port2]);
+  });
+}
+
+async function leave(action: "back" | "close") {
+  if (exiting) return;
+  exiting = true;
+  try {
+    if (action === "back" && (handleBack?.() || router?.pop())) return;
+    if (guard && !(await guard())) return;
+    postToHost({ type: "lile:exit", action });
+  } catch {
+    // A failed save must keep the current page alive.
+    window.alert(getLanguage() === "zh-CN" ? "保存失败，请重试。" : "Save failed. Please retry.");
+  } finally {
+    exiting = false;
+  }
+}
+
+export const lile = {
+  navigateTo(pageId: string) { router?.push(pageId); },
+  navigateBack() { void leave("back"); },
+  close() { void leave("close"); },
+  onBack(fn: () => boolean) {
+    handleBack = fn;
+    return () => { if (handleBack === fn) handleBack = undefined; };
+  },
+  onBeforeClose(fn: ExitGuard) {
+    guard = fn;
+    return () => { if (guard === fn) guard = undefined; };
+  },
+  request: (url: string) => invoke<string>("request", {url}),
+  openExternal: (url: string) => invoke<void>("openExternal", {url}),
+  storage: {
+    get: <T>(key: string) => invoke<T | null>("storage.get", {key}),
+    set: (key: string, value: unknown) => invoke<void>("storage.set", {key, value}),
+  },
+  ai: { generate: (prompt: string) => invoke<string>("ai.generate", {prompt}) },
+  documents: { create: (input: ArticleDocument) => invoke<void>("documents.create", {input}) },
+  clipboard: { writeText: (text: string) => invoke<void>("clipboard.writeText", {text}) },
+};
+
 export function mountApp(app: AppDefinition, options: MountOptions): () => void {
+  const stack: string[] = [];
   const root = options.root;
   let activeId = options.initialPage ?? app.initialPage;
   if (!app.pages[activeId]) throw new Error(`Unknown page: ${activeId}`);
@@ -209,9 +274,10 @@ export function mountApp(app: AppDefinition, options: MountOptions): () => void 
     append(root, view);
   };
 
-  function navigate(pageId: string): void {
+  function navigate(pageId: string, push = true): void {
     if (!app.pages[pageId]) throw new Error(`Unknown page: ${pageId}`);
     if (pageId === activeId) return;
+    if (push) stack.push(activeId);
     const previous = app.pages[activeId];
     const previousContext = contextFor(activeId);
     previous.onHide?.(previousContext);
@@ -224,6 +290,26 @@ export function mountApp(app: AppDefinition, options: MountOptions): () => void 
     render(pageId);
   }
 
+  const activeRouter = {
+    push: navigate,
+    pop() {
+      const previous = stack.pop();
+      if (!previous) return false;
+      navigate(previous, false);
+      return true;
+    },
+  };
+  router = activeRouter;
+  function receive(event: MessageEvent) {
+    if (event.origin !== location.origin || event.source !== window.parent || window.parent === window) return;
+    if (event.data?.type !== "lile:navigation") return;
+    const action = event.data.action;
+    if (action !== "back" && action !== "close") return;
+    event.ports[0]?.postMessage("handled");
+    void leave(action);
+  }
+  window.addEventListener("message", receive);
+  postToHost({ type: "lile:ready" });
   const first = app.pages[activeId];
   const firstContext = contextFor(activeId);
   first.onLoad?.(firstContext);
@@ -234,6 +320,8 @@ export function mountApp(app: AppDefinition, options: MountOptions): () => void 
   return () => {
     if (!mounted) return;
     mounted = false;
+    if (router === activeRouter) router = undefined;
+    window.removeEventListener("message", receive);
     unsubscribe();
     const page = app.pages[activeId];
     const context = contextFor(activeId);

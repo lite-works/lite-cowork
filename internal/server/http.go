@@ -94,6 +94,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Path == "/api/brain" {
 		return a.brainHTTP(w, r)
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/app-bridge/") {
+		id := strings.TrimPrefix(r.URL.Path, "/api/app-bridge/")
+		if id == "" || strings.Contains(id, "/") {
+			http.NotFound(w, r)
+			return nil
+		}
+		a.capabilityHTTP(w, r, id)
+		return nil
+	}
 	switch op {
 	case "GET /api/access", "POST /api/access":
 		return a.accessHTTP(w, r)
@@ -255,7 +264,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		case "POST /api/check":
 			key, err := vault.Load(a.dir)
 			if err != nil {
-				return errors.New("OpenRouter is not configured")
+				return errors.New("AI service is not configured")
 			}
 			if err = check(key); err != nil {
 				return err
@@ -351,12 +360,12 @@ func check(key string) error {
 	c := http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := c.Do(req)
 	if err != nil {
-		return errors.New("OpenRouter connection failed")
+		return errors.New("AI service connection failed")
 	}
 	defer resp.Body.Close()
 	var body struct{ Choices []json.RawMessage }
 	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&body) != nil || len(body.Choices) == 0 {
-		return fmt.Errorf("OpenRouter preset check failed (HTTP %d)", resp.StatusCode)
+		return fmt.Errorf("AI service check failed (HTTP %d)", resp.StatusCode)
 	}
 	return nil
 }

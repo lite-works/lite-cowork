@@ -1,8 +1,9 @@
 """Opt-in installed language/upgrade check with a disposable Windows profile.
 
 Run --seed with the previous executable, then run again without --seed on
-the same directory after upgrade. Preset verification can incur charges.
-Only synthetic data is used. No report analysis or supplier calls.
+the same directory after upgrade. Use --previous-package for the signed 0.2.1
+Ordering package; omit it for the 0.2.0 baseline. Preset verification can incur
+charges. Only synthetic data is used. No report analysis or supplier calls.
 """
 import argparse
 from datetime import datetime, timezone
@@ -17,7 +18,7 @@ import ordering
 import weekly
 
 
-def check(exe, root, profile, seed):
+def check(exe, root, profile, seed, previous_package=None):
     data, home, docs = (root / name for name in ("data", "home", "weekly-docs"))
     snapshot = root / "snapshot.json"
     if seed:
@@ -41,8 +42,20 @@ def check(exe, root, profile, seed):
         cli = ordering.read_local_bearer(data)
         if seed:
             desktop.api_json(base, "/api/workspaces", cli, {"path": str(docs)})
+            if previous_package is not None:
+                old_manifest = ordering.install_package(base, cli, previous_package)
+                assert old_manifest.get("version") == "0.2.1", (
+                    "--previous-package must be the signed Ordering 0.2.1 package"
+                )
         if not seed:
-            ordering.install_package(base, cli, Path("installer/dist/Ordering.lileapp"))
+            # A new host must not start an old installed Ordering package. It
+            # becomes available only after the replacement signed package lands.
+            status, _, _ = ordering.browser_api(base, cli).call("GET", "/api/ordering/state")
+            assert status == 404, f"legacy Ordering was served before package update (HTTP {status})"
+            updated_manifest = ordering.install_package(base, cli, Path("installer/dist/Ordering.lileapp"))
+            assert updated_manifest.get("version") == "0.3.0", (
+                "upgrade did not install Ordering 0.3.0"
+            )
         api = ordering.browser_api(base, cli)
 
         def request(endpoint, payload=None):
@@ -72,7 +85,7 @@ def check(exe, root, profile, seed):
                     locale="en-US", viewport={"width": 1120, "height": 740})
                 page = context.pages[0]
                 token = desktop.api_json(base, "/api/bootstrap", cli, {})["token"]
-                entry = "/" if seed else "/api/desktop"
+                entry = "/" if seed and previous_package is None else "/api/desktop"
                 page.goto(f"{base}{entry}#local={token}", wait_until="networkidle")
                 return context, page
 
@@ -93,6 +106,7 @@ def check(exe, root, profile, seed):
                 frame = page.frame_locator("iframe.internal-panel-frame")
                 expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
                 expect(frame.locator(".language-control")).to_have_count(0)
+                page.get_by_test_id("miniapp-menu").click()
                 page.get_by_test_id("open-settings").click()
                 expect(page.get_by_test_id("language-zh")).to_have_attribute("aria-pressed", "true")
                 page.screenshot(path=str(root / "settings-zh.png"))
@@ -115,7 +129,7 @@ def check(exe, root, profile, seed):
         assert request("state")["language"] == "en"
         if seed:
             snapshot.write_text(json.dumps(saved))
-        print("PASS", "baseline recorded" if seed else "upgrade, credentials, document, CSV, both cold starts and standalone Ordering")
+        print("PASS", "baseline recorded" if seed else "upgrade, credentials, document, CSV, mini app and repeated cold starts")
     finally:
         try:
             if cli:
@@ -129,5 +143,10 @@ if __name__ == "__main__":
     parser.add_argument("--seed", action="store_true")
     for arg in ("exe", "root", "profile"):
         parser.add_argument("--" + arg, type=Path, required=True)
+    parser.add_argument("--previous-package", type=Path,
+                        help="signed Ordering 0.2.1 package to install before seeding")
     args = parser.parse_args()
-    check(args.exe.resolve(), args.root.resolve(), args.profile.resolve(), args.seed)
+    if args.previous_package is not None and not args.seed:
+        parser.error("--previous-package is only valid with --seed")
+    check(args.exe.resolve(), args.root.resolve(), args.profile.resolve(), args.seed,
+          args.previous_package.resolve() if args.previous_package else None)

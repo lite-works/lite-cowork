@@ -8,7 +8,7 @@ import desktop
 import ordering
 
 
-def check(exe: Path, package: Path, output: Path):
+def check(exe: Path, package: Path, output: Path, probes=False):
     output.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="lile-platform-") as d, sync_playwright() as pw:
         temp = Path(d)
@@ -45,6 +45,7 @@ def check(exe: Path, package: Path, output: Path):
             page.screenshot(path=str(output / "home.png"))
             assert page.locator(".brand-lockup img").evaluate("(img) => img.complete && img.naturalWidth > 0")
             assert "Ordering" not in page.locator("body").inner_text()
+            page.locator("textarea").first.fill("Keep this workspace text")
             page.get_by_test_id("miniapps-nav").click()
             expect(page.get_by_text("No mini apps installed")).to_be_visible()
             page.screenshot(path=str(output / "empty.png"))
@@ -54,6 +55,29 @@ def check(exe: Path, package: Path, output: Path):
             def install(path):
                 page.get_by_test_id("miniapp-file").set_input_files(path)
                 page.get_by_test_id("install-miniapp").click()
+
+            if probes:
+                for name, result in (("permitted", "roundtrip"), ("denied", "denied")):
+                    install(Path("build", name+".lileapp").resolve())
+                    start = page.get_by_test_id("open-miniapp-probe")
+                    start.click()
+                    probe = page.frame_locator("iframe.internal-panel-frame")
+                    expect(page.locator(".sidebar, .topbar")).to_have_count(0)
+                    probe.get_by_text("Next").click()
+                    expect(probe.locator("output")).to_have_text(result)
+                    page.get_by_test_id("back-to-miniapps").click()
+                    expect(probe.get_by_text("Next")).to_be_visible()
+                    page.get_by_test_id("back-to-miniapps").click()
+                    start.click()
+                    probe.get_by_text("Next").click()
+                    expect(probe.locator("output")).to_have_text(result)
+                    page.get_by_test_id("close-miniapp").click()
+                    expect(page.locator("textarea").first).to_have_value("Keep this workspace text")
+                    page.get_by_test_id("miniapps-nav").click()
+                    page.once("dialog", lambda dialog: dialog.accept())
+                    page.get_by_test_id("remove-miniapp-probe").click()
+                    expect(start).to_have_count(0)
+                print("PASS signed two-page capsule and allowed/denied storage")
 
             install(package)
             launch = page.get_by_test_id("open-miniapp-counter")
@@ -69,6 +93,7 @@ def check(exe: Path, package: Path, output: Path):
             frame = page.frame_locator("iframe.internal-panel-frame")
             frame.get_by_test_id("increment").click()
             expect(frame.get_by_test_id("count")).to_have_text("1")
+            page.get_by_test_id("miniapp-menu").click()
             page.get_by_test_id("open-settings").click()
             page.get_by_test_id("language-zh").click()
             expect(frame.get_by_test_id("increment")).to_have_text("加一")
@@ -86,6 +111,7 @@ def check(exe: Path, package: Path, output: Path):
             install(package)
             launch.click()
             expect(frame.get_by_test_id("count")).to_have_text("1")
+            page.get_by_test_id("miniapp-menu").click()
             page.locator(".lang-button").click()
             expect(frame.get_by_test_id("increment")).to_have_text("Add one")
             frame.get_by_test_id("reset").click()
@@ -107,5 +133,6 @@ if __name__ == "__main__":
     parser.add_argument("--exe", type=Path, required=True)
     parser.add_argument("--package", type=Path, default=Path("installer/dist/Counter.lileapp"))
     parser.add_argument("--output-dir", type=Path, default=Path("build/miniapps-ui"))
+    parser.add_argument("--probes", action="store_true")
     args = parser.parse_args()
-    check(args.exe.resolve(), args.package.resolve(), args.output_dir)
+    check(args.exe.resolve(), args.package.resolve(), args.output_dir, args.probes)

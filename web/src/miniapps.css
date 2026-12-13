@@ -8,8 +8,35 @@
 .language-group .settings-label small { font-size: 12px; }
 .language-group .selected::before { content: "✓"; color: var(--accent); }
 .internal-panel.miniapp-view { padding: 0; }
-.breadcrumbs:has(.miniapp-back) { color: var(--text); font-weight: 600; }
-.breadcrumbs .icon-button svg { color: var(--text); }
+.miniapp-bar {
+  display: flex; flex: none; align-items: center; justify-content: space-between;
+  padding: 0 16px; gap: 16px; height: 52px;
+  background: var(--bg); border-bottom: 1px solid var(--line);
+  position: relative; z-index: 2;
+}
+.miniapp-bar .breadcrumbs { position: relative; }
+.miniapp-bar button { appearance: none; border: 0; background: transparent; }
+.miniapp-title, .miniapp-options button {
+  display: flex; gap: 9px; align-items: center; padding: 9px;
+  font-size: 14px; color: var(--text); border-radius: 9px;
+}
+.miniapp-title { font-weight: 650; min-width: 0; }
+.miniapp-title:hover, .miniapp-title[aria-expanded="true"],
+.miniapp-options button:hover, .miniapp-capsule button:hover { background: var(--hover); }
+.miniapp-options {
+  position: absolute; top: calc(100% + 4px); left: 0; width: 172px; padding: 5px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--paper);
+  box-shadow: var(--shadow);
+}
+.miniapp-options button { width: 100%; font-size: 13px; }
+.miniapp-capsule {
+  display: inline-flex; flex: none; align-items: center; padding: 1px;
+  border: 1px solid var(--line-strong); border-radius: 24px;
+  background: var(--paper); color: var(--text);
+}
+.miniapp-capsule button { position: relative; display: grid; place-items: center; width: 44px; height: 30px; border-radius: 20px; }
+.miniapp-capsule button + button::before { content: ""; position: absolute; left: 0; height: 16px; width: 1px; background: var(--line-strong); }
+.miniapp-bar button:focus-visible { outline: 2px solid var(--accent); }
 .miniapp-view .internal-panel-frame { border: 0; border-radius: 0; background: white; }
 .miniapp-library { overflow-y: auto; }
 .miniapp-wrap { width: min(100%, 760px); margin: 0 auto; }

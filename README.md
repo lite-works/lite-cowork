@@ -1,57 +1,42 @@
-# lile · private beta 0.2.1
+# lile · private beta 0.3.0
 
-**A lightweight Go desktop platform for small, installable mini apps.** Lile provides shared components, page definitions, and TypeScript APIs. Install for your Windows account, then start with the [installation walkthrough](docs/Quickstart.en.html) or [简体中文快速上手](docs/Quickstart.zh-CN.html). Each page is a standalone file you can keep or print.
+**A lightweight Windows desktop workspace for signed, focused mini apps.** Lile keeps mini apps in one library and opens them in an immersive capsule. Start with the [English quickstart](docs/Quickstart.en.html), [简体中文快速上手](docs/Quickstart.zh-CN.html), or [installation and recovery guide](docs/installer.md).
 
 ## Start here
 
-1. Install `lile-Setup.exe` for the current Windows user. No administrator account is needed.
-2. Open **Mini Apps → Choose package**, select the signed `Ordering.lileapp` package from your distributor, then choose **Install → Open**. Ordering is installed separately from the platform.
-3. Import the administrator-provided encrypted credentials in **Settings**, then choose **Verify and connect OpenRouter @preset/auto** in Ordering. This connection check can incur a model charge. Leave report analysis off for the sample.
-4. In Ordering, open **Reports & data → Try sample reports**. Confirm the four reports. Importing replaces the active dataset and clears old drafts.
-5. In Riverbend’s regular list, review SKU **100101**. Change the suggested transfer of **4 cases** to **Buy 2 cases**, enter a reason and save. Choose **Export draft**, then **Generate Order Report → Save and open**.
-6. Verify that the CSV and editable Word file contain one reviewed decision with the same evidence ID. Neither operation sends an order. After removing and reinstalling the signed Ordering package, its data remains available.
+1. Install `lile-Setup.exe` for your Windows account; administrator access is not required.
+2. In **Mini Apps**, choose **Choose package**, select a signed package from a publisher you trust, and choose **Install → Open**. The platform installer and mini app packages are separate.
+3. Open **News Editor (新闻采编)** and refresh its 23 Canadian sources. Review source status, then search by keyword, date, or region.
+4. Open an article and create a draft when ready. Article data and drafts are stored locally in News Editor. AI generation requires your explicit consent for that request; the default output language is Simplified Chinese, with English available per story.
+5. Review and edit the draft. Approve the exact article and draft before using **Copy** or exporting a Word document. Leaving the capsule preserves saved work.
 
-## What the beta does
+## Mini apps and workspace navigation
 
-- Open selected local workspaces and review AI-proposed file changes before applying them. Running Claude Code or Codex tasks requires Docker Desktop with its Linux engine.
-- Create or edit Markdown, text, and Word documents, including a memo, then save to a chosen workspace.
-- Install signed mini app packages. Ordering is the first mini app; `Counter.lileapp` is an optional second example. Choosing **Remove** for a mini app preserves its data, including when upgrading from 0.2.0; reinstall Ordering to reopen its existing data.
-- Mini app code is trusted publisher code running same-origin with the host, not an untrusted-code sandbox. Install only signed packages from a publisher you trust.
-- Keep app data in your Windows user profile. Uninstalling removes the app but retains this data; make a backup before manually removing it.
-- Under **Settings → General → System Language**, choose **English** or **简体中文**. On first use, Lile starts in Simplified Chinese for Chinese Windows display languages and in English for all other languages. This setting affects Lile only, never Windows, and changing it keeps saved work.
+- **News Editor** (`News.lileapp`, 新闻采编) is an independent mini app with its own local articles and drafts. It does not share or replace Ordering's data. Source refresh is manual; launching the app does not refresh sources or generate AI content.
+- **Ordering** (`Ordering.lileapp`) is installed independently. To upgrade it, select and install the new signed package in **Mini Apps**; its existing data is preserved.
+- **Counter** (`Counter.lileapp`) is an optional example mini app.
+- Mini apps open in an immersive capsule. **Back** at the app's root returns to the mini app library. **Close** restores the workspace that was open before the capsule.
+- Open app options and **Settings** from the app-title dropdown. Choose **English** or **简体中文** there.
+- Mini apps are signed publisher code running with host access, not an untrusted-code sandbox. Install only packages from publishers you trust.
 
-The app is a private beta. Keep a copy of important source files. AI output, forecasts, and order suggestions can be wrong; review every result. For known limitations and recovery steps, see [Installation, data, and troubleshooting](docs/installer.md).
+## Privacy, consent, and review
+
+Source refresh retrieves items from the listed publishers and saves them in News Editor's local data; search uses that collected data. The selected article text is sent to the configured AI service only after you consent to generation. AI requests can incur charges. Generated content can be inaccurate or incomplete. Review the source and every draft; approval applies only to the current article, source snapshot, and draft. Copy and Word export require approval and do not publish or send an article.
+
+Ordering's configured connection and its separate consent for report analysis remain independent. Requests can incur charges, and report data is sent to the configured service only after consent. Ordering creates drafts; it does not submit supplier orders. Keep a copy of important source files and make backups. See [installation, data, and troubleshooting](docs/installer.md).
 
 ## Administrator setup
 
-Administrators provision OpenRouter credentials separately from the installer. From the repository root, install `admin/requirements.txt`, then run `py admin/encrypt.py encrypt` in an interactive terminal. This creates an encrypted packet plus a separate recovery file; it never prints the raw key or password. Verify recovery with `py admin/encrypt.py decrypt --recovery <path>` without `--reveal`. Protect the packet, recovery file, and password separately, and deliver only the packet and recovery instructions through an approved secure channel. Details and provisioning options are in the [administrator key utility guide](admin/README.md). The user imports the packet in **Settings** and verifies the connection each time they open Ordering. Report-analysis consent remains a separate user choice.
+Administrators provision and distribute encrypted credentials separately from the installer through an approved secure channel. Protect the encrypted packet, recovery materials, and password separately. Users import the packet in **Settings**. Never send credentials, recovery materials, or report or customer data in a support message. The [administrator guide](admin/README.md) documents the provisioning utility.
 
 ## Developer notes
 
-The source tree includes the Go host and CLI, shared platform UI in `web`, and Ordering mini app UI in `ordering`. A Windows x64 development build uses PowerShell 7.4+, Go 1.26.3+, Node.js 22.12+, and Python 3 for the installer smoke check. The installer build downloads locked frontend dependencies and pinned build tools; network access is required.
+The source tree contains the Go host and CLI, shared platform UI in `web`, and separate mini apps in `miniapps` and `ordering`. A Windows x64 development build uses PowerShell 7.4+, Go 1.26.3+, Node.js 22.12+, and Python 3 for the installer smoke check. Locked frontend dependencies and pinned build tools require network access.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.1
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.0
 ```
 
-The build emits `installer\dist\lile-Setup.exe` and a separately signed `Ordering.lileapp`, each with a SHA-256 file. The hashes check file integrity; they do not identify a publisher. Detailed build and installer lifecycle notes are in [docs/build.md](docs/build.md). [Verification notes](docs/verification.md) list local checks; instructions alone are not proof that a particular release artifact has passed them.
+The build emits `installer\dist\lile-Setup.exe` and signed mini app packages with SHA-256 files. Hashes check integrity; they do not identify the publisher. See [build notes](docs/build.md) and [verification notes](docs/verification.md). Instructions alone do not prove a particular artifact passed its checks.
 
-## CLI and task workflow
-
-The installed console CLI lives at `%LOCALAPPDATA%\Programs\lile\lile.exe`. Core document browsing and editing work without Docker; running Claude Code or Codex tasks requires Docker Desktop with its Linux engine. From PowerShell in the repository root, a small local example is:
-
-```powershell
-$lile = "$env:LOCALAPPDATA\Programs\lile\lile.exe"
-& $lile doctor --json
-& $lile check
-$task = & $lile run --workspace demo --skill report --engine claude --prompt "按编号列出销售额并计算总额" --json | ConvertFrom-Json
-& $lile preview --id $task.id --path report.md
-```
-
-Review the preview before applying it:
-
-```powershell
-& $lile apply --id $task.id
-```
-
-The expected preview contains product IDs A01 and B02 and total sales of 30. Use `--engine codex` to select the other supported engine. Useful commands include `list`, `status`, `cancel --id <UUID>`, and `stop`. `doctor --json` reports local prerequisites and data paths; it does not prove that a live model task will succeed. Use synthetic workspaces while learning the CLI.
+The installed console CLI is `%LOCALAPPDATA%\Programs\lile\lile.exe`. Core document browsing and editing work without Docker; running coding-agent tasks requires Docker Desktop with its Linux engine. Use synthetic workspaces while learning the CLI.

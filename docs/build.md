@@ -1,6 +1,6 @@
 # Developer build and installer notes
 
-This file is for maintainers. User installation and recovery steps are in [installer.md](installer.md). The documented product target is the **0.2.1 private beta for Windows 10 or 11, x64**. Lile is the lightweight Go platform; mini apps are separate signed packages that use its shared components, page definitions, TypeScript APIs, and host runtime. Building or running a local check does not prove that a separately distributed artifact was built from the same source or passed release acceptance.
+This file is for maintainers. User installation and recovery steps are in [installer.md](installer.md). The documented product target is the **0.3.0 private beta for Windows 10 or 11, x64**. Lile is the lightweight Go platform; mini apps are separate signed packages that use its shared components, page definitions, TypeScript APIs, and host runtime. Building or running a local check does not prove that a separately distributed artifact was built from the same source or passed release acceptance.
 
 ## Build prerequisites
 
@@ -14,18 +14,18 @@ This file is for maintainers. User installation and recovery steps are in [insta
 From the repository root:
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.1
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.0
 ```
 
 `-CompilerRoot <folder>` can select a folder containing the pinned Inno Setup 7.1.1 `ISCC.exe`; an existing compiler is left installed. Otherwise the script downloads the official x64 installer, checks its SHA-256 and Authenticode signer, installs it quietly into a temporary directory, uses it, then quietly uninstalls it. `-UseExistingWebDist` skips frontend builds and requires `web/dist/index.html`; full builds also need the Ordering frontend and runtime bundles.
 
 ## What the build produces
 
-The default build runs `npm ci` and `npm run build` in `web` and `ordering`. It stages the Ordering UI and runtime assets under `build/ordering`, and the shared Node.js 24.21.0 runtime, license, and `lile-worker.exe` under `build/runtime`. It signs the staged Ordering app as a separate `Ordering.lileapp` package. Only the platform host and shared runtime are included in setup; distribute the Ordering package separately.
+The default build runs `npm ci` and `npm run build` in `web` and `ordering`. It stages the Ordering UI and runtime assets under `build/ordering`, and the shared Node.js 24.21.0 runtime, license, and `lile-worker.exe` under `build/runtime`. It signs the staged Ordering app as a separate `Ordering.lileapp` package. It also builds and signs News Editor and Counter using the web project’s locked esbuild dependency. Distribute the three packages separately from setup. To rebuild just the two TypeScript apps after installing web dependencies and creating the publisher key, run `pwsh -NoProfile -File installer/miniapps.ps1`.
 
 The publisher's Ed25519 private key defaults to `%LOCALAPPDATA%\lile-publisher\private.key`; the build creates it on first use if missing. Keep it private and back it up securely; the host embeds the corresponding public key and accepts packages signed by it. A package signature authenticates a publisher key, so users should install only from a publisher they trust. Mini apps execute as trusted same-origin code and are not sandboxed as untrusted code.
 
-`-PlatformOnly` builds the host installer without building or packaging Ordering; the shared worker is still built. `-PackageOnly` skips the host installer and signs the existing `build/ordering` stage, which must already contain the app assets. Use the same `-PublisherKeyPath` for the host and package builds, or the host will reject that package. These switches cannot be combined. Supply `-PublisherKeyPath <path>` to select a different publisher key.
+`-PlatformOnly` builds the host installer without packaging any mini apps. The shared worker is still built. `-PackageOnly` skips the host installer and builds, stages and signs Ordering alone. Use the same `-PublisherKeyPath` for the host and package builds, or the host will reject that package. These switches cannot be combined. Supply `-PublisherKeyPath <path>` to select a different publisher key.
 
 The script builds the WebView2 browser host under `build/browser`, including its DLLs, license, and notice. It also downloads Microsoft's x64 WebView2 Runtime bootstrapper and verifies its Authenticode signer; setup installs that runtime if Windows does not already have it. The host embeds the platform web UI. The script then compiles the CLI, shared worker, and GUI launcher, adds the icon resource, and invokes Inno Setup. The host installer includes platform binaries, shared runtime, browser files, the quickstarts, user troubleshooting guide, and demo inputs. It does not include `Ordering.lileapp` or administrator credential tooling.
 
@@ -35,13 +35,14 @@ Outputs:
 - `installer/dist/lile-Setup.exe.sha256`
 - `installer/dist/Ordering.lileapp` (full builds)
 - `installer/dist/Ordering.lileapp.sha256` (full builds)
+- `installer/dist/News.lileapp` and `installer/dist/Counter.lileapp`, each with a SHA-256 sidecar (full builds)
 - Intermediate builds and staged runtime files under `build/`
 
 The setup SHA-256 checks file integrity only; it does not establish publisher identity. The host setup is not Authenticode-signed by this build script. The separate mini app package has its own publisher signature.
 
 ## Installer behavior
 
-The host installs per user by default under `%LOCALAPPDATA%\Programs\lile`; it does not request elevation. It offers a Start Menu shortcut for Lile and each quickstart, with an optional desktop shortcut unchecked by default. User data is under `%LOCALAPPDATA%\lile\data`; host upgrade and uninstall preserve it. Installed mini app files are stored separately under the data directory. Removing a mini app preserves its data, including through a 0.2.0 upgrade; reinstalling Ordering reopens the existing data. The 0.2.1 language preference is stored with app settings, applies immediately across the platform, and does not alter Windows UI language. Initial selection follows the Windows UI language when it is Simplified Chinese and falls back to English otherwise. Keep `AppId` and per-user install and data paths unchanged so setup recognizes the existing install and retains saved work.
+The host installs per user by default under `%LOCALAPPDATA%\Programs\lile`; it does not request elevation. It offers a Start Menu shortcut for Lile and each quickstart, with an optional desktop shortcut unchecked by default. User data is under `%LOCALAPPDATA%\lile\data`; host upgrade and uninstall preserve it. Installed mini app files are stored separately under the data directory. Removing a mini app preserves its data, including through a 0.2.0 upgrade; reinstalling Ordering reopens the existing data. The 0.3.0 language preference is stored with app settings, applies immediately across the platform, and does not alter Windows UI language. Initial selection follows the Windows UI language when it is Simplified Chinese and falls back to English otherwise. Keep `AppId` and per-user install and data paths unchanged so setup recognizes the existing install and retains saved work.
 
 Before replacing an existing install, setup checks for both existing executables and asks the launcher to stop Lile gracefully. If jobs are active, files are missing, or the host does not stop, setup refuses to replace the existing files. It does not force-terminate the host or jobs. If WebView2 is absent, setup runs the verified bootstrapper quietly. A failed WebView2 setup stops installation before replacing the application files.
 

@@ -79,7 +79,7 @@ func (a *App) orderingHTTP(w http.ResponseWriter, r *http.Request) error {
 	a.miniappsMu.Lock()
 	root := a.miniappRoot("ordering")
 	manifest, err := readInstalledManifest(root)
-	if err != nil || manifest.ID != "ordering" {
+	if err != nil || manifest.ID != "ordering" || legacyOrdering.MatchString(manifest.Version) {
 		a.miniappsMu.Unlock()
 		http.NotFound(w, r)
 		return nil
