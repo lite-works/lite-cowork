@@ -2,7 +2,7 @@
 
 Ecommerce helps you check a product listing against its source facts. It keeps product data and review history on this device. Use synthetic examples while learning; do not enter private customer or supplier information unless you intend to store it in this app.
 
-In **Mini Apps** on lile 0.3.0 for Windows, select the extracted `Ecommerce.lileapp`, check permissions, install it and choose **Open**. The sample works offline.
+In Lite Cowork 0.3.0 for Windows, open **Mini Apps** from the sidebar. Select the extracted `Ecommerce.lileapp`, check permissions, install it and choose **Open**. The sample works offline.
 
 ## Product details
 

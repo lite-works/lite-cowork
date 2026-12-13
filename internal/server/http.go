@@ -37,7 +37,7 @@ func respond(w http.ResponseWriter, v any, err error) {
 }
 func pick() (string, error) {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-NonInteractive", "-Command",
-		`[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Choose a folder to share with lile'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }`)
+		`[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Choose a folder to share with Lite Cowork'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }`)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	b, err := cmd.Output()
 	s := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
@@ -93,6 +93,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	}
 	if r.URL.Path == "/api/brain" {
 		return a.brainHTTP(w, r)
+	}
+	if op == "POST /api/reports/sales" {
+		if !local {
+			return errors.New("this action is available on the Windows host only")
+		}
+		var req salesRequest
+		if err := decode(&req); err != nil {
+			return err
+		}
+		report, err := a.createSalesReport(req)
+		respond(w, report, err)
+		return nil
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/app-bridge/") {
 		id := strings.TrimPrefix(r.URL.Path, "/api/app-bridge/")
@@ -223,7 +235,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 					return nil
 				}
 			}
-			if r.Method == "POST" && (action == "apply" || action == "cancel") {
+			if r.Method == "POST" && (action == "apply" || action == "cancel" || action == "reject") {
+				if !local {
+					task, err := a.task(id)
+					if err != nil {
+						return err
+					}
+					if task.Report != nil {
+						return errors.New("review local reports on the Windows host")
+					}
+				}
 				t, e := a.action(id, action)
 				respond(w, t, e)
 				return nil

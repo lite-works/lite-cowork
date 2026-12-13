@@ -10,12 +10,49 @@ pwsh -NoProfile -File tests/check.ps1 -Docker -Desktop
 
 The default check installs frontend dependencies from the lockfile, builds the platform and Ordering frontend assets, runs Go tests and vet, checks the administrator utility and validates the relay. The desktop test uses a temporary local profile, synthetic documents and an available Edge, Chrome or Playwright Chromium installation. It writes its report and screenshots under `build/desktop-qa`. With Microsoft Edge installed, run `python -B tests/credential_ui.py --exe build/lile.exe` on the installer build to check that plaintext is refused, an incorrect password leaves the cache empty, and only the protected key is persisted. It uses a synthetic key. The optional Docker check uses a test command shim to verify the real sandbox, dependency mirrors, network boundary and output retrieval. It makes no model calls.
 
-## Installed mini app and Ordering checks
+## Lite Cowork local baseline
 
-Build the host installer and signed `Ordering.lileapp` package first. Use a Windows account with no registered Lile installation. Installer checks use isolated directories and synthetic files. The Ordering UI workflow imports a real protected credential cache into a temporary profile to verify the configured AI connection; it can incur charges. Keep the profile outside the checkout and do not run the Ordering test without an authorized credential profile. Set `$env:LILE_TEST_PROFILE` to the authorized profile directory containing `openrouter.dpapi` before running the UI check.
+On 2026-12-13, Windows 11 Home x64, Intel i5-12400F, headless Edge 159.0.4402.55, 20 trials per build. Each trial starts an isolated host with fresh data and waits for the visible enabled composer. Warm timing reloads the page on that host. Edge is already running. These measurements exclude native launcher and WebView2 startup, human discovery time and model latency.
+
+| Local artifact | Setup bytes | Program directory bytes | Fresh host P95 | Reload P95 |
+| --- | ---: | ---: | ---: | ---: |
+| Previous setup, clean install | 32,255,281 | 120,776,006 | 249.31 ms | 64.73 ms |
+| Lite Cowork 0.3.0 after upgrade | 32,269,807 | 120,879,061 | 273.57 ms | 60.63 ms |
+
+The candidate setup SHA-256 was `2f18ebc53980b823afb8cdf9d374dffad39956a6a06297e7c7c1d77ecf8516ce`. Both size budgets are missed. The program directory includes uninstall metadata and 95,805,555 bytes of runtime files, including 93,580,104 bytes for Node used by Ordering. It excludes app data, separate packages, shared WebView2 and Docker. The prior setup digest is recorded in [GOAL](GOAL.md). Rebuilds may produce different hashes.
+
+Use the isolated install below. To test an upgrade, keep the previous setup and its four matching packages and hash sidecars in `$previous`. Use a fresh session directory and always run cleanup after a successful install.
 
 ```powershell
-$setup = 'installer/dist/lile-Setup.exe'
+$setup = 'installer/dist/Lite-Cowork-Setup.exe'
+$session = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+New-Item -ItemType Directory $session | Out-Null
+& ./tests/installed-beta.ps1 -SetupPath $setup -UpgradeFrom "$previous/lile-Setup.exe" -SessionDir $session -BeforeUpgrade {
+    param($oldExe)
+    python -B tests/brand_upgrade.py seed --session $session --packages $previous
+    if ($LASTEXITCODE) { throw 'previous host seed failed' }
+    python -B tests/footprint.py --exe $oldExe --setup "$previous/lile-Setup.exe" --output "$session/before.json"
+    if ($LASTEXITCODE) { throw 'previous timing failed' }
+}
+try {
+    $exe = "$session/install/lile.exe"
+    python -B tests/brand_upgrade.py verify --session $session --packages installer/dist
+    if ($LASTEXITCODE) { throw 'upgrade check failed' }
+    python -B tests/footprint.py --exe $exe --setup $setup --output "$session/after.json"
+    if ($LASTEXITCODE) { throw 'candidate timing failed' }
+    python -B tests/sales_ui.py --exe $exe --output-dir "$session/sales"
+    if ($LASTEXITCODE) { throw 'sales check failed' }
+} finally { & ./tests/installed-beta.ps1 -SessionDir $session -Cleanup }
+```
+
+The installed test preserved an ordinary task and the four signed apps with their data. The offline sales check verified 30, then 35 with a different CSV and 37 with changed bytes after restart. It checks earlier reports against their original bytes and verifies rejection. Python independently checks the Markdown. The host itself uses Go. The G01 regression injects synthetic post-engine tasks for both engine labels. Real engine accuracy, paid calls, the 30-second onboarding goal and the 90% labor-saving goal remain unmeasured.
+
+## Installed mini app and Ordering checks
+
+Build the host installer and signed `Ordering.lileapp` package first. Use a Windows account with no registered Lite Cowork installation. Installer checks use isolated directories and synthetic files. The Ordering UI workflow imports a real protected credential cache into a temporary profile to verify the configured AI connection; it can incur charges. Keep the profile outside the checkout and do not run the Ordering test without an authorized credential profile. Set `$env:LILE_TEST_PROFILE` to the authorized profile directory containing `openrouter.dpapi` before running the UI check.
+
+```powershell
+$setup = 'installer/dist/Lite-Cowork-Setup.exe'
 $package = 'installer/dist/Ordering.lileapp'
 $session = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString('N')))
 ./tests/installed-beta.ps1 -SetupPath $setup -SessionDir $session.FullName
@@ -32,7 +69,7 @@ The UI check installs Ordering through the Mini Apps interface, verifies the pre
 
 For a host upgrade test, pass the earlier setup to `installed-beta.ps1 -UpgradeFrom <earlier-setup>` while installing the current setup. `smoke.ps1` also accepts `-UpgradeSetupPath <newer-setup>`. These check host data retention; installed Ordering data is under the separate per-user data directory and should remain available when the signed app is reinstalled after a host upgrade from 0.2.0. Use only trusted installers and signed mini app packages.
 
-The smoke check refuses to run while another per-user Lile installation is registered. It uses a temporary program directory, Start Menu group, free loopback port, and isolated temporary data directory. It checks installed host files, shared runtime, browser files, CLI readiness, graceful stop, refusal behavior, and host data preservation across install, upgrade, and uninstall. It uses no real credentials and does not use the default port. A passing result starts with `PASS:`. This check does not test Ordering's paid UI flow.
+The smoke check refuses to run while another per-user Lite Cowork installation is registered. It uses a temporary program directory, Start Menu group, free loopback port, and isolated temporary data directory. It checks installed host files, shared runtime, browser files, CLI readiness, graceful stop, refusal behavior, and host data preservation across install, upgrade, and uninstall. It uses no real credentials and does not use the default port. A passing result starts with `PASS:`. This check does not test Ordering's paid UI flow.
 
 ### Mini app and language checks
 
@@ -65,7 +102,7 @@ For the optional upgrade check, use a fresh session and a disposable profile wit
 $root = Join-Path $env:TEMP ("lile-upgrade-" + [guid]::NewGuid().ToString("N"))
 $session = New-Item -ItemType Directory -Path "$root-install"
 try {
-    ./tests/installed-beta.ps1 -SetupPath installer/dist/lile-Setup.exe -SessionDir $session.FullName -UpgradeFrom $previous -BeforeUpgrade {
+    ./tests/installed-beta.ps1 -SetupPath installer/dist/Lite-Cowork-Setup.exe -SessionDir $session.FullName -UpgradeFrom $previous -BeforeUpgrade {
         param($old)
         python -B tests/language_upgrade.py --exe $old --profile $env:LILE_TEST_PROFILE --root $root --seed --previous-package $previousApp
     }

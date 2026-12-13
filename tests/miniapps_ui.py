@@ -40,6 +40,16 @@ def check(exe: Path, package: Path, output: Path, probes=False):
                 page.goto(base + "/#local=" + token, wait_until="networkidle")
                 expect(page.locator("html")).to_have_attribute("lang", expected)
                 expect(page.get_by_test_id("miniapps-nav")).to_be_visible()
+                expect(page.get_by_test_id("open-documents")).to_have_count(1)
+                expect(page.get_by_test_id("sales-report-action")).to_have_count(1)
+                expect(page.locator(".start-actions")).to_have_count(0)
+                # Engine, skills, and Second Brain are grouped under settings.
+                page.get_by_test_id("open-settings").click()
+                expect(page.get_by_test_id("engine-claude")).to_be_visible()
+                expect(page.get_by_test_id("engine-codex")).to_be_visible()
+                expect(page.get_by_test_id("manage-skills")).to_be_visible()
+                expect(page.get_by_test_id("manage-memory")).to_be_visible()
+                page.keyboard.press("Escape")
                 if index < 4:
                     context.close()
             page.screenshot(path=str(output / "home.png"))

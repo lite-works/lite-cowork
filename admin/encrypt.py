@@ -143,7 +143,7 @@ def _dpapi_protect(data: bytes) -> bytes:
     )
     output_blob = _DataBlob()
     if not protect(
-        ctypes.byref(input_blob), "Lile OpenRouter credential",
+        ctypes.byref(input_blob), "Lite Cowork OpenRouter credential",
         ctypes.byref(entropy_blob), None, None, 0, ctypes.byref(output_blob),
     ):
         raise ctypes.WinError(ctypes.get_last_error())

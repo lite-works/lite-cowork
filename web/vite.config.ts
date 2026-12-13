@@ -7,7 +7,7 @@ export default defineConfig({
     registerType: 'autoUpdate',
     includeAssets: ['favicon.svg'],
     manifest: {
-      name: 'lile Cowork', short_name: 'lile', description: 'A calm workspace for coding agents.',
+      name: 'Lite Cowork', short_name: 'Lite Cowork', description: 'A calm workspace for your everyday work.',
       theme_color: '#f5f4f0', background_color: '#f5f4f0', display: 'standalone', start_url: '/',
       icons: [{ src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }]
     },

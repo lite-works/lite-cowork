@@ -13,15 +13,15 @@
 
 [Setup]
 AppId={{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}
-AppName=lile
+AppName=Lite Cowork
 AppVersion={#AppVersion}
-AppPublisher=lile
+AppPublisher=Lite Cowork
 DefaultDirName={localappdata}\Programs\lile
-DefaultGroupName=lile
+DefaultGroupName=Lite Cowork
 PrivilegesRequired=lowest
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename=lile-Setup
+OutputBaseFilename=Lite-Cowork-Setup
 SetupIconFile={#RepoRoot}\installer\lile.ico
 UninstallDisplayIcon={app}\lile-launcher.exe
 Compression=lzma2/ultra64
@@ -62,10 +62,10 @@ Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recurs
 Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy
 
 [Icons]
-Name: "{group}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"
+Name: "{group}\Lite Cowork"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"
 Name: "{group}\Quickstart (English)"; Filename: "{app}\docs\Quickstart.en.html"
 Name: "{group}\Quickstart (Simplified Chinese)"; Filename: "{app}\docs\Quickstart.zh-CN.html"
-Name: "{autodesktop}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"; Tasks: desktopicon
+Name: "{autodesktop}\Lite Cowork"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"; Tasks: desktopicon
 
 [UninstallDelete]
 ; Intentionally do not remove {localappdata}\lile\data. User data survives uninstall and upgrades.
@@ -73,6 +73,56 @@ Name: "{autodesktop}\lile"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{a
 [Code]
 const
   WebView2ClientKey = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+function IsOwnedLegacyShortcut(const ShortcutPath, ExpectedTarget: String): Boolean;
+var
+  Shell, Link: Variant;
+begin
+  Result := False;
+  if not FileExists(ShortcutPath) then exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(ShortcutPath);
+    Result := (CompareText(ExpandFileName(Link.TargetPath), ExpandFileName(ExpectedTarget)) = 0)
+      and (Trim(Link.Arguments) = '');
+  except
+    Result := False;
+  end;
+end;
+
+procedure InitializeWizard;
+begin
+  { Rename only the former default group. A user-selected group is retained. }
+  if CompareText(Trim(WizardForm.GroupEdit.Text), 'lile') = 0 then
+    WizardForm.GroupEdit.Text := 'Lite Cowork';
+  { The desktopicon task retains its original ID so Setup remembers the user's
+    choice. The final installation directory is only known after this page. }
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  OldShortcut, ExpectedTarget, LegacyGroup: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    ExpectedTarget := ExpandConstant('{app}\lile-launcher.exe');
+    { Remove only shortcuts created by the old installer. User-created links and
+      any non-default Start Menu group are left in place. }
+    OldShortcut := ExpandConstant('{group}\lile.lnk');
+    if IsOwnedLegacyShortcut(OldShortcut, ExpectedTarget) then DeleteFile(OldShortcut);
+    LegacyGroup := ExpandConstant('{userprograms}\lile');
+    OldShortcut := LegacyGroup + '\lile.lnk';
+    if IsOwnedLegacyShortcut(OldShortcut, ExpectedTarget) then DeleteFile(OldShortcut);
+    OldShortcut := LegacyGroup + '\Quickstart (English).lnk';
+    if IsOwnedLegacyShortcut(OldShortcut, ExpandConstant('{app}\docs\Quickstart.en.html')) then DeleteFile(OldShortcut);
+    OldShortcut := LegacyGroup + '\Quickstart (Simplified Chinese).lnk';
+    if IsOwnedLegacyShortcut(OldShortcut, ExpandConstant('{app}\docs\Quickstart.zh-CN.html')) then DeleteFile(OldShortcut);
+    if CompareText(ExpandConstant('{group}'), LegacyGroup) <> 0 then RemoveDir(LegacyGroup);
+    OldShortcut := ExpandConstant('{autodesktop}\lile.lnk');
+    if IsOwnedLegacyShortcut(OldShortcut, ExpectedTarget)
+        and FileExists(ExpandConstant('{autodesktop}\Lite Cowork.lnk')) then DeleteFile(OldShortcut);
+  end;
+end;
 
 function WebView2RuntimeInstalled: Boolean;
 var
@@ -96,19 +146,19 @@ begin
   begin
     if not FileExists(ExpandConstant('{app}\lile.exe')) then
     begin
-      Result := 'The existing lile installation is missing lile.exe. Restore the CLI file before upgrading.';
+      Result := 'The existing Lite Cowork installation is missing lile.exe. Restore the CLI file before upgrading.';
       exit;
     end;
     if not FileExists(ExpandConstant('{app}\lile-launcher.exe')) then
     begin
-      Result := 'The existing lile installation is missing its launcher, so setup cannot stop the host safely. Restore the launcher before upgrading.';
+      Result := 'The existing Lite Cowork installation is missing its launcher, so setup cannot stop the host safely. Restore the launcher before upgrading.';
       exit;
     end;
     if not Exec(ExpandConstant('{app}\lile-launcher.exe'), '--stop', '', SW_HIDE,
       ewWaitUntilTerminated, ResultCode) then
-      Result := 'Could not request a graceful stop from the existing lile host. Confirm no active jobs, then retry.'
+      Result := 'Could not request a graceful stop from the existing Lite Cowork host. Confirm no active jobs, then retry.'
     else if ResultCode <> 0 then
-      Result := 'The existing lile host could not stop cleanly. Finish active jobs, close the host, then retry.';
+      Result := 'The existing Lite Cowork host could not stop cleanly. Finish active jobs, close the host, then retry.';
   end;
   if Result = '' then
   begin
@@ -119,7 +169,7 @@ begin
       if not Exec(BootstrapperPath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
         Result := 'Could not start the verified Microsoft WebView2 Runtime installer. Confirm network access and retry setup.'
       else if ResultCode <> 0 then
-        Result := 'Microsoft WebView2 Runtime setup did not complete. Retry setup after checking network access; no lile files were replaced.';
+        Result := 'Microsoft WebView2 Runtime setup did not complete. Retry setup after checking network access; no Lite Cowork files were replaced.';
     end;
   end;
 end;

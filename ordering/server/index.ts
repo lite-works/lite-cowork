@@ -62,7 +62,7 @@ import { DiagnosticRunner } from "./diagnostics.js";
 const app = express();
 const httpServer = createServer(app);
 const hostToken = process.env.LILE_ORDERING_TOKEN;
-if (!hostToken || !process.env.LILE_ORDERING_GATEWAY) throw new Error("Start Ordering through lile");
+if (!hostToken || !process.env.LILE_ORDERING_GATEWAY) throw new Error("Start Ordering through Lite Cowork");
 app.use((req,res,next) => {
   if (req.headers.authorization !== "Bearer " + hostToken) return res.sendStatus(403);
   next();

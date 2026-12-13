@@ -332,7 +332,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
         <div className="brain-empty-state">
           <div className="brain-empty-icon"><Brain size={22} /></div>
           <h2>{t("Select a workspace", "选择工作区")}</h2>
-          <p>{t("Choose a workspace in Lile before managing its local memory.", "请先在 Lile 中选择工作区，再管理其本地记忆。")}</p>
+          <p>{t("Choose a workspace in Lite Cowork before managing its local memory.", "请先在 Lite Cowork 中选择工作区，再管理其本地记忆。")}</p>
         </div>
       ) : (
         <div className="brain-content">

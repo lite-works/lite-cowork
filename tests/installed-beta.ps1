@@ -27,7 +27,7 @@ if ($Cleanup) {
     if ([IO.Path]::GetFullPath([string]$owned.Install).TrimEnd('\') -ne $expectedInstall -or
         [IO.Path]::GetFullPath([string]$owned.Data).TrimEnd('\') -ne $expectedData -or
         [string]$owned.Registration -ne $appRegistration -or
-        [string]$owned.Group -notmatch '^lile-installed-beta-[0-9a-f]{32}$') { throw 'Ownership marker does not match this SessionDir and application registration.' }
+        [string]$owned.Group -notmatch '^Lite-Cowork-installed-beta-[0-9a-f]{32}$') { throw 'Ownership marker does not match this SessionDir and application registration.' }
     if (-not (Test-Path -LiteralPath $appRegistration)) { throw 'The per-user app registration is absent; refusing cleanup because this helper cannot verify ownership.' }
     $registeredLocation = [string](Get-ItemProperty -LiteralPath $appRegistration -Name InstallLocation -ErrorAction SilentlyContinue).InstallLocation
     if ([IO.Path]::GetFullPath($registeredLocation).TrimEnd('\') -ne $expectedInstall) { throw 'Registered install location does not match the owned isolated path.' }
@@ -39,7 +39,7 @@ if ($Cleanup) {
     if (Test-Path -LiteralPath $appRegistration) { throw 'Uninstall left the app registration; session retained.' }
     $groupPath = Join-Path $programs ([string]$owned.Group)
     if (Test-Path -LiteralPath $groupPath) { throw 'Uninstall left the Start Menu group behind.' }
-    $desktopShortcut = Join-Path $desktop 'lile.lnk'
+    $desktopShortcut = Join-Path $desktop 'Lite Cowork.lnk'
     if ($owned.DesktopHash) {
         if (-not (Test-Path -LiteralPath $desktopShortcut) -or (Get-FileHash -LiteralPath $desktopShortcut -Algorithm SHA256).Hash -ne [string]$owned.DesktopHash) { throw 'The existing desktop shortcut changed; session retained.' }
     } elseif (Test-Path -LiteralPath $desktopShortcut) { throw 'An unexpected desktop shortcut remains; session retained.' }
@@ -52,17 +52,17 @@ if ($Cleanup) {
 
 if (Test-Path -LiteralPath $markerPath) { throw 'SessionDir already belongs to an installed-beta session.' }
 if (@(Get-ChildItem -LiteralPath $session -Force).Count -ne 0) { throw 'SessionDir must be empty before installation.' }
-if (Test-Path -LiteralPath $appRegistration) { throw 'A per-user lile install is already registered; refusing to change it.' }
+if (Test-Path -LiteralPath $appRegistration) { throw 'A per-user Lite Cowork install is already registered; refusing to change it.' }
 $setup = (Resolve-Path -LiteralPath $SetupPath -ErrorAction Stop).Path
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $stage = Join-Path $repo 'build'
 if (-not (Test-Path -LiteralPath (Join-Path $stage 'lile.exe'))) { throw 'Staged build/lile.exe is missing.' }
 $install = Join-Path $session 'install'
 $data = Join-Path $session 'data'
-$group = 'lile-installed-beta-' + [guid]::NewGuid().ToString('N')
+$group = 'Lite-Cowork-installed-beta-' + [guid]::NewGuid().ToString('N')
 $envDataBefore = $env:LILE_DATA_DIR
 $envPortBefore = $env:LILE_PORT
-$desktopShortcut = Join-Path $desktop 'lile.lnk'
+$desktopShortcut = Join-Path $desktop 'Lite Cowork.lnk'
 $desktopBefore = if (Test-Path -LiteralPath $desktopShortcut) { (Get-FileHash -LiteralPath $desktopShortcut -Algorithm SHA256).Hash } else { $null }
 New-Item -ItemType Directory -Path $install,$data | Out-Null
 $ownership = [ordered]@{ Install=$install; Data=$data; Group=$group; Registration=$appRegistration; DesktopHash=$desktopBefore }
@@ -111,8 +111,9 @@ try {
     foreach ($relative in @('runtime\lile-worker.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "Shared runtime file missing: $relative" }
     }
-    $shortcutPath = Join-Path (Join-Path $programs $group) 'lile.lnk'
+    $shortcutPath = Join-Path (Join-Path $programs $group) 'Lite Cowork.lnk'
     if (-not (Test-Path -LiteralPath $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
+    if (Test-Path -LiteralPath (Join-Path (Join-Path $programs $group) 'lile.lnk')) { throw 'The legacy Start Menu shortcut was not migrated or duplicates the new shortcut.' }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
     $launcher = Join-Path $install 'lile-launcher.exe'
     if ($shortcut.TargetPath -ne $launcher) { throw 'Start Menu shortcut does not target the installed launcher.' }

@@ -17,7 +17,7 @@ The target machine still needs the Microsoft Edge WebView2 Evergreen Runtime.
 
 Supported launch modes:
 
-- `lile-browser.exe --app <URL>` opens the local Lile app. The app URL must be
+- `lile-browser.exe --app <URL>` opens the local Lite Cowork app. The app URL must be
   HTTP(S) on a loopback host.
 - `lile-browser.exe --browse <URL>` opens an external HTTP(S) page. It rejects
   loopback addresses and non-HTTP(S) schemes.

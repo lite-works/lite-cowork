@@ -24,6 +24,8 @@ import {
   ChevronDown,
   ChevronRight,
   Command,
+  ClipboardList,
+  RefreshCw,
   FileText,
   Folder,
   FolderOpen,
@@ -49,6 +51,7 @@ import {
 } from "lucide-react";
 import { api, type MiniApp } from "./api";
 import type { OrderReport } from "./word";
+import SalesReport from "./SalesReport";
 import "./start.css";
 import type { AppState, EventItem, Task } from "./types";
 const FileViewer = lazy(() =>
@@ -61,10 +64,10 @@ const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
-type MainPanel = "workspace" | "miniapps" | "brain";
+type MainPanel = "workspace" | "miniapps" | "brain" | "sales";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
-  ["done", "error", "cancelled", "applied"].includes(status);
+  ["done", "error", "cancelled", "applied", "rejected"].includes(status);
 
 const copy = {
   zh: {
@@ -76,7 +79,7 @@ const copy = {
     miniApps: "小程序",
     general: "常规",
     languageHint: "更改将立即生效",
-    backToWorkspace: "返回 Lile",
+    backToWorkspace: "返回 Lite Cowork",
     openBrowser: "打开浏览器",
     browserOpenFailed: "无法打开浏览器",
     expandPreview: "展开文件面板",
@@ -96,11 +99,11 @@ const copy = {
     skills: "技能",
     settings: "设置",
     online: "已连接",
-    title: "今天想完成什么？",
-    subtitle: "打开小程序、编辑本地文档，或交给 AI 处理任务。",
+    title: "今天想完成什么工作？",
+    subtitle: "从一个任务开始，或打开最近的本地文件。",
     placeholder: "描述你想完成的事情…",
-    workspace: "工作区",
-    select: "选择项目",
+    workspace: "工作文件夹",
+    select: "选择工作文件夹",
     engine: "代理",
     run: "开始任务",
     attach: "添加文件",
@@ -111,15 +114,15 @@ const copy = {
     current: "当前会话",
     events: "活动",
     artifacts: "文件",
-    ready: "随时可以开始",
-    setupRequired: "需要配置凭据",
     running: "正在工作",
     queued: "排队中",
     done: "已完成",
     error: "出错了",
     cancelled: "已停止",
     applied: "已应用",
+    rejected: "已拒绝",
     apply: "应用更改",
+    reject: "拒绝更改",
     stop: "停止",
     openFiles: "浏览文件",
     noFiles: "此项目还没有文件",
@@ -145,7 +148,6 @@ const copy = {
     dark: "深色",
     system: "跟随系统",
     connected: "本机工作区",
-    setupAction: "导入或检查凭据",
     importSkill: "导入技能",
     enabled: "启用",
     disabled: "停用",
@@ -160,13 +162,12 @@ const copy = {
     artifactsTitle: "输出文件",
     readOnly: "只读预览",
     theme: "主题",
-    startHere: "先选择一个项目，再告诉代理你想做什么。",
+    startHere: "先选择工作文件夹，再描述你想完成的工作…",
     command: "使用 / 选择技能，使用 @ 引用项目文件",
-    modelHint: "当前代理模型",
     toolDetails: "工具活动",
     toolWait: "正在等待代理启动…",
     newThread: "新会话",
-    signIn: "连接你的 Lile 工作区",
+    signIn: "连接 Lite Cowork 工作区",
     tokenHint: "输入本机访问令牌以继续。",
     token: "访问令牌",
     connect: "连接",
@@ -188,7 +189,7 @@ const copy = {
     miniApps: "Mini Apps",
     general: "General",
     languageHint: "Changes take effect immediately",
-    backToWorkspace: "Back to Lile",
+    backToWorkspace: "Back to Lite Cowork",
     openBrowser: "Open browser",
     browserOpenFailed: "Could not open browser",
     expandPreview: "Expand file panel",
@@ -210,11 +211,11 @@ const copy = {
     skills: "Skills",
     settings: "Settings",
     online: "Connected",
-    title: "What would you like to get done today?",
-    subtitle: "Open a mini app, work on local files, or delegate a task.",
+    title: "What would you like to do?",
+    subtitle: "Start with a task or open a recent local file.",
     placeholder: "Describe what you want to get done…",
-    workspace: "Workspace",
-    select: "Choose a project",
+    workspace: "Work folder",
+    select: "Choose a work folder",
     engine: "Agent",
     run: "Start task",
     attach: "Attach file",
@@ -225,15 +226,15 @@ const copy = {
     current: "Current thread",
     events: "Activity",
     artifacts: "Files",
-    ready: "Ready when you are",
-    setupRequired: "Setup required",
     running: "Working",
     queued: "Queued",
     done: "Completed",
     error: "Something went wrong",
     cancelled: "Stopped",
     applied: "Applied",
+    rejected: "Rejected",
     apply: "Apply changes",
+    reject: "Reject changes",
     stop: "Stop",
     openFiles: "Browse files",
     noFiles: "No files in this project yet",
@@ -261,7 +262,6 @@ const copy = {
     dark: "Dark",
     system: "System",
     connected: "Local workspace",
-    setupAction: "Credentials",
     importSkill: "Import skill",
     enabled: "Enabled",
     disabled: "Disabled",
@@ -276,13 +276,12 @@ const copy = {
     artifactsTitle: "Output files",
     readOnly: "Read-only preview",
     theme: "Theme",
-    startHere: "Choose a project, then tell the agent what you need.",
+    startHere: "Choose a work folder, then describe what you need…",
     command: "Use / for a skill or @ to reference a project file",
-    modelHint: "Agent model",
     toolDetails: "Tool activity",
     toolWait: "Waiting for the agent to start…",
     newThread: "New thread",
-    signIn: "Connect to your Lile workspace",
+    signIn: "Connect to your Lite Cowork workspace",
     tokenHint: "Enter your local access token to continue.",
     token: "Access token",
     connect: "Connect",
@@ -296,7 +295,8 @@ const copy = {
     user: "You",
   },
 };
-function taskLabel(task: Task) {
+function taskLabel(task: Task, lang: Lang) {
+  if (task.report) return (lang === "zh" ? "销售周报 · " : "Sales report · ") + task.report.sourcePath;
   return (
     task.prompt.trim().replace(/\s+/g, " ").slice(0, 54) ||
     (task.engine === "claude" ? "Claude thread" : "Codex thread")
@@ -376,6 +376,7 @@ function App() {
   const [destination, setDestination] = useState("");
   const [template, setTemplate] = useState<"blank" | "memo">("blank");
   const [report, setReport] = useState<OrderReport | null>(null);
+  const [repeatReportId, setRepeatReportId] = useState("");
   const [creatingDocument, setCreatingDocument] = useState(false);
   const [documentError, setDocumentError] = useState("");
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
@@ -491,7 +492,7 @@ function App() {
     api
       .files(
         workspace,
-        current && ["done", "applied"].includes(current.status)
+        current && ["done", "applied", "rejected"].includes(current.status)
           ? current.id
           : undefined,
       )
@@ -521,7 +522,7 @@ function App() {
         });
         if (
           item.type === "status" &&
-          ["done", "error", "cancelled", "applied"].includes(item.text)
+          ["done", "error", "cancelled", "applied", "rejected"].includes(item.text)
         ) {
           source.close();
           void loadState();
@@ -542,7 +543,7 @@ function App() {
   useEffect(() => {
     localStorage.setItem("lile-lang", lang);
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
-    document.title = lang === "zh" ? "lile · 工作区" : "lile · Workspace";
+    document.title = lang === "zh" ? "Lite Cowork · 工作区" : "Lite Cowork · Workspace";
   }, [lang]);
   useEffect(() => {
     localStorage.setItem("lile-engine", engine);
@@ -562,7 +563,7 @@ function App() {
         engine,
         prompt: prompt.trim(),
         skill: skill || undefined,
-        parent: current?.workspace === workspace ? current.id : undefined,
+        parent: current?.workspace === workspace && current.engine === engine && current.status !== "rejected" ? current.id : undefined,
       });
       setPrompt("");
       setSkill("");
@@ -820,34 +821,45 @@ function App() {
     return () => window.removeEventListener("keydown", shortcut);
   }, [miniApp]);
   const activateTask = (task: Task) => {
+    if (task.report?.kind === "sales") {
+      setWorkspace(task.workspace);
+      setSelected(null);
+      setRepeatReportId(task.status === "applied" ? task.id : "");
+      setActivePanel("sales");
+      setSidebarOpen(false);
+      return;
+    }
     setActivePanel("workspace");
     setSelected(task.id);
     setWorkspace(task.workspace);
-    setEngine(task.engine);
+    if (task.engine !== "local") setEngine(task.engine);
     setFile("");
     setWorkspaceFile(false);
     setDrawer(false);
     setSidebarOpen(false);
   };
   const tasks = state?.tasks || [];
+  const latestSavedSales = tasks
+    .filter((task) => task.workspace === workspace && task.report?.kind === "sales" && task.status === "applied")
+    .sort((a, b) => b.created.localeCompare(a.created))[0];
   const searchResults = useMemo(() => {
     const q = search.toLowerCase();
     return {
       tasks: tasks
         .filter(
           (t) =>
-            taskLabel(t).toLowerCase().includes(q) ||
+            taskLabel(t, lang).toLowerCase().includes(q) ||
             t.prompt.toLowerCase().includes(q),
         )
         .slice(0, 8),
       files: files.filter((f) => f.toLowerCase().includes(q)).slice(0, 8),
     };
-  }, [search, tasks, files]);
+  }, [search, tasks, files, lang]);
 
   if (loading)
     return (
       <div className="boot-screen">
-        <img className="brand-mark" src="/favicon.svg?v=2" alt="lile" />
+        <img className="brand-mark" src="/favicon.svg?v=2" alt="Lite Cowork" />
         <span>{c.loading}</span>
       </div>
     );
@@ -855,7 +867,7 @@ function App() {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <img className="brand-mark" src="/favicon.svg?v=2" alt="lile" />
+          <img className="brand-mark" src="/favicon.svg?v=2" alt="Lite Cowork" />
           <h1>{c.signIn}</h1>
           <p>{localizeError(authError) || c.tokenHint}</p>
           <form
@@ -913,8 +925,7 @@ function App() {
         <div className="sidebar-head">
           <div className="brand-lockup">
             <img className="brand-mark" src="/favicon.svg?v=2" alt="" />
-            <span>lile</span>
-            <small>cowork</small>
+            <span>Lite Cowork</span>
           </div>
           <button
             className="icon-button mobile-only"
@@ -924,12 +935,13 @@ function App() {
             <X size={17} />
           </button>
         </div>
-        <button className="new-task-button" onClick={createThread}>
+        <button className="new-task-button" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
           <MessageSquarePlus size={16} />
           <span>{c.new}</span>
           <kbd>Ctrl K</kbd>
         </button>
         <button
+          title={lang === "zh" ? "搜索任务与文件（Ctrl /）" : "Search tasks and files (Ctrl /)"}
           className="nav-row"
           onClick={() => {
             setSearch("");
@@ -997,7 +1009,7 @@ function App() {
               title={task.prompt}
             >
               <span className={`task-status ${task.status}`} />
-              <span>{taskLabel(task)}</span>
+              <span>{taskLabel(task, lang)}</span>
             </button>
           ))}
           {!tasks.length && <div className="empty-recent">{c.emptyTasks}</div>}
@@ -1006,28 +1018,8 @@ function App() {
           <div className="connection">
             <span className="connection-dot" />
             <span>{c.online}</span>
-            <span className="connection-detail">
-              {state.docker ? "Docker" : lang === "zh" ? "本机" : "Local"}
-            </span>
+            <span className="connection-detail">{lang === "zh" ? "本机" : "Local"}</span>
           </div>
-          <button
-            className={`nav-row ${activePanel === "brain" ? "active" : ""}`}
-            onClick={() => {
-              setActivePanel("brain");
-              setDrawer(false);
-              setSidebarOpen(false);
-            }}
-          >
-            <Brain size={16} />
-            {c.brain}
-          </button>
-          <button className="nav-row" onClick={() => setModal("skills")}>
-            <Sparkles size={16} />
-            {c.skills}
-            <span className="count-chip">
-              {state.skills.filter((s) => s.enabled).length}
-            </span>
-          </button>
           <button className="nav-row" onClick={() => setModal("settings")}>
             <Settings2 size={16} />
             {c.settings}
@@ -1067,6 +1059,8 @@ function App() {
             <span>
               {activePanel === "miniapps"
                 ? miniApp?.name[lang] || miniApp?.name.en || c.miniApps
+                : activePanel === "sales"
+                  ? (lang === "zh" ? "销售周报" : "Sales report")
                 : activePanel === "brain"
                   ? c.brain
                   : state.workspaces.find((w) => w.id === workspace)?.name ||
@@ -1075,14 +1069,11 @@ function App() {
             {activePanel === "workspace" && current && (
               <>
                 <ChevronRight size={13} />
-                <span className="crumb-current">{taskLabel(current)}</span>
+                <span className="crumb-current">{taskLabel(current, lang)}</span>
               </>
             )}
           </div>
           <div className="top-actions">
-            <span className="top-ready">
-              <i /> {state.ready ? c.ready : c.setupRequired}
-            </span>
             <button
               className="icon-button"
               title={c.openFiles}
@@ -1095,7 +1086,7 @@ function App() {
                           workspace,
                           current &&
                             (current.status === "done" ||
-                              current.status === "applied")
+                              current.status === "applied" || current.status === "rejected")
                             ? current.id
                             : undefined,
                         )
@@ -1166,6 +1157,16 @@ function App() {
               onBack={() => setActivePanel(originPanel.current)} onExit={exitMiniApp}
               onLanguage={() => setLang(lang === "zh" ? "en" : "zh")}
               onSettings={() => setModal("settings")} onDocument={openDocument} onReport={openReport} />
+          ) : activePanel === "sales" ? (
+            <SalesReport
+              lang={lang}
+              workspaces={state.workspaces}
+              tasks={tasks}
+              initialWorkspace={repeatReportId ? undefined : workspace}
+              repeatTaskId={repeatReportId || undefined}
+              onCreated={() => { void loadState(); }}
+              onAddWorkspace={addWorkspace}
+            />
           ) : activePanel === "brain" ? (
             <Suspense
               fallback={<div className="viewer-loading">{c.loading}</div>}
@@ -1180,52 +1181,16 @@ function App() {
             <div className="home-view">
               <div className="hero">
                 <div className="hero-mark">
-                  <Sparkles size={18} />
+                  <img className="brand-mark" src="/favicon.svg?v=2" alt="" />
                 </div>
                 <h1>{c.title}</h1>
                 <p>{c.subtitle}</p>
               </div>
-              <div className="start-actions">
-                <button data-testid="open-miniapps" onClick={openLibrary}>
-                  <LayoutGrid size={21} />
-                  <b>{c.miniApps}</b>
-                  <small>{lang === "zh" ? "安装和打开小程序" : "Install and open apps"}</small>
-                </button>
-                <button data-testid="open-documents" onClick={async () => {
-                  if (!workspace && !(await addWorkspace())) return;
-                  setFile("");
-                  setDrawer(true);
-                }}>
-                  <FolderOpen size={21} />
-                  <b>{lang === "zh" ? "打开文档" : "Open documents"}</b>
-                  <small>{lang === "zh" ? "无需联网即可编辑文件" : "Edit files offline"}</small>
-                </button>
-                <button data-testid="ask-ai" onClick={() => {
-                  if (!state.ready) {
-                    setModal("settings");
-                    setKeyImportOpen(true);
-                  } else input.current?.focus();
-                }}>
-                  <Sparkles size={21} />
-                  <b>{lang === "zh" ? "询问 AI" : "Ask AI"}</b>
-                  <small>{!state.ready ? c.setupAction : state.docker ? "Claude Code · Codex" :
-                    lang === "zh" ? "请先启动 Docker Desktop" : "Start Docker Desktop first"}</small>
-                </button>
-              </div>
-              {recentDocuments.length > 0 && (
-                <div className="start-recents">
-                  <span>{lang === "zh" ? "最近打开" : "Recent files"}</span>
-                  {recentDocuments.map((path) => <button key={path} title={path}
-                    onClick={() => showFile(path)}>{path}</button>)}
-                </div>
-              )}
               <Composer
                 c={c}
                 workspace={workspace}
                 workspaces={state.workspaces}
                 onWorkspace={changeWorkspace}
-                engine={engine}
-                onEngine={setEngine}
                 prompt={prompt}
                 setPrompt={handleType}
                 onSubmit={submit}
@@ -1241,24 +1206,32 @@ function App() {
                 setSuggestions={setSuggestions}
                 onAddWorkspace={addWorkspace}
               />
-              <div className="home-footnote">
-                <span><ShieldCheck size={13} />
-                  {lang === "zh" ? "本地文档无需联网。AI 任务需要凭据和 Docker Desktop。" :
-                    "Documents work offline. AI tasks need credentials and Docker Desktop."}
-                </span>
-              </div>
-              {!state.ready && (
-                <button
-                  className="setup-shortcut"
-                  onClick={() => {
-                    setModal("settings");
-                    setKeyImportOpen(true);
-                  }}
-                >
-                  <ShieldCheck size={14} />
-                  {c.setupAction}
-                  <ArrowUpRight size={13} />
+              <div className="home-quick-actions">
+                <button data-testid="open-documents" className="quick-open-files" onClick={async () => {
+                  if (!workspace && !(await addWorkspace())) return;
+                  setFile("");
+                  setDrawer(true);
+                }}>
+                  <FolderOpen size={15} />{lang === "zh" ? "浏览文件" : "Browse files"}
                 </button>
+                <button data-testid="sales-report-action" className="sales-report-action" onClick={() => { setRepeatReportId(""); setActivePanel("sales"); }}>
+                  <ClipboardList size={15} />{lang === "zh" ? "销售周报" : "Sales report"}
+                </button>
+                {latestSavedSales?.report && <button data-testid="sales-repeat-home" className="sales-repeat-home" onClick={() => {
+                  setRepeatReportId(latestSavedSales.id);
+                  setActivePanel("sales");
+                }}><RefreshCw size={14} />{lang === "zh" ? "再做一次" : "Do it again"}<small>{latestSavedSales.report.outputPath}</small></button>}
+              </div>
+              <div className="home-safety-note" data-testid="review-safety-note">
+                <ShieldCheck size={13} />
+                {lang === "zh" ? "本地文件离线可用 · 代理更改会按权限设置等待审核" : "Local files work offline · Agent changes follow your review settings"}
+              </div>
+              {recentDocuments.length > 0 && (
+                <div className="start-recents">
+                  <span>{lang === "zh" ? "最近打开" : "Recent files"}</span>
+                  {recentDocuments.map((path) => <button key={path} title={path}
+                    onClick={() => showFile(path)}>{path}</button>)}
+                </div>
               )}
             </div>
           ) : (
@@ -1380,23 +1353,42 @@ function App() {
                           </button>
                         ))}
                       </div>
-                      <button
-                        className="apply-button"
-                        disabled={current.status === "applied"}
-                        onClick={async () => {
-                          try {
-                            await api.apply(current.id);
-                            await loadState();
-                          } catch (e) {
-                            setError(
-                              e instanceof Error ? e.message : "Apply failed",
-                            );
-                          }
-                        }}
-                      >
-                        <Check size={14} />
-                        {current.status === "applied" ? c.applied : c.apply}
-                      </button>
+                      {current.status === "done" ? (
+                        <div className="review-actions">
+                          <button
+                            className="apply-button"
+                            data-testid="apply-changes"
+                            onClick={async () => {
+                              try {
+                                await api.apply(current.id);
+                                await loadState();
+                              } catch (e) {
+                                setError(e instanceof Error ? e.message : "Apply failed");
+                              }
+                            }}
+                          >
+                            <Check size={14} />{c.apply}
+                          </button>
+                          <button
+                            className="reject-button"
+                            data-testid="reject-changes"
+                            onClick={async () => {
+                              try {
+                                await api.reject(current.id);
+                                await loadState();
+                              } catch (e) {
+                                setError(e instanceof Error ? e.message : "Reject failed");
+                              }
+                            }}
+                          >
+                            <X size={14} />{c.reject}
+                          </button>
+                        </div>
+                      ) : current.status === "applied" ? (
+                        <span className="review-result"><Check size={14} />{c.applied}</span>
+                      ) : current.status === "rejected" ? (
+                        <span className="review-result rejected"><X size={14} />{c.rejected}</span>
+                      ) : null}
                     </div>
                   )}
                 </div>
@@ -1408,8 +1400,6 @@ function App() {
                   workspace={workspace}
                   workspaces={state.workspaces}
                   onWorkspace={changeWorkspace}
-                  engine={engine}
-                  onEngine={setEngine}
                   prompt={prompt}
                   setPrompt={handleType}
                   onSubmit={submit}
@@ -1533,7 +1523,7 @@ function App() {
                 showFile(
                   path,
                   !!current &&
-                    (current.status === "done" || current.status === "applied"),
+                    (current.status === "done" || current.status === "applied" || current.status === "rejected"),
                 )
               }
             >
@@ -1559,7 +1549,7 @@ function App() {
                   task={
                     !workspaceFile &&
                     current &&
-                    (current.status === "done" || current.status === "applied")
+                    (current.status === "done" || current.status === "applied" || current.status === "rejected")
                       ? current.id
                       : undefined
                   }
@@ -1624,7 +1614,7 @@ function App() {
                     }}
                   >
                     <History size={15} />
-                    <span>{taskLabel(t)}</span>
+                    <span>{taskLabel(t, lang)}</span>
                     <small>{new Date(t.created).toLocaleDateString(lang === "zh" ? "zh-CN" : "en-US")}</small>
                   </button>
                 ))}
@@ -1642,7 +1632,7 @@ function App() {
                         f,
                         !!current &&
                           (current.status === "done" ||
-                            current.status === "applied"),
+                            current.status === "applied" || current.status === "rejected"),
                       );
                       setModal(null);
                     }}
@@ -1775,6 +1765,22 @@ function App() {
                 {c.dark}
               </button>
             </div>
+          </div>
+          <div className="settings-group">
+            <div className="settings-label"><span>{lang === "zh" ? "代理引擎" : "Agent engine"}</span></div>
+            <div className="segmented" role="group" aria-label={lang === "zh" ? "代理引擎" : "Agent engine"}>
+              <button data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>
+              <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>
+            </div>
+          </div>
+          <div className="settings-group settings-tools">
+            <div className="settings-label"><span>{lang === "zh" ? "工作区工具" : "Workspace tools"}</span></div>
+            <button className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
+              <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
+            </button>
+            <button className="secondary-button" data-testid="manage-memory" onClick={() => { setModal(null); setActivePanel("brain"); }}>
+              <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
+            </button>
           </div>
           <div className="settings-group access-mode-group">
             <div className="settings-label">
@@ -1963,8 +1969,6 @@ function Composer({
   workspace,
   workspaces,
   onWorkspace,
-  engine,
-  onEngine,
   prompt,
   setPrompt,
   onSubmit,
@@ -1985,8 +1989,6 @@ function Composer({
   workspace: string;
   workspaces: AppState["workspaces"];
   onWorkspace: (id: string) => void;
-  engine: "claude" | "codex";
-  onEngine: (e: "claude" | "codex") => void;
   prompt: string;
   setPrompt: (s: string) => void;
   onSubmit: () => void;
@@ -2060,42 +2062,19 @@ function Composer({
       </div>
       <div className="composer-toolbar">
         <div className="composer-left">
-          <select
-            className="workspace-select"
-            value={workspace}
-            onChange={(e) => onWorkspace(e.target.value)}
-            aria-label={c.workspace}
-          >
-            <option value="">{c.select}</option>
-            {workspaces.map((w) => (
-              <option value={w.id} key={w.id}>
-                {w.name}
-              </option>
-            ))}
-          </select>
-          <span className="toolbar-divider" />
-          <div className="engine-picker">
-            <button
-              onClick={() => onEngine(engine === "claude" ? "codex" : "claude")}
+          {workspaces.length > 0 && <>
+            <select
+              className="workspace-select"
+              value={workspace}
+              onChange={(e) => onWorkspace(e.target.value)}
+              aria-label={c.workspace}
             >
-              <span className={`engine-mini ${engine}`}>
-                {engine === "claude" ? "C" : <Command size={11} />}
-              </span>
-              {engine === "claude" ? "Claude Code" : "Codex"}
-              <ChevronDown size={13} />
-            </button>
-            <div className="engine-menu">
-              <button onClick={() => onEngine("claude")}>
-                <span className="engine-mini claude">C</span>Claude Code
-              </button>
-              <button onClick={() => onEngine("codex")}>
-                <span className="engine-mini codex">
-                  <Command size={11} />
-                </span>
-                Codex
-              </button>
-            </div>
-          </div>
+              <option value="">{c.select}</option>
+              {workspaces.map((w) => (
+                <option value={w.id} key={w.id}>{w.name}</option>
+              ))}
+            </select>
+          </>}
         </div>
         <div className="composer-right">
           <button

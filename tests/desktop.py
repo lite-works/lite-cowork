@@ -131,35 +131,62 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
             page.locator(".lang-button").click()
             page.locator(".hero h1", has_text="What would you like").wait_for(timeout=5_000)
         page.locator(".project-list").get_by_text("desktop-fixtures", exact=True).wait_for()
-        page.screenshot(path=str(output / "home-light.png"), full_page=True)
-        results["home"] = "visible with synthetic workspace"
+        page.screenshot(path=str(output / "home-empty-light-en-large.png"), full_page=True)
+        # The simplified home has one compact document entry and no repeated
+        # destination cards. Capture its supported language and viewport variants.
+        assert page.get_by_test_id("open-documents").count() == 1
+        assert page.get_by_test_id("sales-report-action").count() == 1
+        page.get_by_test_id("open-documents").click()
+        assert_visible(page, ".artifact-drawer", "offline document entry")
+        page.screenshot(path=str(output / "offline-documents-empty.png"), full_page=True)
+        page.locator(".artifact-drawer button[aria-label='Close']").click()
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=str(output / "home-empty-light-en-small.png"), full_page=True)
+        page.locator(".lang-button").click()
+        page.get_by_role("heading", name="今天想完成什么工作？").wait_for(timeout=5_000)
+        page.screenshot(path=str(output / "home-empty-light-zh-small.png"), full_page=True)
+        page.set_viewport_size({"width": 1440, "height": 1000})
+        page.screenshot(path=str(output / "home-empty-light-zh-large.png"), full_page=True)
+        page.locator(".lang-button").click()
+        results["home"] = "empty simplified home has one offline document entry; English and Chinese at small and large viewports"
 
         # Exercise the settings surface and verify the theme controls update CSS.
         page.locator(".top-actions button[title='Settings']").click()
         page.get_by_role("heading", name="Workspace settings").wait_for()
-        page.get_by_text("Ask your administrator to configure the AI service.").wait_for()
+        page.get_by_test_id("engine-claude").wait_for()
+        page.get_by_test_id("manage-skills").wait_for()
+        page.get_by_test_id("manage-memory").wait_for()
         page.get_by_role("button", name="Dark").click()
         dark_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         page.screenshot(path=str(output / "settings-dark.png"), full_page=True)
+        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
+        page.screenshot(path=str(output / "home-empty-dark-en-large.png"), full_page=True)
+        page.locator(".top-actions button[title='Settings']").click()
         page.get_by_role("button", name="Light").click()
         light_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         results["themes"] = {"dark": dark_background, "light": light_background}
         assert dark_background and light_background and dark_background != light_background, (
             f"theme controls did not change --bg (dark={dark_background!r}, light={light_background!r})"
         )
+        page.get_by_test_id("manage-memory").click()
+        assert_visible(page, ".brain-panel", "Second Brain entry from settings")
+        page.screenshot(path=str(output / "settings-memory.png"), full_page=True)
+        page.locator(".brain-back").click()
+
+        # Engine choice now lives in settings; verify it updates there without
+        # submitting a task or invoking an engine.
+        page.locator(".top-actions button[title='Settings']").click()
+        codex = page.get_by_test_id("engine-codex")
+        codex.wait_for(state="visible")
+        page.screenshot(path=str(output / "settings-engine.png"), full_page=True)
+        codex.click()
+        assert codex.get_attribute("aria-pressed") == "true"
+        results["engine_picker"] = "Claude Code and Codex options visible in settings; Codex selection updated"
         page.locator(".modal-card .modal-head button[aria-label='Close']").click()
 
-        # Inspect the engine picker without submitting a task or invoking an engine.
-        engine = page.locator(".engine-picker")
-        engine.hover()
-        page.get_by_role("button", name="Codex", exact=True).last.wait_for(state="visible")
-        page.screenshot(path=str(output / "engine-picker.png"), full_page=True)
-        page.get_by_role("button", name="Codex", exact=True).last.click()
-        page.get_by_role("button", name="Codex", exact=True).first.wait_for()
-        results["engine_picker"] = "Claude Code and Codex options visible; Codex selection updated"
-
         # Open the skills manager and confirm the embedded built-ins are visible.
-        page.locator(".sidebar-footer .nav-row").filter(has_text="Skills").click()
+        page.locator(".top-actions button[title='Settings']").click()
+        page.get_by_test_id("manage-skills").click()
         page.get_by_role("heading", name="Skills").wait_for()
         skill_names = page.locator(".skill-info b").all_text_contents()
         assert skill_names, "skills manager opened without any built-in skills"
@@ -168,7 +195,7 @@ def run_ui(base_url: str, ephemeral_token: str, output: Path) -> dict[str, objec
         page.locator(".modal-card .modal-head button[aria-label='Close']").click()
 
         # Browse the four generated formats through the actual artifact drawer.
-        page.get_by_role("button", name="Browse files").click()
+        page.locator(".top-actions button[title='Browse files']").click()
         page.get_by_role("button", name="sales.csv", exact=True).wait_for()
 
         def check_csv() -> dict[str, object]:

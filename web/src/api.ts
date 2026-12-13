@@ -66,6 +66,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  createSalesReport: (input: { id: string; workspace: string; path: string; previousTaskId?: string }) =>
+    request<Task>("/api/reports/sales", {
+      method: "POST",
+      body: JSON.stringify(input),
+    }),
   cancel: (id: string) =>
     request<Task>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
@@ -73,6 +78,11 @@ export const api = {
     }),
   apply: (id: string) =>
     request<Task>(`/api/tasks/${encodeURIComponent(id)}/apply`, {
+      method: "POST",
+      body: "{}",
+    }),
+  reject: (id: string) =>
+    request<Task>(`/api/tasks/${encodeURIComponent(id)}/reject`, {
       method: "POST",
       body: "{}",
     }),
