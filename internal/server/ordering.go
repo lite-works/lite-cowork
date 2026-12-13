@@ -30,6 +30,7 @@ import (
 // The optional ordering process runs on loopback. Only the authenticated Go
 // endpoint knows its bearer. The child never receives the provider credential.
 type orderingHost struct {
+	runtime orderingRuntime
 	mu      sync.Mutex
 	proxy   *httputil.ReverseProxy
 	gateway *http.Server
@@ -106,11 +107,11 @@ func (o *orderingHost) start(ctx context.Context, dataDir, root string) (*httput
 	if _, err := os.Stat(filepath.Join(root, "service.mjs")); err != nil {
 		return nil, errors.New("Ordering is not installed")
 	}
-	node := filepath.Join(resources("runtime"), "node.exe")
-	worker := filepath.Join(resources("runtime"), "lile-worker.exe")
-	if !verifiedRuntime(node, nodeHash) {
-		return nil, errors.New("the pinned Node.js runtime is missing or invalid")
+	node, err := o.runtime.resolve(root)
+	if err != nil {
+		return nil, err
 	}
+	worker := filepath.Join(resources("runtime"), "lile-worker.exe")
 	if st, err := os.Stat(worker); err != nil || !st.Mode().IsRegular() {
 		return nil, errors.New("the bundled Lite Cowork worker is missing")
 	}
@@ -257,8 +258,34 @@ func orderingGateway(dir, token string) http.Handler {
 }
 
 const nodeHash = "ba4e6d110e8c1592a1ecd390f6b05f3da124b13871a5be62b341a07a853c6c32"
+const nodeLicenseHash = "ed34dd8e3f0a78dbaf00d0444ce8e285b015b765379c2e17880455f70370f8e9"
+
+type orderingRuntime struct {
+	legacyDir, nodeSHA, licenseSHA string
+}
+
+// A package with a runtime directory must stand on its own. Never fall
+// through from a damaged package to another executable or the user's PATH.
+func (rt orderingRuntime) resolve(root string) (string, error) {
+	dir := filepath.Join(root, "runtime")
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		dir = rt.legacyDir
+	}
+	info, err := os.Lstat(dir)
+	node := filepath.Join(dir, "node.exe")
+	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 ||
+		!verifiedRuntime(filepath.Join(dir, "NODE-LICENSE.txt"), rt.licenseSHA) ||
+		!verifiedRuntime(node, rt.nodeSHA) {
+		return "", errors.New("Ordering runtime is missing or invalid. Install the full signed Ordering.lileapp package")
+	}
+	return node, nil
+}
 
 func verifiedRuntime(path, expectedHash string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return false

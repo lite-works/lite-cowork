@@ -1,6 +1,6 @@
 # Installation, data, and troubleshooting
 
-This guide covers the **Lite Cowork 0.3.0 private beta for Windows 10 or 11, x64**. Setup is per-user under `%LOCALAPPDATA%\Programs\lile` and does not require administrator access. News Editor, Ordering, and Counter are separate signed mini app packages. Mini app code runs with host access and is not an untrusted-code sandbox; install only packages from publishers you trust.
+This guide covers the **Lite Cowork 0.3.1 private beta for Windows 10 or 11, x64**. Setup is per-user under `%LOCALAPPDATA%\Programs\lile` and does not require administrator access. News Editor, Ordering, and Counter are separate signed mini app packages. Mini app code runs with host access and is not an untrusted-code sandbox; install only packages from publishers you trust.
 
 For the short walkthrough, open [Quickstart (English)](Quickstart.en.html) or [快速上手（简体中文）](Quickstart.zh-CN.html).
 
@@ -8,7 +8,7 @@ For the short walkthrough, open [Quickstart (English)](Quickstart.en.html) or [�
 
 1. Obtain `Lite-Cowork-Setup.exe` and its `Lite-Cowork-Setup.exe.sha256` file from the beta distributor. Compare the hash with the installer; a matching hash checks file integrity but does not verify publisher identity.
 2. Run setup as your Windows user and accept the per-user install location. Open **Lite Cowork** from the Start menu.
-3. Open **Mini Apps** from the sidebar, choose **Choose package**, select the signed package from a publisher you trust, then choose **Install → Open**. The platform installer does not include mini apps.
+3. Open **Mini Apps** from the sidebar, choose **Choose package**, select the signed package from a publisher you trust, then choose **Install → Open**. A fresh platform installation starts with an empty mini app library.
 
 Use these package names:
 
@@ -34,7 +34,13 @@ Approve the current draft only after review. Approval is tied to the article and
 
 ## Ordering
 
-Ordering may require an encrypted setup packet from an administrator. Import it through **Settings** and use Ordering's connection check when requested. Connection and consent for report analysis are separate: report content is sent to the configured service only after you consent. AI requests can incur charges. Never include credentials, recovery materials, or customer and report data in support messages.
+**New install.** Install the full signed Ordering.lileapp from your distributor after installing Lite Cowork 0.3.1. You can transfer both files on local media. The package includes its own Node runtime and license. Import CSV reports, calculate recommendations, review draft decisions and reopen them offline. No system Node, model account or runtime download is required. Windows needs WebView2 to display the desktop. Optional OCR and forecasting workers have separate prerequisites.
+
+**Upgrading from 0.3.0.** Close Lite Cowork and run setup over the same installation. Do not uninstall first. On first launch the host checks the two known 0.3.0 Ordering builds against their original publisher signatures. A matching install with the original runtime and license receives a signed local update. It keeps the old runtime in place and leaves your order data alone. Newer or modified packages are never automatically replaced.
+
+**Repair.** If the runtime, license or app files are missing or modified, or the older build is unrecognized, install the full signed Ordering.lileapp from local media in Mini Apps. Keep a copy with your backup. Avoid copying executables from other systems. After uninstalling and reinstalling the host, the full package may be needed to restore the runtime.
+
+**AI analysis.** This optional feature needs an internet connection and an encrypted setup packet from an administrator. Import it through **Settings** and use Ordering's connection check when requested. Connection and consent for report analysis are separate: report content is sent to the configured service only after you consent. AI requests can incur charges. Never include credentials, recovery materials, or customer and report data in support messages.
 
 For a synthetic tour, use **Try sample reports**. The sample creates four dated synthetic CSV reports. Importing replaces the active report bundle and clears its previous drafts; validation failure preserves the current bundle. In the Riverbend sample, review product `100101`, change the suggested transfer of 4 cases to a purchase of 2 cases, and enter a reason. Review before exporting. Ordering creates drafts and does not submit supplier orders.
 
@@ -55,7 +61,7 @@ Before uninstalling or manually changing data, copy `%LOCALAPPDATA%\lile\data` a
 | News Editor shows no recent articles | Refresh its sources manually. Check each source's status and internet access; some publishers may be unavailable or publish no new items. |
 | A draft or article seems missing | Confirm the correct mini app is open. News Editor and Ordering keep independent data. Check the selected article and local search filters. |
 | AI generation is unavailable | Check the configured connection in **Settings**. Review the consent prompt for the current generation request. Never paste credentials into support messages. |
-| Ordering setup or connection fails | Ask the administrator for the current encrypted setup packet and follow the connection check. Do not include credentials in a support request. |
+| Ordering AI connection fails | Ask the administrator for the current encrypted setup packet and follow the connection check. Do not include credentials in a support request. |
 | An order export is missing or unexpected | Return to order review, inspect each line and its reason, then regenerate the draft. Lite Cowork does not place supplier orders. |
 | A document is not where expected | Check the workspace selected when saving. Use **Open documents** to browse and open it. Keep a separate backup of important originals. |
 
@@ -70,7 +76,7 @@ This is a private beta for Windows x64. Refreshing a source does not guarantee i
 For maintainers: use Windows x64, PowerShell 7.4+, Go 1.26.3+, and Node.js 22.12+. Locked frontend builds need network access.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.0
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.1
 ```
 
 The build writes `installer\dist\Lite-Cowork-Setup.exe` and signed mini app packages with SHA-256 files. Python 3 with its standard SQLite module is needed for the installer smoke check:

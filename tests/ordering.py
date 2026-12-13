@@ -236,8 +236,9 @@ def import_reports(api, fixture_dir):
 
 
 def assert_locked(state, phase):
-    if state.get("workspaceReady") is not False:
-        raise RuntimeError(f"ordering state was not locked {phase}")
+    """Keep the legacy helper name while checking that AI stays disconnected."""
+    if state.get("providerConnected") is not False or state.get("liveEnabled") is not False:
+        raise RuntimeError(f"AI provider was unexpectedly connected {phase}")
     if state.get("allowUploadedReports") is not False:
         raise RuntimeError(f"uploaded-report permission was not off {phase}")
 
@@ -284,7 +285,6 @@ def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
         isolated_home = temp / "home"
         data_dir.mkdir()
         isolated_home.mkdir()
-        shutil.copyfile(source_profile / "openrouter.dpapi", data_dir / "openrouter.dpapi")
         log_path = temp / "host.log"
         port = reserve_port()
         base_url = f"http://127.0.0.1:{port}"
@@ -296,18 +296,10 @@ def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
             api = browser_api(base_url, local_bearer)
             locked = api_json(api, "GET", "/api/ordering/state")
             assert_locked(locked, "before provider verification")
+            if locked.get("workspaceReady") is not True:
+                raise RuntimeError("local Ordering workspace was not ready before provider verification")
             if locked.get("dataset") is not None or locked.get("decisions") not in ({}, None):
-                raise RuntimeError("locked state exposed report data or saved decisions")
-
-            catalog = api_json(api, "POST", "/api/ordering/agent/provider/models", {})
-            models = catalog.get("models")
-            if not isinstance(models, list) or "@preset/auto" not in models:
-                raise RuntimeError("verified model catalog was unavailable")
-            connected = api_json(api, "POST", "/api/ordering/agent/provider", {
-                "provider": "badlands", "model": "@preset/auto",
-            })
-            if connected.get("workspaceReady") is not True:
-                raise RuntimeError("AI service selection did not unlock the ordering workspace")
+                raise RuntimeError("fresh offline state was not empty")
 
             state = api_json(api, "GET", "/api/ordering/state")
             if state.get("allowUploadedReports") is not False:
@@ -359,16 +351,26 @@ def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
             if exported.get("Review status") != "Human-reviewed draft; no supplier submission":
                 raise RuntimeError("export did not identify the result as a draft")
 
-            # The analysis request is deliberately made only to verify consent
-            # enforcement. It must be rejected before any provider completion.
-            status, raw, _ = api.call("POST", "/api/ordering/agent", {
+            # Before a provider exists, even consent changes and AI requests are
+            # rejected without contacting the configured provider.
+            analysis_request = {
                 "mode": "live", "store": EXPECTED_PARITY["store"], "settings": settings,
                 "list": "regular", "question": "Summarize the synthetic reorder.",
                 "threadId": None, "language": "en",
-            })
-            detail = raw.decode("utf-8", errors="replace").lower()
-            if status not in (400, 403, 422) or "data_approval_required" not in detail:
-                raise RuntimeError("agent analysis was not denied for missing upload consent")
+            }
+            for path in ("/api/ordering/agent", "/api/ordering/agent/", "/api/ordering/diagnostics", "/api/ordering/diagnostics/"):
+                payload = analysis_request if "/agent" in path else {
+                    "store": EXPECTED_PARITY["store"], "settings": settings,
+                    "list": "regular", "language": "en",
+                }
+                status, raw, _ = api.call("POST", path, payload)
+                if status != 403 or "ai_provider_required" not in raw.decode("utf-8", errors="replace").lower():
+                    raise RuntimeError(f"AI analysis route was not denied before provider verification: {path}")
+            for path in ("/api/ordering/agent/permissions", "/api/ordering/agent/permissions/"):
+                status, raw, _ = api.call("POST", path, {"allowUploadedReports": True})
+                if status != 403 or "ai_provider_required" not in raw.decode("utf-8", errors="replace").lower():
+                    raise RuntimeError(f"uploaded-report consent was enabled before provider verification: {path}")
+            assert_locked(api_json(api, "GET", "/api/ordering/state"), "after denied consent")
 
             api_json(api, "POST", "/api/stop", {})
             wait_stopped(process)
@@ -381,21 +383,37 @@ def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
             api = browser_api(base_url, local_bearer)
             after_restart = api_json(api, "GET", "/api/ordering/state")
             assert_locked(after_restart, "after process restart")
-            if after_restart.get("dataset") is not None or after_restart.get("decisions") not in ({}, None):
-                raise RuntimeError("restarted locked state exposed persisted reports or draft")
+            persisted_offline = (after_restart.get("decisions") or {}).get(suggestion["id"])
+            if not after_restart.get("dataset") or not persisted_offline or persisted_offline.get("action") != "buy" or persisted_offline.get("cases") != 2:
+                raise RuntimeError("offline report and draft did not reopen after process restart")
 
+            # Add the encrypted credential only after the no-credential local
+            # workflow and restart have succeeded. Connection remains an
+            # explicit verification request.
+            shutil.copyfile(source_profile / "openrouter.dpapi", data_dir / "openrouter.dpapi")
             catalog = api_json(api, "POST", "/api/ordering/agent/provider/models", {})
             if "@preset/auto" not in catalog.get("models", []):
                 raise RuntimeError("verified model catalog was unavailable after restart")
-            api_json(api, "POST", "/api/ordering/agent/provider", {
+            connected = api_json(api, "POST", "/api/ordering/agent/provider", {
                 "provider": "badlands", "model": "@preset/auto",
             })
+            if connected.get("providerConnected") is not True:
+                raise RuntimeError("AI provider was not marked connected after verification")
             reopened = api_json(api, "GET", "/api/ordering/state")
             persisted = (reopened.get("decisions") or {}).get(suggestion["id"])
             if not reopened.get("dataset") or not persisted or persisted.get("action") != "buy" or persisted.get("cases") != 2:
                 raise RuntimeError("saved report draft did not reopen after process restart")
             if reopened.get("allowUploadedReports") is not False:
                 raise RuntimeError("uploaded-report permission was not off after restart")
+            # Once connected, uploaded customer data still needs a separate
+            # explicit consent action before analysis can read it.
+            status, raw, _ = api.call("POST", "/api/ordering/agent", {
+                "mode": "live", "store": EXPECTED_PARITY["store"], "settings": settings,
+                "list": "regular", "question": "Summarize the synthetic reorder.",
+                "threadId": None, "language": "en",
+            })
+            if status not in (400, 403, 422) or "data_approval_required" not in raw.decode("utf-8", errors="replace").lower():
+                raise RuntimeError("agent analysis was not denied for missing upload consent")
             tools = []
             if analyze:
                 if fixture_dir != (UPSTREAM / "fixtures").resolve():
@@ -419,7 +437,7 @@ def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
                 "parity": "Riverbend SKU 100101: transfer 4 -> reviewed buy 2",
                 "draft_export": "human-reviewed draft; no supplier submission",
                 "consent": "agent request rejected; uploaded-report permission remained off",
-                "restart": "saved report and draft reopened after provider reconnect",
+                "restart": "saved report and draft reopened offline before provider reconnect",
                 "miniapp_restart": "signed Ordering package remained installed after process restart",
                 "provider_calls": "preset checks + synthetic analysis" if analyze else "preset checks only",
             }

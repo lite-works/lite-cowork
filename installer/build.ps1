@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.3.0',
+    [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.3.1',
     [string] $CompilerRoot = '',
     [string] $PublisherKeyPath = '',
     [switch] $UseExistingWebDist,
@@ -42,131 +42,8 @@ function Get-Iscc([string] $Root) {
     return $null
 }
 
-try {
-    if ($PlatformOnly -and $PackageOnly) { throw '-PlatformOnly and -PackageOnly cannot be used together.' }
-    if ($PackageOnly) {
-        $ordering = Join-Path $repo 'ordering'
-        $orderingDist = Join-Path $ordering 'dist'
-        $orderingBundle = Join-Path $ordering 'bundle'
-        if ($UseExistingWebDist) {
-            if (-not (Test-Path (Join-Path $orderingDist 'index.html'))) { throw '-UseExistingWebDist was requested, but ordering/dist/index.html is missing.' }
-            if (-not (Get-ChildItem -LiteralPath $orderingBundle -Filter '*.mjs' -File -ErrorAction SilentlyContinue)) { throw '-UseExistingWebDist was requested, but ordering/bundle has no .mjs files.' }
-        } else {
-            if (-not (Test-Path (Join-Path $ordering 'package-lock.json'))) { throw 'ordering/package-lock.json is missing; cannot perform reproducible npm ci.' }
-            Push-Location $ordering
-            try {
-                npm ci
-                if ($LASTEXITCODE -ne 0) { throw "npm ci failed in ordering with exit code $LASTEXITCODE." }
-                npm run build
-                if ($LASTEXITCODE -ne 0) { throw "npm run build failed in ordering with exit code $LASTEXITCODE." }
-            } finally { Pop-Location }
-        }
-        New-Item -ItemType Directory -Force -Path $build,$out | Out-Null
-        if (Test-Path $orderingStage) { Remove-Item -LiteralPath $orderingStage -Recurse -Force }
-        $orderingStageDist = Join-Path $orderingStage 'dist'
-        $orderingStageWorkers = Join-Path $orderingStage 'workers'
-        New-Item -ItemType Directory -Force -Path $orderingStageDist,$orderingStageWorkers | Out-Null
-        Copy-Item (Join-Path $orderingDist '*') $orderingStageDist -Recurse -Force
-        foreach ($name in @('service.mjs','pdf.worker.mjs')) {
-            Copy-Item -LiteralPath (Join-Path $orderingBundle $name) -Destination $orderingStage -Force
-        }
-        foreach ($name in @('Dockerfile','forecast.py','ocr.py','requirements.txt')) {
-            Copy-Item -LiteralPath (Join-Path $ordering "workers/$name") -Destination $orderingStageWorkers -Force
-        }
-        foreach ($required in @(
-            (Join-Path $orderingStage 'dist\index.html'),
-            (Join-Path $orderingStage 'service.mjs'),
-            (Join-Path $orderingStage 'pdf.worker.mjs'),
-            (Join-Path $orderingStage 'workers\Dockerfile'),
-            (Join-Path $orderingStage 'workers\ocr.py'),
-            (Join-Path $orderingStage 'workers\forecast.py'),
-            (Join-Path $orderingStage 'workers\requirements.txt')
-        )) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Staged Ordering file is missing: $required" } }
-        New-Item -ItemType Directory -Force -Path $out,(Split-Path -Parent $PublisherKeyPath) | Out-Null
-        Push-Location $repo
-        try {
-            $publicKey = (& go run ./cmd/lile-pack -key $PublisherKeyPath -public | Out-String).Trim()
-            if ($LASTEXITCODE -ne 0) { throw "Could not load/create the Ordering publisher key (exit $LASTEXITCODE)." }
-            if ($publicKey -notmatch '^[0-9a-f]{64}$') { throw 'lile-pack did not print a valid lowercase Ed25519 public key.' }
-            & go run ./cmd/lile-pack -key $PublisherKeyPath -root $orderingStage -manifest (Join-Path $repo 'ordering\manifest.json') -out $package
-            if ($LASTEXITCODE -ne 0) { throw "Ordering package creation failed with exit $LASTEXITCODE." }
-        } finally { Pop-Location }
-        if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Package command did not create $package." }
-        $packageHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $package).Hash
-        "$packageHash  $([IO.Path]::GetFileName($package))" | Set-Content -Encoding ascii ($package + '.sha256')
-        Write-Host "Packaged $package"
-        Write-Host "SHA256 $packageHash"
-        return
-    }
-    $iscc = Get-Iscc $CompilerRoot
-    if (-not $iscc) {
-        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
-        Invoke-WebRequest -Uri $downloadUrl -OutFile $download
-        $downloadHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $download).Hash
-        if ($downloadHash -ne $compilerSha256) { throw "Official Inno Setup checksum mismatch: expected $compilerSha256, got $downloadHash." }
-        $signature = Get-AuthenticodeSignature -FilePath $download
-        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Pyrsys B\.V\.') {
-            throw "Official Inno Setup signature verification failed (status: $($signature.Status), signer: $($signature.SignerCertificate.Subject))."
-        }
-        $compilerDir = Join-Path $tempRoot 'compiler'
-        $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS',"/DIR=$compilerDir")
-        $p = Start-Process -FilePath $download -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
-        if ($p.ExitCode -ne 0) { throw "Inno Setup bootstrapper failed with exit code $($p.ExitCode)." }
-        $iscc = Join-Path $compilerDir 'ISCC.exe'
-        if (-not (Test-Path $iscc)) { throw "Inno Setup $compilerVersion installed, but ISCC.exe was not found at $iscc." }
-        $temporaryCompiler = $true
-    }
-    $compilerReport = (& $iscc --version 2>&1 | Out-String)
-    if ($compilerReport.Trim() -ne $compilerVersion -and
-        $compilerReport -notmatch "Compiler engine version:\s+Inno Setup $([regex]::Escape($compilerVersion))\b") {
-        throw "ISCC must be Inno Setup $compilerVersion. Compiler reported:`n$compilerReport"
-    }
-
-    # Build the app UI on every host build. Ordering is an independently signed
-    # package and may be omitted from a lightweight host-only build.
-    $web = Join-Path $repo 'web'
-    $webDist = Join-Path $web 'dist'
-    $ordering = Join-Path $repo 'ordering'
-    $orderingDist = Join-Path $ordering 'dist'
-    $orderingBundle = Join-Path $ordering 'bundle'
-    if ($UseExistingWebDist) {
-        if (-not (Test-Path (Join-Path $webDist 'index.html'))) { throw '-UseExistingWebDist was requested, but web/dist/index.html is missing.' }
-        if (-not $PlatformOnly) {
-            if (-not (Test-Path (Join-Path $orderingDist 'index.html'))) { throw '-UseExistingWebDist was requested, but ordering/dist/index.html is missing.' }
-            if (-not (Get-ChildItem -LiteralPath $orderingBundle -Filter '*.mjs' -File -ErrorAction SilentlyContinue)) { throw '-UseExistingWebDist was requested, but ordering/bundle has no .mjs files.' }
-        }
-        Write-Host "Using existing frontend bundles at $webDist and $orderingDist"
-    } else {
-        if (-not (Test-Path (Join-Path $web 'package-lock.json'))) { throw 'web/package-lock.json is missing; cannot perform reproducible npm ci.' }
-        $projects = @(@{ Name = 'web'; Path = $web })
-        if (-not $PlatformOnly) {
-            if (-not (Test-Path (Join-Path $ordering 'package-lock.json'))) { throw 'ordering/package-lock.json is missing; cannot perform reproducible npm ci.' }
-            $projects += @{ Name = 'ordering'; Path = $ordering }
-        }
-        foreach ($project in $projects) {
-            Push-Location $project.Path
-            try {
-                npm ci
-                if ($LASTEXITCODE -ne 0) { throw "npm ci failed in $($project.Name) with exit code $LASTEXITCODE." }
-                npm run build
-                if ($LASTEXITCODE -ne 0) { throw "npm run build failed in $($project.Name) with exit code $LASTEXITCODE." }
-            } finally { Pop-Location }
-        }
-    }
-
-    New-Item -ItemType Directory -Force -Path $build,$out | Out-Null
-    # Stage shared runtime files separately from the optional Ordering package.
-    if (Test-Path $runtimeStage) { Remove-Item -LiteralPath $runtimeStage -Recurse -Force }
-    New-Item -ItemType Directory -Force -Path $runtimeStage | Out-Null
-    if (-not $PlatformOnly) {
-        if (Test-Path $orderingStage) { Remove-Item -LiteralPath $orderingStage -Recurse -Force }
-        $orderingStageDist = Join-Path $orderingStage 'dist'
-        $orderingStageWorkers = Join-Path $orderingStage 'workers'
-        New-Item -ItemType Directory -Force -Path $orderingStageDist,$orderingStageWorkers | Out-Null
-    }
-
-    # Node is shared host runtime; it is staged for all builds, including the
-    # host-only path, and is never copied into the signed Ordering package.
+function Add-OrderingRuntime {
+    $appRuntime = Join-Path $orderingStage 'runtime'
     $nodeVersion = '24.21.0'
     $nodeArchiveName = "node-v$nodeVersion-win-x64.zip"
     $nodeArchiveUrl = "https://nodejs.org/dist/v$nodeVersion/$nodeArchiveName"
@@ -194,18 +71,107 @@ try {
     }
     $actualNodeHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $nodeSource).Hash
     if ($actualNodeHash -ne $nodeExecutableSha256) { throw "Node.js executable SHA-256 mismatch: expected $nodeExecutableSha256, got $actualNodeHash." }
-    Copy-Item -LiteralPath $nodeSource -Destination (Join-Path $runtimeStage 'node.exe') -Force
-    Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $runtimeStage 'NODE-LICENSE.txt') -Force
-    if (-not $PlatformOnly) {
-        Copy-Item (Join-Path $orderingDist '*') $orderingStageDist -Recurse -Force
-        foreach ($name in @('service.mjs','pdf.worker.mjs')) {
-            Copy-Item -LiteralPath (Join-Path $orderingBundle $name) -Destination $orderingStage -Force
-        }
-        foreach ($name in @('Dockerfile','forecast.py','ocr.py','requirements.txt')) {
-            Copy-Item -LiteralPath (Join-Path $ordering "workers/$name") -Destination $orderingStageWorkers -Force
-        }
-        if (-not (Test-Path (Join-Path $orderingStageWorkers 'Dockerfile'))) { throw 'ordering/workers/Dockerfile is missing.' }
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $nodeLicense).Hash -ne 'ED34DD8E3F0A78DBAF00D0444CE8E285B015B765379C2E17880455F70370F8E9') {
+        throw "Pinned Node.js license SHA-256 mismatch."
     }
+    New-Item -ItemType Directory -Force -Path $appRuntime | Out-Null
+    Copy-Item -LiteralPath $nodeSource -Destination (Join-Path $appRuntime 'node.exe') -Force
+    Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $appRuntime 'NODE-LICENSE.txt') -Force
+}
+
+function Build-OrderingPackages {
+    $ordering = Join-Path $repo 'ordering'
+    $orderingDist = Join-Path $ordering 'dist'
+    $orderingBundle = Join-Path $ordering 'bundle'
+    if (Test-Path $orderingStage) { Remove-Item -LiteralPath $orderingStage -Recurse -Force }
+    $orderingStageDist = Join-Path $orderingStage 'dist'
+    $orderingStageWorkers = Join-Path $orderingStage 'workers'
+    New-Item -ItemType Directory -Force -Path $orderingStageDist,$orderingStageWorkers | Out-Null
+    Copy-Item (Join-Path $orderingDist '*') $orderingStageDist -Recurse -Force
+    foreach ($name in @('service.mjs','pdf.worker.mjs')) {
+        Copy-Item -LiteralPath (Join-Path $orderingBundle $name) -Destination $orderingStage -Force
+    }
+    foreach ($name in @('Dockerfile','forecast.py','ocr.py','requirements.txt')) {
+        Copy-Item -LiteralPath (Join-Path $ordering "workers/$name") -Destination $orderingStageWorkers -Force
+    }
+    foreach ($required in @(
+        (Join-Path $orderingStage 'dist\index.html'),
+        (Join-Path $orderingStage 'service.mjs'),
+        (Join-Path $orderingStage 'pdf.worker.mjs'),
+        (Join-Path $orderingStage 'workers\Dockerfile'),
+        (Join-Path $orderingStage 'workers\ocr.py'),
+        (Join-Path $orderingStage 'workers\forecast.py'),
+        (Join-Path $orderingStage 'workers\requirements.txt')
+    )) { if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "Staged Ordering file is missing: $required" } }
+    New-Item -ItemType Directory -Force -Path $out,(Split-Path -Parent $PublisherKeyPath) | Out-Null
+    Push-Location $repo
+    try {
+        $manifest = Join-Path $ordering 'manifest.json'
+        if (-not $PackageOnly) {
+            # The signed update runs with the prior install's pinned runtime.
+            # Sign before staging Node so the core cannot pick up the optional payload.
+            $compat = Join-Path $build 'compat'
+            New-Item -ItemType Directory -Force -Path $compat | Out-Null
+            & go run ./cmd/lile-pack -key $PublisherKeyPath -root $orderingStage -manifest $manifest -out (Join-Path $compat 'Ordering.lileapp')
+            if ($LASTEXITCODE -ne 0) { throw 'Signing the Ordering compatibility update failed.' }
+        }
+        if (-not $PlatformOnly) {
+            Add-OrderingRuntime
+            & go run ./cmd/lile-pack -key $PublisherKeyPath -root $orderingStage -manifest $manifest -out $package
+            if ($LASTEXITCODE -ne 0) { throw 'Signing the offline Ordering package failed.' }
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $package).Hash
+            "$hash  $([IO.Path]::GetFileName($package))" | Set-Content -Encoding ascii ($package + '.sha256')
+            Write-Host "Packaged $package SHA256 $hash"
+        }
+    } finally { Pop-Location }
+}
+
+try {
+    if ($PlatformOnly -and $PackageOnly) { throw '-PlatformOnly and -PackageOnly cannot be used together.' }
+    New-Item -ItemType Directory -Force -Path $build,$out | Out-Null
+    $projects = @('ordering')
+    if (-not $PackageOnly) { $projects += 'web' }
+    if (-not $UseExistingWebDist) {
+        foreach ($name in $projects) {
+            Push-Location (Join-Path $repo $name)
+            try {
+                npm ci
+                if ($LASTEXITCODE -ne 0) { throw "npm ci failed in $name." }
+                npm run build
+                if ($LASTEXITCODE -ne 0) { throw "npm run build failed in $name." }
+            } finally { Pop-Location }
+        }
+    }
+    Build-OrderingPackages
+    if ($PackageOnly) { return }
+    if (-not (Test-Path (Join-Path $repo 'web/dist/index.html'))) { throw 'Missing web/dist/index.html.' }
+    $iscc = Get-Iscc $CompilerRoot
+    if (-not $iscc) {
+        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $download
+        $downloadHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $download).Hash
+        if ($downloadHash -ne $compilerSha256) { throw "Official Inno Setup checksum mismatch: expected $compilerSha256, got $downloadHash." }
+        $signature = Get-AuthenticodeSignature -FilePath $download
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'CN=Pyrsys B\.V\.') {
+            throw "Official Inno Setup signature verification failed (status: $($signature.Status), signer: $($signature.SignerCertificate.Subject))."
+        }
+        $compilerDir = Join-Path $tempRoot 'compiler'
+        $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-','/NOICONS',"/DIR=$compilerDir")
+        $p = Start-Process -FilePath $download -ArgumentList $arguments -Wait -PassThru -WindowStyle Hidden
+        if ($p.ExitCode -ne 0) { throw "Inno Setup bootstrapper failed with exit code $($p.ExitCode)." }
+        $iscc = Join-Path $compilerDir 'ISCC.exe'
+        if (-not (Test-Path $iscc)) { throw "Inno Setup $compilerVersion installed, but ISCC.exe was not found at $iscc." }
+        $temporaryCompiler = $true
+    }
+    $compilerReport = (& $iscc --version 2>&1 | Out-String)
+    if ($compilerReport.Trim() -ne $compilerVersion -and
+        $compilerReport -notmatch "Compiler engine version:\s+Inno Setup $([regex]::Escape($compilerVersion))\b") {
+        throw "ISCC must be Inno Setup $compilerVersion. Compiler reported:`n$compilerReport"
+    }
+
+    # Only the Go worker remains in the host's runtime directory.
+    if (Test-Path $runtimeStage) { Remove-Item -LiteralPath $runtimeStage -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $runtimeStage | Out-Null
 
     # Include the supported quickstarts and demo input as locally available
     # examples in the per-user installation.
@@ -254,11 +220,6 @@ try {
         if ($publicKey -notmatch '^[0-9a-f]{64}$') { throw 'lile-pack did not print a valid lowercase Ed25519 public key.' }
 
         if (-not $PlatformOnly) {
-            & go run ./cmd/lile-pack -key $PublisherKeyPath -root $orderingStage -manifest (Join-Path $repo 'ordering\manifest.json') -out $package
-            if ($LASTEXITCODE -ne 0) { throw "Ordering package creation failed with exit $LASTEXITCODE." }
-            if (-not (Test-Path -LiteralPath $package -PathType Leaf)) { throw "Package command did not create $package." }
-            $packageHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $package).Hash
-            "$packageHash  $([IO.Path]::GetFileName($package))" | Set-Content -Encoding ascii ($package + '.sha256')
             & (Join-Path $PSScriptRoot 'miniapps.ps1') -PublisherKeyPath $PublisherKeyPath
         }
 
@@ -283,7 +244,6 @@ try {
     "$($hash.Hash)  $([IO.Path]::GetFileName($setup))" | Set-Content -Encoding ascii (Join-Path $out 'Lite-Cowork-Setup.exe.sha256')
     Write-Host "Built $setup"
     Write-Host "SHA256 $($hash.Hash)"
-    if (-not $PlatformOnly) { Write-Host "Packaged $package"; Write-Host "Package SHA256 $packageHash" }
 } finally {
     if ($temporaryCompiler -and (Test-Path $tempRoot)) {
         $compilerUninstaller = Join-Path (Join-Path $tempRoot 'compiler') 'unins000.exe'

@@ -160,13 +160,14 @@ def weekly_check(exe: Path, profile: Path, package_path: Path):
             package_manifest = helpers.install_package(base_url, local_bearer, package_path)
             api = helpers.browser_api(base_url, local_bearer)
             state = helpers.api_json(api, "GET", "/api/ordering/state")
-            helpers.assert_locked(state, "before provider verification")
+            if not state["workspaceReady"] or state["providerConnected"] or state["allowUploadedReports"]:
+                raise RuntimeError("expected local workspace with AI disconnected and consent off")
             models = helpers.api_json(api, "POST", "/api/ordering/agent/provider/models", {}).get("models", [])
             if "@preset/auto" not in models:
                 raise RuntimeError("verified provider catalog omitted @preset/auto")
             connected = helpers.api_json(api, "POST", "/api/ordering/agent/provider", {"provider": "badlands", "model": "@preset/auto"})
-            if connected.get("workspaceReady") is not True:
-                raise RuntimeError("provider preset verification did not unlock workspace")
+            if connected.get("providerConnected") is not True:
+                raise RuntimeError("provider preset verification did not connect")
 
             defaults = helpers.api_json(api, "GET", "/api/ordering/state")["defaults"]
             utc_today = dt.datetime.now(timezone.utc).date()
@@ -276,8 +277,7 @@ def weekly_check(exe: Path, profile: Path, package_path: Path):
             if revoked.get("allowUploadedReports") is not False:
                 raise RuntimeError("upload-analysis consent revocation did not persist")
 
-            # Restart relocks the protected workspace; reconnect reveals the
-            # persisted dataset and human draft. Provider verification only.
+            # Restart disconnects AI but retains the local dataset and draft.
             helpers.api_json(api, "POST", "/api/stop", {})
             helpers.wait_stopped(process)
             process = helpers.start_host(exe, data_dir, port, temp / "host.log", home, installed_only=True)
@@ -287,10 +287,11 @@ def weekly_check(exe: Path, profile: Path, package_path: Path):
             if not any(item.get("id") == package_manifest["id"] for item in installed):
                 raise RuntimeError("installed Ordering package did not persist after process restart")
             api = helpers.browser_api(base_url, local_bearer)
-            locked = helpers.api_json(api, "GET", "/api/ordering/state")
-            helpers.assert_locked(locked, "after restart")
-            if locked.get("dataset") is not None or locked.get("decisions") not in ({}, None):
-                raise RuntimeError("restart exposed report data or draft before provider reconnect")
+            offline = helpers.api_json(api, "GET", "/api/ordering/state")
+            if not offline["workspaceReady"] or offline["providerConnected"] or offline["allowUploadedReports"]:
+                raise RuntimeError("expected local workspace only after restart")
+            if not offline.get("dataset") or offline["decisions"].get(target["id"]) != saved:
+                raise RuntimeError("local draft unavailable before provider reconnect")
             models = helpers.api_json(api, "POST", "/api/ordering/agent/provider/models", {}).get("models", [])
             if "@preset/auto" not in models:
                 raise RuntimeError("verified provider catalog unavailable after restart")
@@ -301,7 +302,7 @@ def weekly_check(exe: Path, profile: Path, package_path: Path):
             sku_decisions = reopened.get("decisions") or {}
             if sku_decisions.get(target["id"]) != saved:
                 raise RuntimeError("reviewed draft did not survive restart/reconnect")
-            return {"result": "passed", "comparisons": verified, "provider_calls": "catalog and preset checks only; no model analysis", "ordered_results_per_case": 31, "override": "SKU 100101 transfer 4 -> buy 2 with reason", "report": "structured evidence-linked draft checked", "restart": "locked, then reopened with draft and consent off", "miniapp_restart": "signed Ordering package remained installed after process restart"}
+            return {"result": "passed", "comparisons": verified, "provider_calls": "catalog and preset checks only; no model analysis", "ordered_results_per_case": 31, "override": "SKU 100101 transfer 4 -> buy 2 with reason", "report": "structured evidence-linked draft checked", "restart": "draft reopened offline with consent off", "miniapp_restart": "signed Ordering package remained installed after process restart"}
         finally:
             if process.poll() is None:
                 if api is not None:

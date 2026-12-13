@@ -10,7 +10,61 @@ pwsh -NoProfile -File tests/check.ps1 -Docker -Desktop
 
 The default check installs frontend dependencies from the lockfile, builds the platform and Ordering frontend assets, runs Go tests and vet, checks the administrator utility and validates the relay. The desktop test uses a temporary local profile, synthetic documents and an available Edge, Chrome or Playwright Chromium installation. It writes its report and screenshots under `build/desktop-qa`. With Microsoft Edge installed, run `python -B tests/credential_ui.py --exe build/lile.exe` on the installer build to check that plaintext is refused, an incorrect password leaves the cache empty, and only the protected key is persisted. It uses a synthetic key. The optional Docker check uses a test command shim to verify the real sandbox, dependency mirrors, network boundary and output retrieval. It makes no model calls.
 
+## Ordering runtime split
+
+On 2026-12-13 the Windows x64 0.3.1 private build produced these results in isolated per-user installations. Program directory totals sum file lengths including uninstaller metadata, excluding shared WebView2, separately installed apps and user data.
+
+| Artifact or directory | Bytes | MiB |
+| --- | ---: | ---: |
+| Lite Cowork 0.3.0 setup | 32,269,807 | 30.77 |
+| 0.3.0 clean program directory | 120,865,912 | 115.27 |
+| Lite Cowork 0.3.1 setup | 11,804,266 | 11.26 |
+| 0.3.1 clean program directory | 29,137,137 | 27.79 |
+| 0.3.1 program directory upgraded in place | 122,893,673 | 117.20 |
+| Optional full Ordering.lileapp | 38,264,839 | 36.49 |
+| Full Ordering app directory under miniapps | 101,213,659 | 96.52 |
+
+The setup SHA-256 was `6f8e42a41a79ae36b4c175985eea2b589253ee697cfa0a32052b941289ad1630`. The full signed Ordering package SHA-256 was `8ca15b7c2c88e0d9e77ce05e088d956785bf57628379c5ebab9e48a0da371f4e`. The setup includes a 1,990,869-byte signed compatibility update. It contains no Node binary and does not register Ordering on a fresh host.
+
+The 0.3.0 host imported a synthetic saved workspace into its actual SQLite store. Upgrade ran with no new package supplied. On first start, a known signed 0.3.0 installation received the local compatibility update and used the unchanged host runtime. The fresh install ran Sales before adding Ordering, then used the runtime inside the signed app. Both paths checked the child executable and digest, rejected a corrupted copy, denied AI analysis without verification, calculated a transfer of four cases, exported a reviewed purchase of two cases and reopened the decision. The host PATH contained only System32. The browser test blocked non-loopback and Ordering agent requests. The machine's network adapter stayed enabled. No provider credentials or paid calls were used.
+
+To reproduce, build the current installer and packages. Set `$previous` to a directory containing the original 0.3.0 Lite-Cowork-Setup.exe and its four signed packages with SHA-256 sidecars. Use PowerShell 7.4+ in a Windows account without an existing registered install.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$setup = 'installer/dist/Lite-Cowork-Setup.exe'
+foreach ($phase in 'upgrade','fresh') {
+    $session = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
+    New-Item -ItemType Directory $session | Out-Null
+    $options = @{}
+    if ($phase -eq 'upgrade') {
+        $options.UpgradeFrom = "$previous/Lite-Cowork-Setup.exe"
+        $options.BeforeUpgrade = {
+            param($oldExe)
+            python -B tests/brand_upgrade.py seed --session $session --packages $previous
+            python -B tests/ordering_offline.py seed --session $session
+        }
+    }
+    & ./tests/installed-beta.ps1 -SetupPath $setup -SessionDir $session @options
+    try {
+        $exe = "$session/install/lile.exe"
+        if ($phase -eq 'fresh') {
+            python -B tests/sales_ui.py --exe $exe --output-dir "$session/sales"
+        }
+        python -B tests/ordering_offline.py $phase --session $session
+        if ($phase -eq 'upgrade') {
+            python -B tests/brand_upgrade.py verify --session $session --packages installer/dist
+        } else {
+            python -B tests/ordering_offline_ui.py --exe $exe --output-dir "$session/ui"
+        }
+    } finally { & ./tests/installed-beta.ps1 -SessionDir $session -Cleanup }
+}
+```
+
 ## Lite Cowork local baseline
+
+Historical measurements below describe 0.3.0. Use the preceding section for the current setup.
 
 On 2026-12-13, Windows 11 Home x64, Intel i5-12400F, headless Edge 159.0.4402.55, 20 trials per build. Each trial starts an isolated host with fresh data and waits for the visible enabled composer. Warm timing reloads the page on that host. Edge is already running. These measurements exclude native launcher and WebView2 startup, human discovery time and model latency.
 

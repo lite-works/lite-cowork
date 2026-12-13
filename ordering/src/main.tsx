@@ -374,7 +374,7 @@ function App() {
   const [agentBusy, setAgentBusy] = useState(false);
   const [liveEnabled, setLiveEnabled] = useState(false);
   const [workspaceReady, setWorkspaceReady] = useState(false);
-  const [providerVersion, setProviderVersion] = useState(0);
+  const [providerConnected, setProviderConnected] = useState(false);
   const [providerBusy, setProviderBusy] = useState(false);
   const [providerError, setProviderError] = useState("");
   const [allowUploadedReports, setAllowUploadedReports] = useState(false);
@@ -441,14 +441,21 @@ function App() {
     });
     if (!res.ok) {
       const data = await res.json();
-      if (String(data.error).startsWith("AGENT_KEY_REQUIRED:")) {
-        setWorkspaceReady(false);
-        setDataset(null);
-        setHistoryStores([]);
-        setHistoryAnalytics(analyzeDemandHistory([]));
-        setDecisions({});
-        setRows([]);
-        setCalendarPlaceboJob(null);
+      if (String(data.error).startsWith("AI_PROVIDER_REQUIRED:")) {
+        setProviderConnected(false);
+        setLiveEnabled(false);
+      } else if (String(data.error).startsWith("AGENT_KEY_REQUIRED:")) {
+        setProviderConnected(false);
+        setLiveEnabled(false);
+        if (!desktop) {
+          setWorkspaceReady(false);
+          setDataset(null);
+          setHistoryStores([]);
+          setHistoryAnalytics(analyzeDemandHistory([]));
+          setDecisions({});
+          setRows([]);
+          setCalendarPlaceboJob(null);
+        }
       }
       throw new Error(data.error ?? "Request failed.");
     }
@@ -746,7 +753,8 @@ function App() {
         setHistoryAnalytics(s.historyAnalytics ?? analyzeDemandHistory([]));
         setHistoryStores(s.historyStores ?? []);
         setDecisions(s.decisions);
-        setLiveEnabled(s.liveEnabled);
+        setLiveEnabled(s.liveEnabled === true);
+        setProviderConnected(s.providerConnected === true);
         setWorkspaceReady(s.workspaceReady === true);
         setAllowUploadedReports(s.allowUploadedReports === true);
       })
@@ -798,64 +806,7 @@ function App() {
     .join(",");
   useEffect(() => {
     setDiagnostic(null);
-    if (
-      !dataset ||
-      !token ||
-      !liveEnabled ||
-      (!issueFingerprint && !calculationFailed)
-    )
-      return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      try {
-        const response = await fetch("/api/ordering/diagnostics", {
-          method: "POST",
-          signal: controller.signal,
-          headers: {
-            "Content-Type": "application/json",
-            "X-Cellar-Token": token,
-          },
-          body: JSON.stringify({ store, settings, list, language }),
-        });
-        const body = await response.json();
-        if (!response.ok)
-          throw new Error(body.error ?? "AI service diagnosis failed.");
-        if (!controller.signal.aborted) setDiagnostic(body);
-      } catch (error) {
-        if (!controller.signal.aborted)
-          setDiagnostic({
-            id: "",
-            status: "failed",
-            store,
-            list,
-            issueCount: 1,
-            attempt: 1,
-            toolCalls: [],
-            result: null,
-            error:
-              error instanceof Error
-                ? error.message
-                : "AI service diagnosis failed.",
-          });
-      }
-    }, 400);
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [
-    dataset,
-    token,
-    liveEnabled,
-    allowUploadedReports,
-    store,
-    settings,
-    list,
-    language,
-    issueFingerprint,
-    calculationFailed,
-    providerVersion,
-  ]);
+  }, [dataset, store, settings, list]);
   useEffect(() => {
     if (!diagnostic?.id || !["queued", "running"].includes(diagnostic.status))
       return;
@@ -897,7 +848,15 @@ function App() {
       controller.abort();
     };
   }, [diagnostic?.id, diagnostic?.status]);
-  async function retryDiagnostic() {
+  async function startDiagnostic(retry = false) {
+    if (!providerConnected || !liveEnabled) {
+      setError("AI_PROVIDER_REQUIRED: connect a verified AI service before requesting AI analysis.");
+      return;
+    }
+    if (dataset && !dataset.synthetic && !allowUploadedReports) {
+      setError("DATA_APPROVAL_REQUIRED: allow uploaded report analysis in the agent permissions before using these records with live AI service.");
+      return;
+    }
     try {
       setDiagnostic(
         await (
@@ -906,7 +865,7 @@ function App() {
             settings,
             list,
             language,
-            retry: true,
+            retry,
           })
         ).json(),
       );
@@ -915,6 +874,9 @@ function App() {
         error instanceof Error ? error.message : "AI service diagnosis failed.",
       );
     }
+  }
+  async function retryDiagnostic() {
+    await startDiagnostic(true);
   }
   async function connectProvider() {
     setProviderBusy(true);
@@ -931,14 +893,16 @@ function App() {
           model: "@preset/auto",
         })
       ).json();
-      setLiveEnabled(response.liveEnabled);
+      setLiveEnabled(response.liveEnabled === true);
+      setProviderConnected(response.providerConnected === true);
       const state = await (await api("state")).json();
       setWorkspaceReady(state.workspaceReady === true);
+      setProviderConnected(state.providerConnected === true);
+      setLiveEnabled(state.liveEnabled === true);
       setDataset(state.dataset);
       setHistoryAnalytics(state.historyAnalytics ?? analyzeDemandHistory([]));
       setHistoryStores(state.historyStores ?? []);
       setDecisions(state.decisions);
-      setProviderVersion((version) => version + 1);
       setAgent(null);
       setAgentError("");
       setDiagnostic(null);
@@ -961,13 +925,16 @@ function App() {
   async function disconnectAgent() {
     await task(async () => {
       await api("agent/provider/disconnect", {});
-      setWorkspaceReady(false);
       setLiveEnabled(false);
-      setDataset(null);
-      setHistoryStores([]);
-      setHistoryAnalytics(analyzeDemandHistory([]));
-      setDecisions({});
-      setRows([]);
+      setProviderConnected(false);
+      if (!desktop) {
+        setWorkspaceReady(false);
+        setDataset(null);
+        setHistoryStores([]);
+        setHistoryAnalytics(analyzeDemandHistory([]));
+        setDecisions({});
+        setRows([]);
+      }
       setDiagnostic(null);
       setAgent(null);
       setProviderError("");
@@ -1231,10 +1198,18 @@ function App() {
   const providerForm = (
     <>
       <p>
-        {t("Connect an AI service to continue. Usage may be charged.")}
+        {t(
+          desktop
+            ? "Connect an AI service to use optional AI analysis. Usage may be charged."
+            : "Connect an AI service to continue. Usage may be charged.",
+        )}
       </p>
       <p className="muted">
-        {t("Your existing AI service connection is checked before the ordering workspace opens.")}
+        {t(
+          desktop
+            ? "Reports, calculations, reviewed drafts and exports work locally while AI is disconnected."
+            : "Your existing AI service connection is checked before the ordering workspace opens.",
+        )}
       </p>
       <button
         className="primary connect-provider"
@@ -1287,24 +1262,28 @@ function App() {
           </label>}
         </header>}
         <main className="setup-card" aria-labelledby="setup-title">
-          <span className="setup-step">{t("Required setup")}</span>
-          <h1 id="setup-title">{t("Connect your AI service")}</h1>
+          <span className="setup-step">
+            {t(desktop ? "Local workspace" : "Required setup")}
+          </span>
+          <h1 id="setup-title">
+            {t(desktop ? "Starting your local workspace" : "Connect your AI service")}
+          </h1>
           <p className="setup-intro">
             {t(
-              "Verify the approved AI service connection before opening reports, calculating suggestions or exporting drafts.",
+              desktop
+                ? "Ordering opens reports and drafts on this computer. AI connection is optional."
+                : "Verify the approved AI service connection before opening reports, calculating suggestions or exporting drafts.",
             )}
           </p>
-          <div className="provider-settings">{providerForm}</div>
-          <p className="setup-footnote">
-            {t(
-              "Your reports and drafts stay on this computer. Reconnect after closing the app; your key is not saved.",
-            )}
-          </p>
-          <p className="setup-consent">
-            {t(
-              "Connection does not grant report analysis permission or place orders.",
-            )}
-          </p>
+          {!desktop && <div className="provider-settings">{providerForm}</div>}
+          {!desktop && <>
+            <p className="setup-footnote">
+              {t("Your reports and drafts stay on this computer. Reconnect after closing the app; your key is not saved.")}
+            </p>
+            <p className="setup-consent">
+              {t("Connection does not grant report analysis permission or place orders.")}
+            </p>
+          </>}
           {!token && !error && (
             <p role="status">{t("Starting local workspace…")}</p>
           )}
@@ -1574,6 +1553,13 @@ function App() {
                   {t(" Upload my reports")}
                 </button>
               </div>
+              {!providerConnected && <section className="provider-settings optional-ai-setup">
+                <h3>{t("Optional AI analysis")}</h3>
+                {providerForm}
+                <p className="muted">
+                  {t("Connecting does not grant permission to send uploaded reports for analysis.")}
+                </p>
+              </section>}
               {!embedded && <div className="empty-features">
                 <span>
                   <FileSpreadsheet />
@@ -1628,10 +1614,37 @@ function App() {
                   <ArrowUpRight size={18} />
                 </button>
               </section>
+              {!diagnostic && (issueFingerprint || calculationFailed) && (
+                <section className="automatic-diagnostic disabled" aria-label={t("AI data diagnosis")}>
+                  <div className="diagnostic-heading">
+                    <Sparkles size={18} />
+                    <strong>{t("Data checks need attention")}</strong>
+                    <small>{store} · {t(list === "regular" ? "Regular replenishment" : "LTO offers")}</small>
+                  </div>
+                  <p>{t("AI diagnosis runs only after you request it.")}</p>
+                  <button
+                    className="secondary"
+                    disabled={!providerConnected || (!!dataset && !dataset.synthetic && !allowUploadedReports)}
+                    onClick={() => void startDiagnostic()}
+                  >
+                    {t("Run AI diagnosis")}
+                  </button>
+                  {!providerConnected && (
+                    <button className="secondary" onClick={() => setPanel("agent")}>
+                      {t("Connect AI service")}
+                    </button>
+                  )}
+                  {providerConnected && dataset && !dataset.synthetic && !allowUploadedReports && (
+                    <button className="secondary" onClick={() => setPanel("agent")}>
+                      {t("Review agent permissions")}
+                    </button>
+                  )}
+                </section>
+              )}
               {diagnostic && diagnostic.status !== "not-needed" && (
                 <section
                   className={`automatic-diagnostic ${diagnostic.status}`}
-                  aria-label={t("Automatic AI service diagnosis")}
+                  aria-label={t("AI data diagnosis")}
                 >
                   <div className="diagnostic-heading">
                     {["queued", "running"].includes(diagnostic.status) ? (
@@ -2254,21 +2267,32 @@ function App() {
                           )}
                         </p>
                       </div>
-                      <div className="agent-mode">
+                      <div className={`agent-mode${providerConnected ? "" : " offline"}`}>
                         <span />
-                        {t("AI service enabled · usage may be charged")}
+                        {providerConnected
+                          ? t("AI service enabled · usage may be charged")
+                          : t("AI analysis is disconnected; local ordering is ready")}
                       </div>
-                      <details className="provider-settings">
-                        <summary>{t("Configure agent connection")}</summary>
-                        {providerForm}
-                        <button
-                          className="secondary"
-                          disabled={busy || agentBusy || providerBusy}
-                          onClick={() => void disconnectAgent()}
-                        >
-                          {t("Disconnect agent")}
-                        </button>
-                      </details>
+                      {!providerConnected ? (
+                        <div className="provider-settings">
+                          {providerForm}
+                          <p className="muted">
+                            {t("Connecting does not grant permission to send uploaded reports for analysis.")}
+                          </p>
+                        </div>
+                      ) : (
+                        <details className="provider-settings">
+                          <summary>{t("Configure agent connection")}</summary>
+                          {providerForm}
+                          <button
+                            className="secondary"
+                            disabled={busy || agentBusy || providerBusy}
+                            onClick={() => void disconnectAgent()}
+                          >
+                            {t("Disconnect agent")}
+                          </button>
+                        </details>
+                      )}
                       <div className="agent-permissions">
                         <strong>{t("Agent permissions")}</strong>
                         <p>
@@ -2282,7 +2306,7 @@ function App() {
                               type="checkbox"
                               aria-label={t("Allow uploaded report analysis")}
                               checked={allowUploadedReports}
-                              disabled={busy || agentBusy}
+                              disabled={busy || agentBusy || !providerConnected}
                               onChange={(event) =>
                                 void setReportPermission(event.target.checked)
                               }
@@ -2322,6 +2346,7 @@ function App() {
                       <button
                         className="primary full"
                         disabled={
+                          !liveEnabled ||
                           agentBusy ||
                           busy ||
                           !question.trim() ||

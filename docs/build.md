@@ -1,6 +1,6 @@
 # Developer build and installer notes
 
-This file is for maintainers. User installation and recovery steps are in [installer.md](installer.md). The documented product target is the **0.3.0 private beta for Windows 10 or 11, x64**. Lite Cowork is the lightweight Go platform; mini apps are separate signed packages that use its shared components, page definitions, TypeScript APIs, and host runtime. Building or running a local check does not prove that a separately distributed artifact was built from the same source or passed release acceptance.
+This file is for maintainers. User installation and recovery steps are in [installer.md](installer.md). The documented product target is the **0.3.1 private beta for Windows 10 or 11, x64**. Lite Cowork is the lightweight Go platform; mini apps are separate signed packages that use its shared components, page definitions, TypeScript APIs, and host runtime. Building or running a local check does not prove that a separately distributed artifact was built from the same source or passed release acceptance.
 
 ## Build prerequisites
 
@@ -14,20 +14,20 @@ This file is for maintainers. User installation and recovery steps are in [insta
 From the repository root:
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.0
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.1
 ```
 
-`-CompilerRoot <folder>` can select a folder containing the pinned Inno Setup 7.1.1 `ISCC.exe`; an existing compiler is left installed. Otherwise the script downloads the official x64 installer, checks its SHA-256 and Authenticode signer, installs it quietly into a temporary directory, uses it, then quietly uninstalls it. `-UseExistingWebDist` skips frontend builds and requires `web/dist/index.html`; full builds also need the Ordering frontend and runtime bundles.
+`-CompilerRoot <folder>` can select a folder containing the pinned Inno Setup 7.1.1 `ISCC.exe`; an existing compiler is left installed. Otherwise the script downloads the official x64 installer, checks its SHA-256 and Authenticode signer, installs it quietly into a temporary directory, uses it, then quietly uninstalls it. `-UseExistingWebDist` skips frontend builds and requires `web/dist/index.html`; both full and platform builds need the Ordering bundles for the offline compatibility update.
 
 ## What the build produces
 
-The default build runs `npm ci` and `npm run build` in `web` and `ordering`. It stages the Ordering UI and runtime assets under `build/ordering`, and the shared Node.js 24.21.0 runtime, license, and `lile-worker.exe` under `build/runtime`. It signs the staged Ordering app as a separate `Ordering.lileapp` package. It also builds and signs News Editor, Ecommerce Assistant and Counter using the web project’s locked esbuild dependency. Distribute the four packages separately from setup. To rebuild just the three TypeScript apps after installing web dependencies and creating the publisher key, run `pwsh -NoProfile -File installer/miniapps.ps1`. Use `-Apps ecommerce` for just `Ecommerce.lileapp`.
+The default build runs `npm ci` and `npm run build` in `web` and `ordering`. It signs a small runtime-free Ordering update in build/compat for existing installations. Only the Go worker goes into build/runtime. The full signed Ordering.lileapp additionally carries the pinned Windows x64 Node.js 24.21.0 executable and license under runtime/. The builder checks the archive, executable and license hashes. It also builds and signs News Editor, Ecommerce Assistant and Counter using the web project’s locked esbuild dependency. Distribute the four packages separately from setup. To rebuild just the three TypeScript apps after installing web dependencies and creating the publisher key, run `pwsh -NoProfile -File installer/miniapps.ps1`. Use `-Apps ecommerce` for just `Ecommerce.lileapp`.
 
 The publisher's Ed25519 private key defaults to `%LOCALAPPDATA%\lile-publisher\private.key`; the build creates it on first use if missing. Keep it private and back it up securely; the host embeds the corresponding public key and accepts packages signed by it. A package signature authenticates a publisher key, so users should install only from a publisher they trust. Mini apps execute as trusted same-origin code and are not sandboxed as untrusted code.
 
-`-PlatformOnly` builds the host installer without packaging any mini apps. The shared worker is still built. `-PackageOnly` skips the host installer and builds, stages and signs Ordering alone. Use the same `-PublisherKeyPath` for the host and package builds, or the host will reject that package. These switches cannot be combined. Supply `-PublisherKeyPath <path>` to select a different publisher key.
+`-PlatformOnly` builds the host installer with the signed compatibility update and Go worker. It skips the Node runtime download and all standalone packages. `-PackageOnly` skips the host installer and builds, stages and signs Ordering alone. Use the same `-PublisherKeyPath` for the host and package builds, or the host will reject that package. These switches cannot be combined. Supply `-PublisherKeyPath <path>` to select a different publisher key.
 
-The script builds the WebView2 browser host under `build/browser`, including its DLLs, license, and notice. It also downloads Microsoft's x64 WebView2 Runtime bootstrapper and verifies its Authenticode signer; setup installs that runtime if Windows does not already have it. The host embeds the platform web UI. The script then compiles the CLI, shared worker, and GUI launcher, adds the icon resource, and invokes Inno Setup. The host installer includes platform binaries, shared runtime, browser files, the quickstarts, user troubleshooting guide, and demo inputs. It does not include `Ordering.lileapp` or administrator credential tooling.
+The script builds the WebView2 browser host under `build/browser`, including its DLLs, license, and notice. It also downloads Microsoft's x64 WebView2 Runtime bootstrapper and verifies its Authenticode signer; setup installs that runtime if Windows does not already have it. The host embeds the platform web UI. The script then compiles the CLI, shared worker, and GUI launcher, adds the icon resource, and invokes Inno Setup. The host installer includes platform binaries, shared runtime, browser files, the quickstarts, user troubleshooting guide, and demo inputs. Only the signed compatibility update travels with setup. The full Ordering package and administrator credential tools are distributed separately.
 
 Outputs:
 

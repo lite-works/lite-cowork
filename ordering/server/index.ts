@@ -55,7 +55,7 @@ import {
   publicProviderState,
   discoverBadlands,
   selectProvider,
-  workspaceReady,
+  providerConnected,
   disconnectProvider,
 } from "./provider.js";
 import { DiagnosticRunner } from "./diagnostics.js";
@@ -197,7 +197,7 @@ if (dataset?.history?.length) {
   summarizeStoredHistory(dataset);
 }
 function workspacePayload() {
-  if (!workspaceReady() || !dataset)
+  if ((!desktop && !providerConnected()) || !dataset)
     return {
       dataset: null,
       decisions: {},
@@ -270,20 +270,33 @@ app.use("/api", (req, res, next) => {
     return res.status(403).json({ error: "Session expired; reload the page." });
   next();
 });
-const setupRoutes = new Set([
-  "/state",
-  "/preferences",
-  "/agent/provider/models",
-  "/agent/provider",
-  "/agent/provider/disconnect",
-]);
 app.use("/api", (req, res, next) => {
-  if (!workspaceReady() && !setupRoutes.has(req.path))
+  const normalizedPath = req.path.replace(/\/+$/, "") || "/";
+  const setupRoutes = new Set([
+    "/state",
+    "/preferences",
+    "/agent/provider/models",
+    "/agent/provider",
+    "/agent/provider/disconnect",
+  ]);
+  if (!desktop && !providerConnected() && !setupRoutes.has(normalizedPath))
     return res
       .status(403)
       .json({
         error:
           "AGENT_KEY_REQUIRED: connect a verified AI service API key to use this workspace.",
+      });
+  const providerRequired =
+    normalizedPath === "/agent" ||
+    normalizedPath.startsWith("/diagnostics") ||
+    (normalizedPath === "/agent/permissions" &&
+      req.body?.allowUploadedReports === true);
+  if (providerRequired && !providerConnected())
+    return res
+      .status(403)
+      .json({
+        error:
+          "AI_PROVIDER_REQUIRED: connect a verified AI service before requesting AI analysis.",
       });
   next();
 });
@@ -293,6 +306,7 @@ app.get("/api/state", (_req, res) =>
     token,
     defaults,
     ...publicProviderState(),
+    workspaceReady: desktop || providerConnected(),
     desktop,
     language,
     allowUploadedReports,
@@ -570,7 +584,7 @@ app.post("/api/forecast/backtest", async (req, res) => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (req.aborted || res.destroyed) return;
       if (isTimedOut()) return res.status(504).json({ error: FORECAST_TIME_LIMIT_ERROR });
-      if (!workspaceReady())
+      if (!desktop && !providerConnected())
         return res.status(403).json({ error: "AGENT_KEY_REQUIRED: reconnect before continuing this forecast." });
       if (dataset?.id !== activeDataset.id)
         return res.status(409).json({ error: "The active report history changed. Run the forecast again." });
@@ -648,7 +662,7 @@ app.post("/api/forecast/backtest", async (req, res) => {
         await new Promise<void>((resolve) => setImmediate(resolve));
         if (req.aborted || res.destroyed) return;
         if (isTimedOut()) return res.status(504).json({ error: FORECAST_TIME_LIMIT_ERROR });
-        if (!workspaceReady())
+        if (!desktop && !providerConnected())
           return res.status(403).json({ error: "AGENT_KEY_REQUIRED: reconnect before continuing this forecast." });
         if (dataset?.id !== activeDataset.id)
           return res.status(409).json({ error: "The active report history changed. Run the forecast again." });
@@ -692,7 +706,7 @@ app.post("/api/forecast/backtest", async (req, res) => {
         await new Promise<void>((resolve) => setImmediate(resolve));
         if (req.aborted || res.destroyed) return;
         if (isTimedOut()) return res.status(504).json({ error: FORECAST_TIME_LIMIT_ERROR });
-        if (!workspaceReady()) return res.status(403).json({ error: "AGENT_KEY_REQUIRED: reconnect before continuing this forecast." });
+        if (!desktop && !providerConnected()) return res.status(403).json({ error: "AGENT_KEY_REQUIRED: reconnect before continuing this forecast." });
         if (dataset?.id !== activeDataset.id) return res.status(409).json({ error: "The active report history changed. Run the forecast again." });
       }
       const sku = historySkus[seriesIndex];
@@ -719,7 +733,7 @@ app.post("/api/forecast/backtest", async (req, res) => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       if (req.aborted || res.destroyed) return;
       if (isTimedOut()) return res.status(504).json({ error: FORECAST_TIME_LIMIT_ERROR });
-      if (!workspaceReady()) return res.status(403).json({ error: "AGENT_KEY_REQUIRED: reconnect before continuing this forecast." });
+      if (!desktop && !providerConnected()) return res.status(403).json({ error: "AGENT_KEY_REQUIRED: reconnect before continuing this forecast." });
       if (dataset?.id !== activeDataset.id) return res.status(409).json({ error: "The active report history changed. Run the forecast again." });
     }
     const result = results[seriesIndex];

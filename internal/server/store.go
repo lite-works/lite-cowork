@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,11 @@ func Open(dir string, stop func()) (*App, error) {
 				return nil, err
 			}
 		}
+	}
+	a.ordering.runtime = orderingRuntime{legacyDir: resources("runtime"), nodeSHA: nodeHash, licenseSHA: nodeLicenseHash}
+	if err := a.upgradeOrdering(resources("compat")); err != nil {
+		// A damaged optional app must not prevent the rest of the host from opening.
+		log.Printf("Ordering upgrade skipped: %v. Install the full signed Ordering.lileapp to repair it.", err)
 	}
 	return a, nil
 }
