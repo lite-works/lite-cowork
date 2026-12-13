@@ -1,4 +1,4 @@
-# Lile mini-app SDK (0.3.0)
+# Lite Cowork mini-app SDK (0.3.0)
 
 Mini apps are trusted publisher-signed packages served from the same origin under `/miniapps/{id}/`. They run with host access, not in an untrusted-code sandbox. Install only packages from publishers you trust. The SDK has no runtime dependencies and uses native DOM elements, so it can also be mounted as a small island inside an existing application.
 

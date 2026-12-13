@@ -1,6 +1,6 @@
 # G01 · 让下一位执行者在 Windows 上只改对一句话
 
-对应 [路线图 G01](ROADMAP.md#now) · [产品方向](NORTHSTAR.md)。这是唯一当前目标。进度只在路线图维护。本文只在另一次明确授权执行后使用。采用文档不会自动启动开发、安装、付费调用或发布。
+对应 [路线图 G01](ROADMAP.md#now) · [产品方向](NORTHSTAR.md)。这是唯一当前目标。进度只在路线图维护。本机合成回归只验证审核和文件行为。真实引擎运行需另记授权、模型、费用与结果。
 
 ## 本关要回答的问题
 
@@ -15,7 +15,8 @@
 | 证据 | 可以支持的结论 | 不能推出 |
 |---|---|---|
 | 本机 `feat/cowork` 曾在 `9cf053b3a856833a643e72a62528764268e10594`，另有大量修改和未跟踪文件 | 有一个早期实现可作为比较点 | 当前文件与提交完全一致、主分支已包含应用 |
-| 本机 `installer/dist/lile-Setup.exe` 曾为 12,896,015 字节，SHA-256 为 `9625dd979c72bdfbda8b347a3ef418a500d81edd441c5a7df250796764ed885b`，与校验文件一致 | 历史小包存在，可校验 | 新增功能已装入同一个包，或新包也只有这么大 |
+| 2026-12-12 本机 `installer/dist/lile-Setup.exe` 曾为 12,896,015 字节，SHA-256 为 `9625dd979c72bdfbda8b347a3ef418a500d81edd441c5a7df250796764ed885b`，与当时校验文件一致 | 这是一个历史包快照 | Lite Cowork 新增功能已装入此包，或当前安装包只有这么大 |
+| 本机另一个 legacy `lile-Setup.exe` 曾为 32,255,281 字节，SHA-256 为 `939B539E4F9AC0247508E495E1946DD3BE9BBDBC43FE3B41CBE8D4CF6F96E1D1` | 仅作本地遗留包的历史参考 | 当前源码、当前候选包、功能完整性或任何验收已通过 |
 | `build/desktop-qa/qa-result.json`、`build/form.txt`、`build/smoke.txt`、`build/local-check.txt` | 历史记录包含四种文件预览、加密导入、安装生命周期、Docker 测试通过 | 有真实编辑、学习、Chrome 凭据或完整新增工作流证明 |
 | `build/order-e2e.txt` 曾记录调拨 4 改为采购 2 和重启恢复；`build/bridge-overlay.json` 指向含空 learn 的隔离文件 | 有合成业务路径的诊断记录。旧日志的模型调用描述也须与实际预设检查核对 | 该记录绑定当前源码或安装版，或已验证自学习 |
 | 规划期间 `brain.go` 与 `BrainPanel.tsx` 可见性发生变化，稍后均出现 | 需要固定待测版本，检查依赖契约 | 可以断言当前构建仍失败或已经修复 |
@@ -49,7 +50,7 @@ docker --context desktop-linux info --format '{{.OSType}}'
 
 1. 检查真实文件和导入依赖是否都存在，特别是 `internal/server/{store,http,access,brain,ordering}.go`、`web/src/{App,BrainPanel}.tsx`、`web/src/viewers`、`ordering`、`installer/browser` 和技能目录。若检出版本只有 README 和计划，停在源码依赖，记录需要的源码修订。
 2. 对本次源码、配置和测试文件生成有序相对路径与 SHA-256 清单。纳入未提交源码，排除用户数据、密钥、依赖缓存和生成物。核对 GOFLAGS、脚本与构建日志不存在替换生产代码的 overlay、stub 或 mock。记录源码快照后再构建，构建结束再比一次。期间有变化则不能合并两份结果。
-3. 独立记录两个身份。开发执行者的模型与版本；lile 内的 CLI 名称、版本、预设以及可信记录能看到的真实模型。预先指定较弱模型的判定依据，如已有项目基准的较低档位。真实模型未知时填写 unknown。禁止把“返回结果不好”倒推为弱模型，也不要改掉生产预设来凑通过。
+3. 独立记录两个身份。开发执行者的模型与版本；Lite Cowork 内的 CLI 名称、版本、预设以及可信记录能看到的真实模型。预先指定较弱模型的判定依据，如已有项目基准的较低档位。真实模型未知时填写 unknown。禁止把“返回结果不好”倒推为弱模型，也不要改掉生产预设来凑通过。
 
 ## 第二步，从源码得到真正的候选包
 
@@ -60,11 +61,12 @@ python -m pip install -r admin/requirements.txt
 python -m pip install playwright python-docx python-pptx reportlab pypdf pillow openpyxl
 pwsh -NoProfile -File tests/check.ps1 -Docker -Desktop
 pwsh -NoProfile -File installer/build.ps1
-Get-FileHash -Algorithm SHA256 installer/dist/lile-Setup.exe
-pwsh -NoProfile -File installer/smoke.ps1 -SetupPath installer/dist/lile-Setup.exe
+$setupPath = (Join-Path (Resolve-Path installer/dist) 'Lite-Cowork-Setup.exe')
+Get-FileHash -Algorithm SHA256 $setupPath
+pwsh -NoProfile -File installer/smoke.ps1 -SetupPath $setupPath
 ```
 
-- 先阅读脚本。检查脚本可能只构建主 UI，打包脚本还须覆盖订货静态页、服务、浏览器和可选工作组件。不得用旧 dist 代替缺少的产物。即使 npm 通过，Go 编译、资源嵌入、安装清单和已安装运行仍需分别核验。
+- 先阅读脚本，并核实当前输出是否为 `Lite-Cowork-Setup.exe`。CLI 名称 `lile` 和 `.lileapp` 扩展名是现有技术兼容边界，品牌改名不能使它们失效。检查脚本可能只构建主 UI，打包脚本还须覆盖订货静态页、服务、浏览器和可选工作组件。不得用旧 dist 代替缺少的产物。即使 npm 通过，Go 编译、资源嵌入、安装清单和已安装运行仍需分别核验。
 - 烟测如果发现已有同名安装，换干净账户或隔离虚拟机。烟测结束常会卸载临时程序。随后在隔离账户中安装同一 SHA-256 的包，使用开始菜单打开应用；用快捷方式和进程路径确认运行的是安装版。用同目录的 CLI 运行 `doctor --json`。检查路径、Docker、预设、是否有凭据，不输出凭据值。
 - 环境不齐先写 BLOCKED 及恢复条件。若编译失败，用错误行定位调用者和定义。例如 UI 导入缺失先查文件与导出名，Go 签名不匹配先查调用者和测试。禁止添加空 learn 或空白面板绕过失败。只修首个根因，重新运行原失败命令，再跑此前相关的检查。
 

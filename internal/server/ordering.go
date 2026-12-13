@@ -112,7 +112,7 @@ func (o *orderingHost) start(ctx context.Context, dataDir, root string) (*httput
 		return nil, errors.New("the pinned Node.js runtime is missing or invalid")
 	}
 	if st, err := os.Stat(worker); err != nil || !st.Mode().IsRegular() {
-		return nil, errors.New("the bundled lile worker is missing")
+		return nil, errors.New("the bundled Lite Cowork worker is missing")
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -239,7 +239,7 @@ func orderingGateway(dir, token string) http.Handler {
 		req, _ := http.NewRequestWithContext(r.Context(), "POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(data))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("X-Title", "lile")
+		req.Header.Set("X-Title", "Lite Cowork")
 		client := &http.Client{Timeout: 120 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		resp, err := client.Do(req)
 		if err != nil {

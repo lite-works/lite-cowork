@@ -1,4 +1,4 @@
-/** Small dependency-free DOM SDK for trusted, same-origin Lile mini-apps. */
+/** Small dependency-free DOM SDK for trusted, same-origin Lite Cowork mini-apps. */
 
 export type Language = "en" | "zh-CN";
 export type Localized = string | Partial<Record<Language, string>>;
@@ -178,7 +178,7 @@ function scopedStorage(appId: string): ScopedStorage {
 
 function localizedTitle(title: PageDefinition["title"], current: Language): string {
   if (typeof title === "function") return title(current);
-  return typeof title === "string" ? title : title[current] ?? title.en ?? title["zh-CN"] ?? "Lile mini-app";
+  return typeof title === "string" ? title : title[current] ?? title.en ?? title["zh-CN"] ?? "Lite Cowork mini-app";
 }
 
 /** Mount a page lifecycle host. Calling the returned function unmounts the active page. */

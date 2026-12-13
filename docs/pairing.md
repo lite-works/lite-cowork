@@ -1,12 +1,12 @@
 # Local browser authentication
 
-This package authenticates the Windows single-user Lile host and its local PWA.
+This package authenticates the Windows single-user Lite Cowork host and its local PWA.
 It uses only the Go standard library. Remote browser pairing and remote API
 access are outside this local-only flow.
 
 ## Requirements and setup
 
-- Windows host running the Lile server.
+- Windows host running the Lite Cowork server.
 - Go 1.26 or newer for building and running package checks.
 - The host listens only on loopback at the port passed to `pairing.New`.
 - A per-user state directory, such as `%LOCALAPPDATA%\Lile\pairing`, whose
@@ -102,8 +102,8 @@ confirm it returns 401.
 ## Recovery
 
 The manager changes only its private state directory. To rotate the CLI bearer,
-stop Lile and remove `local.token`; the next start creates a new random bearer.
-To sign out all browser sessions, stop Lile and remove `sessions.json`; the next
+stop Lite Cowork and remove `local.token`; the next start creates a new random bearer.
+To sign out all browser sessions, stop Lite Cowork and remove `sessions.json`; the next
 start loads no browser sessions. Keep the directory ACL private during recovery.
 
 Common diagnostics:
@@ -113,4 +113,4 @@ Common diagnostics:
 | Browser bootstrap returns 401 | Confirm the fragment came from `manager.Bootstrap()` or `/api/bootstrap`, has not expired, and has not already been used. | Mint a fresh token and reopen the local launcher URL. |
 | Browser bootstrap returns 403 | Confirm the browser URL uses `localhost` or a loopback IP, the port matches `pairing.New`, and `Origin` exactly matches the browser URL authority. | Open the direct local URL and bypass HTTP proxies. |
 | API returns 401 after restart | Confirm `sessions.json` remains in the same private state directory and the session has not expired or been logged out. | Restore the original state directory or authenticate the browser again. |
-| Startup reports invalid `local.token` | Check that the token file was not edited or truncated. | Stop Lile, remove only `local.token`, restart, then read the newly generated CLI bearer through the launcher. |
+| Startup reports invalid `local.token` | Check that the token file was not edited or truncated. | Stop Lite Cowork, remove only `local.token`, restart, then read the newly generated CLI bearer through the launcher. |

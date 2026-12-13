@@ -39,7 +39,10 @@ try {
     }
     if ($Live -or $Desktop) {
         go build -trimpath -o build/lile-test.exe ./cmd/lile
-        if ($Desktop) { python -B tests/desktop.py --exe build/lile-test.exe --output-dir build/desktop-qa }
+        if ($Desktop) {
+            python -B tests/desktop.py --exe build/lile-test.exe --output-dir build/desktop-qa
+            python -B tests/sales_ui.py --exe build/lile-test.exe --output-dir build/sales-ui
+        }
         if ($Live) { python -B tests/live.py --exe build/lile-test.exe --live }
     }
 } finally { Pop-Location }

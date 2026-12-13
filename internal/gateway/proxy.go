@@ -126,7 +126,7 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 	if body != nil {
 		req.Header.Set("Authorization", "Bearer "+p.Key)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Title", "lile")
+		req.Header.Set("X-Title", "Lite Cowork")
 		if p.Engine == "claude" {
 			req.Header.Set("anthropic-version", "2023-06-01")
 		}

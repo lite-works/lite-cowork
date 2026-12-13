@@ -1,6 +1,6 @@
-# Administrator key utility
+# Lite Cowork administrator key utility
 
-This standalone utility is for administrators who manage the OpenRouter key.
+This standalone utility is for Lite Cowork administrators who manage the OpenRouter key.
 It belongs only in `admin/`; it is not part of the installer or client and
 should only be distributed to administrators. It changes no machine-wide
 Python configuration. It writes a recovery file when `encrypt` runs and the
@@ -87,7 +87,7 @@ JSON.
 
 ## Agent-side example
 
-**Caller and request:** An administrator prepares a synthetic key for Lile.
+**Caller and request:** A Lite Cowork administrator prepares a synthetic key.
 
 **Invocation:** Run `py admin/encrypt.py encrypt --out <temporary-recovery-file>`,
 enter a synthetic key in the required format, and supply a custom password (or

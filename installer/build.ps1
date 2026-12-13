@@ -277,10 +277,10 @@ try {
 
     & $iscc "/DAppVersion=$Version" "/DRepoRoot=$repo" "/DBuildDir=$build" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'lile.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
-    $setup = Join-Path $out 'lile-Setup.exe'
+    $setup = Join-Path $out 'Lite-Cowork-Setup.exe'
     if (-not (Test-Path $setup)) { throw "ISCC returned success but did not produce $setup." }
     $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $setup
-    "$($hash.Hash)  $([IO.Path]::GetFileName($setup))" | Set-Content -Encoding ascii (Join-Path $out 'lile-Setup.exe.sha256')
+    "$($hash.Hash)  $([IO.Path]::GetFileName($setup))" | Set-Content -Encoding ascii (Join-Path $out 'Lite-Cowork-Setup.exe.sha256')
     Write-Host "Built $setup"
     Write-Host "SHA256 $($hash.Hash)"
     if (-not $PlatformOnly) { Write-Host "Packaged $package"; Write-Host "Package SHA256 $packageHash" }

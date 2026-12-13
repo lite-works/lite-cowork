@@ -1,15 +1,15 @@
 # Optional local OCR and forecast workers
 
-Lile can run the adapted liquor ordering OCR and experimental LightGBM forecast in a small, on-demand Docker Desktop image. This is optional: the rest of Lile does not require it. No separate Python, PaddleOCR, or Tesseract installation is needed on Windows.
+Lite Cowork can run the adapted liquor ordering OCR and experimental LightGBM forecast in a small, on-demand Docker Desktop image. This is optional: the rest of Lite Cowork does not require it. No separate Python, PaddleOCR, or Tesseract installation is needed on Windows.
 
 ## Requirements and setup
 
 - Windows 10 or 11, x64.
 - Docker Desktop with its Linux engine and the `desktop-linux` Docker context selected and available.
 - Internet access for the first image build only. That build fetches the pinned PyPI wheels and Debian packages. Subsequent worker runs use the local image and have no network access.
-- The Lile setup must place `lile-worker.exe`, `Dockerfile`, `requirements.txt`, `ocr.py`, and `forecast.py` together in `ordering\workers`. The Docker build context excludes the Go source and executable.
+- The Lite Cowork setup must place `lile-worker.exe`, `Dockerfile`, `requirements.txt`, `ocr.py`, and `forecast.py` together in `ordering\workers`. The Docker build context excludes the Go source and executable.
 
-Build the Windows adapter from the Lile repository root:
+Build the Windows adapter from the Lite Cowork repository root:
 
 ```powershell
 go build -o .\ordering\workers\lile-worker.exe .\ordering\workers\runner

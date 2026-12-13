@@ -10,7 +10,7 @@ $setup = (Resolve-Path $SetupPath).Path
 $upgradeSetup = if ($UpgradeSetupPath) { (Resolve-Path $UpgradeSetupPath).Path } else { $setup }
 $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $appRegistration = Join-Path $uninstallRoot '{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1'
-if (Test-Path $appRegistration) { throw 'An existing per-user lile install is registered. Run this smoke check in a clean Windows user profile to avoid changing it.' }
+if (Test-Path $appRegistration) { throw 'An existing per-user Lite Cowork install is registered. Run this smoke check in a clean Windows user profile to avoid changing it.' }
 
 $root = Join-Path ([IO.Path]::GetTempPath()) ('lile-installer-smoke-' + [guid]::NewGuid().ToString('N'))
 $install = Join-Path $root 'install'
@@ -18,7 +18,9 @@ $data = Join-Path $root 'data'
 $group = 'lile-installer-smoke-' + [guid]::NewGuid().ToString('N')
 $startMenuGroup = Join-Path ([Environment]::GetFolderPath('Programs')) $group
 $desktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'lile.lnk'
+$newDesktopShortcut = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Lite Cowork.lnk'
 $desktopBefore = if (Test-Path $desktopShortcut) { (Get-FileHash -Algorithm SHA256 $desktopShortcut).Hash } else { $null }
+$newDesktopBefore = if (Test-Path $newDesktopShortcut) { (Get-FileHash -Algorithm SHA256 $newDesktopShortcut).Hash } else { $null }
 $cliBackup = Join-Path $root 'lile-original.exe'
 $envDataBefore = $env:LILE_DATA_DIR
 $envPortBefore = $env:LILE_PORT
@@ -196,8 +198,10 @@ try {
     'upgrade data sentinel' | Set-Content -LiteralPath (Join-Path $data 'upgrade-sentinel.txt')
 
     Invoke-Setup $setup | Out-Null
-    $shortcutPath = Join-Path $startMenuGroup 'lile.lnk'
+    if ($upgradeSetup -ne $setup) { Invoke-Setup $upgradeSetup | Out-Null }
+    $shortcutPath = Join-Path $startMenuGroup 'Lite Cowork.lnk'
     if (-not (Test-Path $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
+    if (Test-Path (Join-Path $startMenuGroup 'lile.lnk')) { throw 'The old Start Menu shortcut was not migrated or duplicates the new shortcut.' }
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
     $launcherPath = Join-Path $install 'lile-launcher.exe'
@@ -272,6 +276,7 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
     Add-LegacyOrderingRuntimeFixture
     Invoke-Setup $upgradeSetup | Out-Null
     Test-PackagedAssetsAndQuickstartLinks
+    if (-not (Test-Path -LiteralPath $shortcutPath) -or (Test-Path -LiteralPath (Join-Path $startMenuGroup 'lile.lnk'))) { throw 'Upgrade created a missing or duplicate Start Menu app shortcut.' }
     Test-LegacyOrderingRuntimeRemoved
     if (-not (Test-Path (Join-Path $data 'upgrade-sentinel.txt'))) { throw 'Upgrade removed the isolated user-data sentinel.' }
     Test-DatabaseFixture
@@ -286,6 +291,9 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
     if (Test-Path $appRegistration) { throw 'Uninstall left the per-user application registration behind.' }
     if (Test-Path $startMenuGroup) { throw 'Uninstall left the temporary Start Menu group behind.' }
     if ((Test-Path $desktopShortcut) -and -not $desktopBefore) { throw 'A desktop shortcut remained after smoke cleanup.' }
+    if ($newDesktopBefore) {
+        if (-not (Test-Path $newDesktopShortcut) -or (Get-FileHash -Algorithm SHA256 $newDesktopShortcut).Hash -ne $newDesktopBefore) { throw 'The existing Lite Cowork desktop shortcut changed.' }
+    } elseif (Test-Path $newDesktopShortcut) { throw 'Uninstall left the Lite Cowork desktop shortcut behind.' }
     if ($desktopBefore -and (Get-FileHash -Algorithm SHA256 $desktopShortcut).Hash -ne $desktopBefore) { throw 'The existing desktop shortcut changed.' }
     'PASS: per-user install, shortcut icon, isolated doctor, safe stop/missing-CLI upgrade failures, legacy Ordering cleanup, shared runtime install, task/database preservation, upgrade, uninstall, and user-state cleanup.'
 } catch {

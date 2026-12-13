@@ -40,6 +40,7 @@ namespace LileBrowser
         private readonly string appData;
         private readonly string externalData;
         private readonly bool appMode;
+        private bool chineseUi;
         private readonly bool allowLoopbackForSmoke;
         private readonly TabControl tabs = new TabControl();
         private readonly TextBox address = new TextBox();
@@ -66,6 +67,7 @@ namespace LileBrowser
         public MainForm(bool isApp, string initialAddress, bool allowLoopbackForTest = false)
         {
             appMode = isApp;
+            chineseUi = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             allowLoopbackForSmoke = allowLoopbackForTest;
             this.initialAddress = initialAddress;
@@ -81,7 +83,9 @@ namespace LileBrowser
             appData = Path.Combine(profiles, "app");
             externalData = Path.Combine(profiles, "external");
 
-            Text = isApp ? "lile" : "lile browser";
+            Text = isApp
+                ? (chineseUi ? "Lite Cowork · 工作区" : "Lite Cowork · Workspace")
+                : "Lite Cowork · Browser";
             Width = 1120;
             Height = 760;
             StartPosition = FormStartPosition.CenterScreen;
@@ -113,7 +117,7 @@ namespace LileBrowser
             if (appMode)
             {
                 await EnsureEnvironment(ViewKind.App);
-                BrowserTab tab = AddTab(ViewKind.App, "lile");
+                BrowserTab tab = AddTab(ViewKind.App, "Lite Cowork");
                 await InitializeTab(tab, appAddress);
             }
             else
@@ -160,9 +164,8 @@ namespace LileBrowser
             if (tab.Kind == ViewKind.App)
             {
                 // WebView content preferences can differ from the Windows display language.
-                string uiLanguage = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                    "if(window===window.top) window.lileSystemLanguage='" + (uiLanguage == "zh" ? "zh-CN" : "en") + "';");
+                    "if(window===window.top) window.lileSystemLanguage='" + (chineseUi ? "zh-CN" : "en") + "';");
             }
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = true;
@@ -231,17 +234,28 @@ namespace LileBrowser
                 if (!tab.FirstNavigation.Task.IsCompleted) tab.FirstNavigation.TrySetResult(e.IsSuccess);
                 UpdateToolbar();
             };
-            core.DocumentTitleChanged += delegate
+            core.DocumentTitleChanged += async delegate
             {
-                if (tab.Kind == ViewKind.App)
+                if (tab.Kind != ViewKind.App)
                 {
-                    tab.Page.Text = "lile";
-                    bool chinese = core.DocumentTitle == "lile · 工作区";
-                    go.Text = chinese ? "前往" : "Go";
-                    if (status.Text == "Ready" || status.Text == "就绪")
-                        status.Text = chinese ? "就绪" : "Ready";
+                    tab.Page.Text = CleanTitle(core.DocumentTitle);
+                    return;
                 }
-                else tab.Page.Text = CleanTitle(core.DocumentTitle);
+                tab.Page.Text = "Lite Cowork";
+                // The shell sets <html lang> before updating its title. Branding and
+                // translated title text must never be part of the language protocol.
+                try
+                {
+                    string isChinese = await core.ExecuteScriptAsync(
+                        "document.documentElement.lang.toLowerCase().startsWith('zh')");
+                    if (tab.View.IsDisposed || IsDisposed) return;
+                    chineseUi = isChinese == "true";
+                    Text = chineseUi ? "Lite Cowork · 工作区" : "Lite Cowork · Workspace";
+                    go.Text = chineseUi ? "前往" : "Go";
+                    if (status.Text == "Ready" || status.Text == "就绪") status.Text = chineseUi ? "就绪" : "Ready";
+                }
+                catch (InvalidOperationException) { } // Closed during navigation.
+                catch (System.Runtime.InteropServices.COMException) { }
             };
             tab.Ready = true;
             tab.CurrentAddress = target;
@@ -271,7 +285,7 @@ namespace LileBrowser
             try
             {
                 await EnsureEnvironment(ViewKind.App);
-                BrowserTab tab = AddTab(ViewKind.App, "lile");
+                BrowserTab tab = AddTab(ViewKind.App, "Lite Cowork");
                 await InitializeTab(tab, target);
             }
             catch (Exception ex) { ShowStartupError(ex); }
@@ -454,7 +468,7 @@ namespace LileBrowser
         private void UpdateAddress(BrowserTab tab)
         {
             if (CurrentView() != tab) return;
-            string value = tab.Kind == ViewKind.App ? "lile" : tab.View.Source == null ? "" : tab.View.Source.ToString();
+            string value = tab.Kind == ViewKind.App ? "Lite Cowork" : tab.View.Source == null ? "" : tab.View.Source.ToString();
             settingAddress = true;
             address.Text = value;
             address.ReadOnly = tab.Kind == ViewKind.App;
@@ -565,8 +579,8 @@ namespace LileBrowser
         {
             string message = ex.Message;
             if (message.IndexOf("WebView2 Runtime", StringComparison.OrdinalIgnoreCase) >= 0 || message.IndexOf("CoreWebView2", StringComparison.OrdinalIgnoreCase) >= 0)
-                message = "Microsoft Edge WebView2 Runtime is unavailable. Install or repair the Evergreen Runtime, then reopen lile.\r\n\r\n" + message;
-            MessageBox.Show(this, message, "lile browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                message = "Microsoft Edge WebView2 Runtime is unavailable. Install or repair the Evergreen Runtime, then reopen Lite Cowork.\r\n\r\n" + message;
+            MessageBox.Show(this, message, "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
@@ -600,13 +614,13 @@ namespace LileBrowser
             }
             if (args.Length != 2 || (args[0] != "--app" && args[0] != "--browse"))
             {
-                MessageBox.Show("Usage: lile-browser.exe --app <URL> | --browse <URL>", "lile browser", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Usage: lile-browser.exe --app <URL> | --browse <URL>", "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 2;
             }
             Uri initial;
             if (!MainForm.TryParseInitial(args[0] == "--app", args[1], out initial))
             {
-                MessageBox.Show("The address must be an absolute HTTP(S) URL without embedded credentials.", "lile browser", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show("The address must be an absolute HTTP(S) URL without embedded credentials.", "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return 2;
             }
             try
@@ -615,14 +629,14 @@ namespace LileBrowser
                 form.Shown += async delegate
                 {
                     try { await form.StartAsync(initial.AbsoluteUri); }
-                    catch (Exception ex) { MessageBox.Show(form, "Unable to start WebView2. Confirm the Evergreen Runtime is installed.\r\n\r\n" + ex.Message, "lile browser", MessageBoxButtons.OK, MessageBoxIcon.Error); form.Close(); }
+                    catch (Exception ex) { MessageBox.Show(form, "Unable to start WebView2. Confirm the Evergreen Runtime is installed.\r\n\r\n" + ex.Message, "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Error); form.Close(); }
                 };
                 Application.Run(form);
                 return 0;
             }
             catch (Exception ex)
             {
-                MessageBox.Show(ex.Message, "lile browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ex.Message, "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return 1;
             }
         }

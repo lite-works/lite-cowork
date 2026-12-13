@@ -1,6 +1,6 @@
 # Developer build and installer notes
 
-This file is for maintainers. User installation and recovery steps are in [installer.md](installer.md). The documented product target is the **0.3.0 private beta for Windows 10 or 11, x64**. Lile is the lightweight Go platform; mini apps are separate signed packages that use its shared components, page definitions, TypeScript APIs, and host runtime. Building or running a local check does not prove that a separately distributed artifact was built from the same source or passed release acceptance.
+This file is for maintainers. User installation and recovery steps are in [installer.md](installer.md). The documented product target is the **0.3.0 private beta for Windows 10 or 11, x64**. Lite Cowork is the lightweight Go platform; mini apps are separate signed packages that use its shared components, page definitions, TypeScript APIs, and host runtime. Building or running a local check does not prove that a separately distributed artifact was built from the same source or passed release acceptance.
 
 ## Build prerequisites
 
@@ -31,8 +31,8 @@ The script builds the WebView2 browser host under `build/browser`, including its
 
 Outputs:
 
-- `installer/dist/lile-Setup.exe`
-- `installer/dist/lile-Setup.exe.sha256`
+- `installer/dist/Lite-Cowork-Setup.exe`
+- `installer/dist/Lite-Cowork-Setup.exe.sha256`
 - `installer/dist/Ordering.lileapp` (full builds)
 - `installer/dist/Ordering.lileapp.sha256` (full builds)
 - `installer/dist/News.lileapp` and `installer/dist/Counter.lileapp`, each with a SHA-256 sidecar (full builds)
@@ -42,19 +42,19 @@ The setup SHA-256 checks file integrity only; it does not establish publisher id
 
 ## Installer behavior
 
-The host installs per user by default under `%LOCALAPPDATA%\Programs\lile`; it does not request elevation. It offers a Start Menu shortcut for Lile and each quickstart, with an optional desktop shortcut unchecked by default. User data is under `%LOCALAPPDATA%\lile\data`; host upgrade and uninstall preserve it. Installed mini app files are stored separately under the data directory. Removing a mini app preserves its data, including through a 0.2.0 upgrade; reinstalling Ordering reopens the existing data. The 0.3.0 language preference is stored with app settings, applies immediately across the platform, and does not alter Windows UI language. Initial selection follows the Windows UI language when it is Simplified Chinese and falls back to English otherwise. Keep `AppId` and per-user install and data paths unchanged so setup recognizes the existing install and retains saved work.
+The host installs per user by default under `%LOCALAPPDATA%\Programs\lile`; it does not request elevation. It offers a Start Menu shortcut for Lite Cowork and each quickstart, with an optional desktop shortcut unchecked by default. User data is under `%LOCALAPPDATA%\lile\data`; host upgrade and uninstall preserve it. Installed mini app files are stored separately under the data directory. Removing a mini app preserves its data, including through a 0.2.0 upgrade; reinstalling Ordering reopens the existing data. The 0.3.0 language preference is stored with app settings, applies immediately across the platform, and does not alter Windows UI language. Initial selection follows the Windows UI language when it is Simplified Chinese and falls back to English otherwise. Keep `AppId` and per-user install and data paths unchanged so setup recognizes the existing install and retains saved work.
 
-Before replacing an existing install, setup checks for both existing executables and asks the launcher to stop Lile gracefully. If jobs are active, files are missing, or the host does not stop, setup refuses to replace the existing files. It does not force-terminate the host or jobs. If WebView2 is absent, setup runs the verified bootstrapper quietly. A failed WebView2 setup stops installation before replacing the application files.
+Before replacing an existing install, setup checks for both existing executables and asks the launcher to stop Lite Cowork gracefully. If jobs are active, files are missing, or the host does not stop, setup refuses to replace the existing files. It does not force-terminate the host or jobs. If WebView2 is absent, setup runs the verified bootstrapper quietly. A failed WebView2 setup stops installation before replacing the application files.
 
 ## Isolated installer smoke check
 
 After building an installer, run:
 
 ```powershell
-pwsh -NoProfile -File .\installer\smoke.ps1 -SetupPath .\installer\dist\lile-Setup.exe
+pwsh -NoProfile -File .\installer\smoke.ps1 -SetupPath .\installer\dist\Lite-Cowork-Setup.exe
 ```
 
-For an upgrade test, keep a copy of an earlier setup and pass it as `-SetupPath`, with the newer package as `-UpgradeSetupPath`. The smoke check refuses to run while another per-user Lile installation is registered. It uses a temporary program directory, Start Menu group, free loopback port, and isolated temporary data directory. It checks the installed host, shared runtime, browser executable, and WebView2 support files; runs `doctor --json`; starts and gracefully stops the isolated host; checks refusal behavior and data preservation across install, upgrade, and uninstall; and removes the temporary install. It uses no real credentials and does not use the default port. A passing result starts with `PASS:`.
+For an upgrade test, keep a copy of an earlier setup and pass it as `-SetupPath`, with the newer package as `-UpgradeSetupPath`. The smoke check refuses to run while another per-user Lite Cowork installation is registered. It uses a temporary program directory, Start Menu group, free loopback port, and isolated temporary data directory. It checks the installed host, shared runtime, browser executable, and WebView2 support files; runs `doctor --json`; starts and gracefully stops the isolated host; checks refusal behavior and data preservation across install, upgrade, and uninstall; and removes the temporary install. It uses no real credentials and does not use the default port. A passing result starts with `PASS:`.
 
 The smoke check establishes behavior for the tested build and machine. It does not establish remote Tailnet access, every frontend rendering path, real model quality, or acceptance of a distributed release. Preserve the actual command output with the build record; never infer a pass from these instructions.
 

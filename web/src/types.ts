@@ -5,13 +5,21 @@ export type Task = {
   id: string;
   workspace: string;
   prompt: string;
-  engine: "claude" | "codex";
+  engine: "claude" | "codex" | "local";
   skill?: string;
   parent?: string;
-  status: "queued" | "running" | "done" | "error" | "cancelled" | "applied";
+  status: "queued" | "running" | "done" | "error" | "cancelled" | "applied" | "rejected";
   created: string;
   error?: string;
   changes: Change[];
+  report?: {
+    kind: "sales";
+    sourcePath: string;
+    outputPath: string;
+    total: string;
+    rows: number;
+    previousTaskId?: string;
+  };
 };
 export type AppState = {
   local: boolean;

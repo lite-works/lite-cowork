@@ -37,6 +37,7 @@ type Task struct {
 	Status    string             `json:"status"`
 	Error     string             `json:"error,omitempty"`
 	Changes   []workspace.Change `json:"changes"`
+	Report    *ReportMetadata    `json:"report,omitempty"`
 }
 type Event struct {
 	Seq  int64  `json:"seq"`
@@ -213,6 +214,9 @@ func (a *App) folder(id, part string) string { return filepath.Join(a.dir, "task
 func (a *App) start(t Task) (Task, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if t.Report != nil {
+		return Task{}, errors.New("report metadata is host managed")
+	}
 	if t.ID == "" {
 		t.ID = uuid.NewString()
 	}
@@ -384,6 +388,16 @@ func (a *App) action(id, action string) (Task, error) {
 		if err == nil {
 			a.learn(t)
 		}
+		return t, err
+	case "reject":
+		if t.Status == "rejected" {
+			return t, nil
+		}
+		if t.Status != "done" {
+			return t, errors.New("task is not ready for review")
+		}
+		t.Status = "rejected"
+		err = a.save(t)
 		return t, err
 	}
 	return t, nil

@@ -166,13 +166,13 @@ export async function discoverBadlands() {
   revokeActiveSelection();
   pending = null;
   const key = process.env.LILE_ORDERING_TOKEN;
-  if (!key) throw new Error("Start Ordering through lile.");
+  if (!key) throw new Error("Start Ordering through Lite Cowork.");
   const response = await fetch(process.env.LILE_ORDERING_GATEWAY + "/verify", {
     method: "POST", headers: { Authorization: "Bearer " + key },
     signal: AbortSignal.timeout(65000), redirect: "error",
   });
   if (!response.ok || version !== discoveryVersion)
-    throw new Error("Verify your encrypted AI service credential and configured model in lile Settings.");
+    throw new Error("Verify your encrypted AI service credential and configured model in Lite Cowork Settings.");
   const models = ["@preset/auto"];
   pending = { key, models, expires: Date.now() + 600000 };
   return { models };
