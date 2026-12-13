@@ -12,6 +12,10 @@ The intended repeat flow keeps the current file context visible, rereads fresh i
 
 If the separate **Lite Cowork Apps** suite is installed, the menu can launch it. The suite owns business workflows such as Sales and Ordering, its own launcher, and its own local service on port `17842`. Those workflows and their data are maintained separately from this editor.
 
+### Upgrading from 0.3.0 or 0.3.1
+
+Keep your current installation. Back up your records, close both apps, then run **Run-Transition.cmd** from the complete [Lite Cowork Offline Upgrade](https://github.com/stancsz/lite-cowork-apps/blob/main/migration/README.md) folder. The upgrade copies your data to the separate suite and checks an offline calculation before replacing the editor. Keep the folder for **Run-Rollback.cmd**. Records created in Apps stay in Apps after rollback.
+
 ## Developer notes
 
 Windows x64 builds use PowerShell 7.4+, Go 1.26.3+, and the dependencies listed in [build.md](docs/build.md). Build the editor installer with:
