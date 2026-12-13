@@ -19,7 +19,7 @@ export default function MiniApps(props: Props) {
   const { current, onOpen } = props;
   const [file, setFile] = useState<File>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<"load"|"install"|"remove"|"size">();
+  const [error, setError] = useState<"load"|"install"|"runtime"|"remove"|"size">();
   const [installed, setInstalled] = useState<MiniApp>();
   const name = (app: MiniApp) => app.name[lang] || app.name.en;
   async function load() {
@@ -38,7 +38,9 @@ export default function MiniApps(props: Props) {
       setInstalled(app);
       setApps(old => [app, ...(old || []).filter(item => item.id !== app.id)]);
       setFile(undefined);
-    } catch { setError("install"); }
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message.startsWith("Ordering runtime") ? "runtime" : "install");
+    }
     finally { setBusy(false); }
   }
   async function remove(app: MiniApp) {
@@ -81,6 +83,7 @@ export default function MiniApps(props: Props) {
         load: t("Could not load mini apps.", "无法加载小程序。"),
         size: t("Select a nonempty package up to 96 MB.", "请选择不超过 96 MB 的非空安装包。"),
         install: t("Installation failed. Check the publisher, package version and available space.", "安装失败，请检查发布者、安装包版本和可用空间。"),
+        runtime: t("Choose the full signed Ordering.lileapp. It includes everything needed for offline ordering.", "请选择完整的签名订货包 Ordering.lileapp，里面包含离线订货所需的运行环境。"),
         remove: t("Could not remove the mini app. Close it and try again.", "无法移除小程序，请关闭后再试。"),
       }[error]} {error === "load" && <button onClick={load}>{t("Retry","重试")}</button>}</div>}
       {installed && <p role="status">{t(`${name(installed)} installed.`, `已安装${name(installed)}。`)}</p>}

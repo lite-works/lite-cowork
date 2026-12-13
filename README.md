@@ -1,4 +1,4 @@
-# Lite Cowork · private beta 0.3.0
+# Lite Cowork · private beta 0.3.1
 
 **A Windows workspace for getting useful work done with local files.** Open a folder, run a task, review the Markdown result, and save it when it looks right. Lite Cowork keeps existing files in place and gives you a new result to review when you repeat a task.
 
@@ -20,7 +20,7 @@ Install signed packages in **Mini Apps** only from publishers you trust. Mini ap
 
 - **News Editor** (`News.lileapp`) refreshes 23 Canadian sources on request. Search saved articles locally. Approve the current source and exact draft before copying or exporting to Word.
 - **Ecommerce** (`Ecommerce.lileapp`) checks listing claims against product records. Review history stays local. Approval unlocks copy and Word export. See the [English guide](miniapps/ecommerce/Guide.en.md) or [简体中文指南](miniapps/ecommerce/Guide.zh-CN.md).
-- **Ordering** (`Ordering.lileapp`) prepares drafts for review. It never submits supplier orders. Install the updated package to upgrade and retain existing data.
+- **Ordering** (`Ordering.lileapp`) prepares drafts for review. It never submits supplier orders. The full signed package supplies its own Node runtime. Import reports, calculate and review drafts offline. A standard 0.3.0 upgrade reuses the existing runtime and updates Ordering locally. See [offline upgrade and recovery](docs/installer.md#ordering).
 - **Counter** (`Counter.lileapp`) is a small example with separate local storage.
 
 ## Data and support
@@ -36,7 +36,7 @@ The installer is per-user and does not require administrator access. Saved works
 The source tree contains the Go host and CLI, shared platform UI in `web`, and separate mini apps in `miniapps` and `ordering`. A Windows x64 development build uses PowerShell 7.4+, Go 1.26.3+, Node.js 22.12+, and Python 3 for the installer smoke check. Locked frontend dependencies and pinned build tools require network access.
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.0
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.3.1
 ```
 
 The build emits `installer\dist\Lite-Cowork-Setup.exe` and signed mini app packages with SHA-256 sidecars. Hashes check integrity; they do not identify the publisher. See [build notes](docs/build.md) and [verification notes](docs/verification.md). Instructions alone do not prove a particular artifact passed its checks.

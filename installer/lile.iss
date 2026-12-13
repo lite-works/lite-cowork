@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.3.0"
+  #define AppVersion "0.3.1"
 #endif
 #ifndef RepoRoot
   #define RepoRoot ".."
@@ -55,7 +55,9 @@ Type: files; Name: "{app}\ordering\workers\requirements.txt"
 [Files]
 Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BuildDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Never include Node from a stale build, and never remove a 0.3.0 user's pinned runtime.
+Source: "{#BuildDir}\runtime\lile-worker.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#BuildDir}\compat\Ordering.lileapp"; DestDir: "{app}\compat"; Flags: ignoreversion
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs

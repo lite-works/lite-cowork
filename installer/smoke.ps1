@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $setup = (Resolve-Path $SetupPath).Path
 $upgradeSetup = if ($UpgradeSetupPath) { (Resolve-Path $UpgradeSetupPath).Path } else { $setup }
+$hasUpgradeSetup = $UpgradeSetupPath -and ($upgradeSetup -ne $setup)
+$preservedLegacyRuntimeHashes = @{}
 $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $appRegistration = Join-Path $uninstallRoot '{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1'
 if (Test-Path $appRegistration) { throw 'An existing per-user Lite Cowork install is registered. Run this smoke check in a clean Windows user profile to avoid changing it.' }
@@ -100,13 +102,40 @@ function Test-PortOpen([int] $Port) {
     finally { $client.Close() }
 }
 
+function Test-StagedPayloadHashParity {
+    $stage = Join-Path (Split-Path -Parent $PSScriptRoot) 'build'
+    $roots = @('lile.exe','lile-launcher.exe','runtime','browser','demo','docs','compat')
+    $staged = @(
+        foreach ($entry in $roots) {
+            $source = Join-Path $stage $entry
+            if (-not (Test-Path -LiteralPath $source)) { throw "Staged payload is missing: $entry" }
+            if ((Get-Item -LiteralPath $source).PSIsContainer) {
+                Get-ChildItem -LiteralPath $source -File -Recurse | ForEach-Object { $_.FullName.Substring($stage.Length).TrimStart('\') }
+            } else { $source.Substring($stage.Length).TrimStart('\') }
+        }
+    )
+    foreach ($relative in $staged) {
+        $source = Join-Path $stage $relative
+        $destination = Join-Path $install $relative
+        if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) { throw "Installed staged file missing: $relative" }
+        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) { throw "Installed file differs from staged build: $relative" }
+    }
+    $actual = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -notlike 'unins*' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
+    $legacy = @($preservedLegacyRuntimeHashes.Keys)
+    foreach ($relative in $legacy) {
+        $path = Join-Path $install $relative
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $preservedLegacyRuntimeHashes[$relative]) { throw "Upgrade changed or removed the previous runtime file: $relative" }
+    }
+    $extra = @($actual | Where-Object { $_ -notin $staged -and $_ -notin $legacy })
+    if ($extra.Count) { throw "Installed files are absent from staged build: $($extra -join ', ')" }
+}
+
 function Test-PackagedAssetsAndQuickstartLinks {
     $expectedFiles = @(
         'lile.exe',
         'lile-launcher.exe',
-        'runtime\node.exe',
-        'runtime\NODE-LICENSE.txt',
         'runtime\lile-worker.exe',
+        'compat\Ordering.lileapp',
         'browser\lile-browser.exe',
         'browser\Microsoft.Web.WebView2.Core.dll',
         'browser\Microsoft.Web.WebView2.WinForms.dll',
@@ -121,6 +150,9 @@ function Test-PackagedAssetsAndQuickstartLinks {
     foreach ($relativePath in $expectedFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relativePath))) { throw "Installed file missing after candidate setup: $relativePath" }
     }
+    $nodeFiles = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -ieq 'node.exe' -or $_.Name -ieq 'NODE-LICENSE.txt' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
+    if (@($nodeFiles | Where-Object { $_ -notin $preservedLegacyRuntimeHashes.Keys }).Count) { throw 'Core 0.3.1 app contains an unexpected Node runtime file.' }
+    Test-StagedPayloadHashParity
 
     $shell = New-Object -ComObject WScript.Shell
     $quickstarts = @(
@@ -186,9 +218,11 @@ function Test-LegacyOrderingRuntimeRemoved {
     )) {
         if (Test-Path -LiteralPath (Join-Path $install $relative)) { throw "Legacy Ordering asset remains after upgrade: $relative" }
     }
-    foreach ($relative in @('runtime\node.exe','runtime\NODE-LICENSE.txt','runtime\lile-worker.exe')) {
+    foreach ($relative in @('runtime\lile-worker.exe','compat\Ordering.lileapp')) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "Shared runtime file is missing after upgrade: $relative" }
     }
+    $nodeFiles = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -ieq 'node.exe' -or $_.Name -ieq 'NODE-LICENSE.txt' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
+    if (@($nodeFiles | Where-Object { $_ -notin $preservedLegacyRuntimeHashes.Keys }).Count) { throw 'Legacy 0.2 cleanup left an unexpected Ordering Node runtime or license in the core app.' }
     if (Test-Path -LiteralPath (Join-Path $install 'miniapps\Ordering.lileapp')) { throw 'Installer unexpectedly embedded the separately distributed Ordering package.' }
 }
 
@@ -198,7 +232,18 @@ try {
     'upgrade data sentinel' | Set-Content -LiteralPath (Join-Path $data 'upgrade-sentinel.txt')
 
     Invoke-Setup $setup | Out-Null
-    if ($upgradeSetup -ne $setup) { Invoke-Setup $upgradeSetup | Out-Null }
+    if ($hasUpgradeSetup) {
+        foreach ($relative in @('runtime\node.exe','runtime\NODE-LICENSE.txt')) {
+            $path = Join-Path $install $relative
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Previous setup did not install its expected 0.3.0 runtime file: $relative" }
+            $preservedLegacyRuntimeHashes[$relative] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
+        }
+        Invoke-Setup $upgradeSetup | Out-Null
+    } else {
+        Test-PackagedAssetsAndQuickstartLinks
+        Invoke-Setup $upgradeSetup | Out-Null
+    }
+    Test-PackagedAssetsAndQuickstartLinks
     $shortcutPath = Join-Path $startMenuGroup 'Lite Cowork.lnk'
     if (-not (Test-Path $shortcutPath)) { throw 'Start Menu shortcut was not created.' }
     if (Test-Path (Join-Path $startMenuGroup 'lile.lnk')) { throw 'The old Start Menu shortcut was not migrated or duplicates the new shortcut.' }

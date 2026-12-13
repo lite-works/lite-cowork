@@ -11,6 +11,50 @@ import (
 	"testing"
 )
 
+func runtimeFixture(t *testing.T) orderingRuntime {
+	t.Helper()
+	root := t.TempDir()
+	write := func(name string) string {
+		if err := os.WriteFile(filepath.Join(root, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(name))
+		return hex.EncodeToString(sum[:])
+	}
+	return orderingRuntime{root, write("node.exe"), write("NODE-LICENSE.txt")}
+}
+
+func TestOrderingRuntimeNeverFallsBackFromCorruptApp(t *testing.T) {
+	rt := runtimeFixture(t)
+	app := t.TempDir()
+	node, err := rt.resolve(app)
+	if err != nil || node != filepath.Join(rt.legacyDir, "node.exe") {
+		t.Fatalf("legacy runtime: %q, %v", node, err)
+	}
+	dir := filepath.Join(app, "runtime")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"node.exe", "NODE-LICENSE.txt"} {
+		if _, err := rt.resolve(app); err == nil {
+			t.Fatal("incomplete runtime fell back to legacy")
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	node, err = rt.resolve(app)
+	if err != nil || node != filepath.Join(dir, "node.exe") {
+		t.Fatalf("app runtime: %q, %v", node, err)
+	}
+	if err := os.WriteFile(node, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.resolve(app); err == nil {
+		t.Fatal("damaged app runtime fell back to legacy")
+	}
+}
+
 func TestVerifiedRuntimeChecksPinnedBytes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "node.exe")
 	content := []byte("pinned runtime fixture")

@@ -53,17 +53,22 @@ def check(exe, root, profile, seed, previous_package=None):
             status, _, _ = ordering.browser_api(base, cli).call("GET", "/api/ordering/state")
             assert status == 404, f"legacy Ordering was served before package update (HTTP {status})"
             updated_manifest = ordering.install_package(base, cli, Path("installer/dist/Ordering.lileapp"))
-            assert updated_manifest.get("version") == "0.3.0", (
-                "upgrade did not install Ordering 0.3.0"
+            assert updated_manifest.get("version") == "0.3.1", (
+                "upgrade did not install Ordering 0.3.1"
             )
         api = ordering.browser_api(base, cli)
 
         def request(endpoint, payload=None):
             return ordering.api_json(api, "POST" if payload is not None else "GET", "/api/ordering/" + endpoint, payload)
 
-        ordering.assert_locked(request("state"), "cold start")
+        state = request("state")
+        if seed:
+            assert state["workspaceReady"] is False
+        else:
+            assert state["workspaceReady"] and not state["providerConnected"]
         assert "@preset/auto" in request("agent/provider/models", {})["models"]
-        assert request("agent/provider", {"provider": "badlands", "model": "@preset/auto"})["workspaceReady"]
+        connected = request("agent/provider", {"provider": "badlands", "model": "@preset/auto"})
+        assert connected["workspaceReady" if seed else "providerConnected"]
         settings = {"store": weekly.STORE, "settings": request("state")["defaults"]}
         if seed:
             request("preferences", {"language": "en"})

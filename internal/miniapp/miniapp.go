@@ -66,6 +66,47 @@ func Pack(root string, manifest Manifest, key ed25519.PrivateKey) ([]byte, error
 	if err := validateManifest(manifest); err != nil {
 		return nil, err
 	}
+	entries, err := packageEntries(root, manifest, false)
+	if err != nil {
+		return nil, err
+	}
+	digest := packageDigest(entries)
+	sig := ed25519.Sign(key, digest[:])
+
+	var out bytes.Buffer
+	z := zip.NewWriter(&out)
+	for _, e := range entries {
+		h := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		h.SetMode(0o644)
+		w, err := z.CreateHeader(h)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := w.Write(e.data); err != nil {
+			return nil, err
+		}
+	}
+	h := &zip.FileHeader{Name: signatureName, Method: zip.Store}
+	h.SetMode(0o644)
+	w, err := z.CreateHeader(h)
+	if err != nil {
+		return nil, err
+	}
+	if _, err = w.Write(sig); err != nil {
+		return nil, err
+	}
+	if err = z.Close(); err != nil {
+		return nil, err
+	}
+	if out.Len() > MaxArchiveSize {
+		return nil, fmt.Errorf("package archive exceeds size limit of %d bytes", MaxArchiveSize)
+	}
+	return out.Bytes(), nil
+}
+
+// Use the exact same paths, bounds, manifest serialization and sort order
+// when reconstructing a previously installed package for signature checks.
+func packageEntries(root string, manifest Manifest, installed bool) ([]archiveEntry, error) {
 	rootAbs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -105,10 +146,21 @@ func Pack(root string, manifest Manifest, key ed25519.PrivateKey) ([]byte, error
 		if !d.Type().IsRegular() {
 			return fmt.Errorf("non-regular package file: %s", name)
 		}
-		if name == manifestName || name == signatureName {
+		if installed && (name == manifestName || name == ".lile-manifest.json") {
+			info, err := d.Info()
+			if err != nil || info.Size() != int64(len(manifestData)) {
+				return errors.New("installed manifest size mismatch")
+			}
+			content, err := os.ReadFile(path)
+			if err != nil || !bytes.Equal(content, manifestData) {
+				return errors.New("installed manifest content mismatch")
+			}
 			return nil
 		}
-		if err := validatePackagePath(manifest.ID, name); err != nil {
+		if !installed && (name == manifestName || name == signatureName) {
+			return nil
+		}
+		if err := validatePackagePath(manifest.ID, manifest.Version, name); err != nil {
 			return err
 		}
 		if err := registerName(seen, name); err != nil {
@@ -135,42 +187,14 @@ func Pack(root string, manifest Manifest, key ed25519.PrivateKey) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
+	if err := validateOrderingRuntimeFiles(manifest.ID, manifest.Version, entries); err != nil {
+		return nil, err
+	}
 	if len(entries) < 2 {
 		return nil, errors.New("package must include at least one app file")
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
-	digest := packageDigest(entries)
-	sig := ed25519.Sign(key, digest[:])
-
-	var out bytes.Buffer
-	z := zip.NewWriter(&out)
-	for _, e := range entries {
-		h := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
-		h.SetMode(0o644)
-		w, err := z.CreateHeader(h)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := w.Write(e.data); err != nil {
-			return nil, err
-		}
-	}
-	h := &zip.FileHeader{Name: signatureName, Method: zip.Store}
-	h.SetMode(0o644)
-	w, err := z.CreateHeader(h)
-	if err != nil {
-		return nil, err
-	}
-	if _, err = w.Write(sig); err != nil {
-		return nil, err
-	}
-	if err = z.Close(); err != nil {
-		return nil, err
-	}
-	if out.Len() > MaxArchiveSize {
-		return nil, fmt.Errorf("package archive exceeds size limit of %d bytes", MaxArchiveSize)
-	}
-	return out.Bytes(), nil
+	return entries, nil
 }
 
 // Extract verifies the trusted Ed25519 signature before creating any files.
@@ -250,10 +274,13 @@ func Extract(data []byte, dest string) (Manifest, error) {
 	}
 	for _, e := range entries {
 		if e.name != manifestName {
-			if err := validatePackagePath(manifest.ID, e.name); err != nil {
+			if err := validatePackagePath(manifest.ID, manifest.Version, e.name); err != nil {
 				return zero, err
 			}
 		}
+	}
+	if err := validateOrderingRuntimeFiles(manifest.ID, manifest.Version, entries); err != nil {
+		return zero, err
 	}
 	if len(entries) < 2 {
 		return zero, errors.New("package must include at least one app file")
@@ -430,7 +457,7 @@ func pathHasBadSegment(name string) bool {
 	return false
 }
 
-func validatePackagePath(id, name string) error {
+func validatePackagePath(id, version, name string) error {
 	if err := validateArchiveName(name, false); err != nil {
 		return err
 	}
@@ -438,6 +465,9 @@ func validatePackagePath(id, name string) error {
 		return nil
 	}
 	if id == "ordering" {
+		if version == "0.3.1" && (name == "runtime/node.exe" || name == "runtime/NODE-LICENSE.txt") {
+			return nil
+		}
 		switch name {
 		case "service.mjs", "pdf.worker.mjs":
 			return nil
@@ -448,6 +478,31 @@ func validatePackagePath(id, name string) error {
 		}
 	}
 	return fmt.Errorf("package file is outside the allowed app payload: %s", name)
+}
+
+func validateOrderingRuntimeFiles(id, version string, entries []archiveEntry) error {
+	if id != "ordering" {
+		return nil
+	}
+	haveNode, haveLicense := false, false
+	for _, e := range entries {
+		switch e.name {
+		case "runtime/node.exe":
+			haveNode = true
+		case "runtime/NODE-LICENSE.txt":
+			haveLicense = true
+		}
+	}
+	if !haveNode && !haveLicense {
+		return nil
+	}
+	if version != "0.3.1" {
+		return errors.New("Ordering runtime files are only allowed in version 0.3.1 packages")
+	}
+	if !haveNode || !haveLicense {
+		return errors.New("Ordering runtime package must include both runtime/node.exe and runtime/NODE-LICENSE.txt")
+	}
+	return nil
 }
 
 func registerName(seen map[string]struct{}, name string) error {

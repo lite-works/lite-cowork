@@ -111,38 +111,81 @@ func (a *App) installMiniapp(w http.ResponseWriter, r *http.Request) error {
 
 	a.miniappsMu.Lock()
 	defer a.miniappsMu.Unlock()
-	base := a.miniappsRoot()
-	if err = os.MkdirAll(base, 0700); err != nil {
+	manifest, err := a.installPackage(data, false)
+	respond(w, manifest, err)
+	return nil
+}
+
+// Run once, before the server starts accepting requests. Old installations
+// kept all signed content but discarded the detached signature during extraction.
+func (a *App) upgradeOrdering(compatDir string) error {
+	root := a.miniappRoot("ordering")
+	m, err := readInstalledManifest(root)
+	if err != nil || m.ID != "ordering" || m.Version != "0.3.0" {
+		return nil
+	}
+	if err := miniapp.VerifyLegacyOrdering(root); err != nil {
 		return err
+	}
+	path := filepath.Join(compatDir, "Ordering.lileapp")
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxMiniappUpload {
+		return errors.New("missing or invalid Ordering compatibility update")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	_, err = a.installPackage(data, true)
+	return err
+}
+
+// The caller holds miniappsMu or is running during single-threaded startup.
+func (a *App) installPackage(data []byte, compatibilityUpdate bool) (miniapp.Manifest, error) {
+	var zero miniapp.Manifest
+	base := a.miniappsRoot()
+	if err := os.MkdirAll(base, 0700); err != nil {
+		return zero, err
 	}
 	baseInfo, err := os.Lstat(base)
 	if err != nil || !baseInfo.IsDir() || baseInfo.Mode()&os.ModeSymlink != 0 {
-		return errors.New("mini app storage directory is unsafe")
+		return zero, errors.New("mini app storage directory is unsafe")
 	}
 	temp, err := os.MkdirTemp(base, ".install-")
 	if err != nil {
-		return err
+		return zero, err
 	}
 	defer os.RemoveAll(temp)
 	manifest, err := miniapp.Extract(data, temp)
 	if err != nil {
-		return err
+		return zero, err
+	}
+	if compatibilityUpdate && (manifest.ID != "ordering" || manifest.Version != "0.3.1") {
+		return zero, errors.New("unexpected Ordering compatibility update")
+	}
+	if manifest.ID == "ordering" {
+		node, err := a.ordering.runtime.resolve(temp)
+		if err != nil {
+			return zero, err
+		}
+		if compatibilityUpdate && filepath.Dir(node) != a.ordering.runtime.legacyDir {
+			return zero, errors.New("the compatibility update must use the retained runtime")
+		}
 	}
 	encoded, err := json.Marshal(manifest)
 	if err != nil {
-		return err
+		return zero, err
 	}
 	if err = os.WriteFile(filepath.Join(temp, ".lile-manifest.json"), encoded, 0600); err != nil {
-		return err
+		return zero, err
 	}
 	if manifest.ID == "ordering" {
 		a.ordering.close()
 	}
 	if err = replaceMiniappDir(base, temp, manifest.ID); err != nil {
-		return err
+		return zero, err
 	}
-	respond(w, manifest, nil)
-	return nil
+	return manifest, nil
 }
 
 func replaceMiniappDir(base, staged, id string) error {

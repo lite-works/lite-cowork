@@ -188,14 +188,14 @@ def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[st
                     page.wait_for_function("() => document.querySelector('iframe.internal-panel-frame')?.contentWindow?.__lileConflictingStateResolved === true", timeout=15_000)
                     frame.locator("html").wait_for(state="attached")
                     expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
-                    frame.get_by_role("heading", name="连接 AI 服务").wait_for(state="visible", timeout=10_000)
+                    frame.get_by_role("heading", name="上传报表").wait_for(state="visible", timeout=10_000)
                     # A conflicting preference in the embedded document must
                     # not undo the live host choice.
                     frame.locator("html").evaluate("() => localStorage.setItem('cellar.language', 'en')")
                     expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
                     set_host_language(page, "en")
                     expect(frame.locator("html")).to_have_attribute("lang", "en")
-                    frame.get_by_role("heading", name="Connect your AI service").wait_for(state="visible")
+                    frame.get_by_role("heading", name="Upload reports").wait_for(state="visible")
                     connect = frame.get_by_role("button", name="Verify and connect the AI service")
                     connect.wait_for(state="visible", timeout=30_000)
                     # This explicit GUI action verifies the approved AI service. The

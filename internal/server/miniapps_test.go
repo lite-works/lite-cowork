@@ -64,7 +64,8 @@ func TestMiniappInstallUpdateStaticAndRemovePreservesData(t *testing.T) {
 	miniapp.PublicKeyHex = hex.EncodeToString(key.Public().(ed25519.PublicKey))
 	t.Cleanup(func() { miniapp.PublicKeyHex = oldKey })
 
-	_, state, h := testApp(t)
+	a, state, h := testApp(t)
+	a.ordering.runtime = runtimeFixture(t)
 	dataDir := filepath.Join(state, "ordering")
 	if err := os.MkdirAll(dataDir, 0700); err != nil {
 		t.Fatal(err)
@@ -75,6 +76,11 @@ func TestMiniappInstallUpdateStaticAndRemovePreservesData(t *testing.T) {
 	}
 
 	first := packageFixture(t, key, "1.0.0", "first")
+	withoutNode, _, _ := testApp(t)
+	withoutNode.ordering.runtime.legacyDir = t.TempDir()
+	if _, err := withoutNode.installPackage(first, false); err == nil {
+		t.Fatal("thin package installed without a usable runtime")
+	}
 	if res := rawMiniappRequest(t, h, http.MethodPost, "/api/miniapps", first); res.Code != http.StatusOK {
 		t.Fatalf("first install = %d %s", res.Code, res.Body)
 	}
@@ -100,11 +106,17 @@ func TestMiniappInstallUpdateStaticAndRemovePreservesData(t *testing.T) {
 	}
 
 	second := packageFixture(t, key, "2.0.0", "second")
+	if _, err := a.installPackage(second, true); err == nil {
+		t.Fatal("accepted an unexpected compatibility version")
+	}
 	if res := rawMiniappRequest(t, h, http.MethodPost, "/api/miniapps", second); res.Code != http.StatusOK {
 		t.Fatalf("update = %d %s", res.Code, res.Body)
 	}
 	if got, err := os.ReadFile(filepath.Join(installed, "service.mjs")); err != nil || !strings.Contains(string(got), "second") {
 		t.Fatalf("updated package missing: %q, %v", got, err)
+	}
+	if err := a.upgradeOrdering(t.TempDir()); err != nil {
+		t.Fatalf("attempted to migrate a newer app: %v", err)
 	}
 	var list struct {
 		Apps []miniapp.Manifest `json:"apps"`

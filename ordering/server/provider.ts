@@ -46,8 +46,12 @@ export function runtimeConfiguration(): Configuration {
     ...(active ? { model: active.identity.model } : {}),
   });
 }
-export function workspaceReady() {
+export function providerConnected() {
   return active !== null;
+}
+// Kept for callers that historically used provider access as a workspace gate.
+export function workspaceReady() {
+  return providerConnected();
 }
 /** Issued only from the private selection created by verified catalog membership. */
 export function captureProviderLease(): ProviderLease {
@@ -150,7 +154,8 @@ export function publicProviderState() {
     liveEnabled: config.enabled,
     provider: config.enabled ? "AI service" : null,
     model: null,
-    workspaceReady: workspaceReady(),
+    providerConnected: providerConnected(),
+    workspaceReady: providerConnected(),
   };
 }
 export function disconnectProvider() {

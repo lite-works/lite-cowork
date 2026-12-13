@@ -100,6 +100,114 @@ func TestOrderingPayloadAllowlist(t *testing.T) {
 	}
 }
 
+func TestOrderingBundledRuntimeIsOptionalVersionedPair(t *testing.T) {
+	pub, key := testKey(t)
+	old := PublicKeyHex
+	PublicKeyHex = fmtHex(pub)
+	t.Cleanup(func() { PublicKeyHex = old })
+
+	for _, version := range []string{"0.3.0", "0.3.1"} {
+		root := t.TempDir()
+		_ = os.Mkdir(filepath.Join(root, "dist"), 0o755)
+		_ = os.WriteFile(filepath.Join(root, "dist", "index.html"), []byte("ui"), 0o644)
+		m := validManifest("ordering")
+		m.Version = version
+		if _, err := Pack(root, m, key); err != nil {
+			t.Fatalf("thin Ordering %s package rejected: %v", version, err)
+		}
+	}
+
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "dist"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "dist", "index.html"), []byte("ui"), 0o644)
+	_ = os.Mkdir(filepath.Join(root, "runtime"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "runtime", "node.exe"), []byte("node"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "runtime", "NODE-LICENSE.txt"), []byte("license"), 0o644)
+	m := validManifest("ordering")
+	m.Version = "0.3.1"
+	data, err := Pack(root, m, key)
+	if err != nil {
+		t.Fatalf("complete 0.3.1 runtime pair rejected: %v", err)
+	}
+	dest := filepath.Join(t.TempDir(), "installed")
+	if _, err := Extract(data, dest); err != nil {
+		t.Fatalf("signed complete runtime package failed extraction: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name    string
+		version string
+		files   map[string][]byte
+	}{
+		{"node without license", "0.3.1", map[string][]byte{"dist/index.html": []byte("ui"), "runtime/node.exe": []byte("node")}},
+		{"license without node", "0.3.1", map[string][]byte{"dist/index.html": []byte("ui"), "runtime/NODE-LICENSE.txt": []byte("license")}},
+		{"pair in 0.3.0", "0.3.0", map[string][]byte{"dist/index.html": []byte("ui"), "runtime/node.exe": []byte("node"), "runtime/NODE-LICENSE.txt": []byte("license")}},
+	} {
+		badManifest := validManifest("ordering")
+		badManifest.Version = tc.version
+		bad := signedArchive(t, key, badManifest, tc.files)
+		if _, err := Extract(bad, filepath.Join(t.TempDir(), tc.name)); err == nil {
+			t.Errorf("Extract accepted %s", tc.name)
+		}
+	}
+}
+
+func TestVerifyLegacyOrderingRejectsModifiedOrMalformedInstalledTree(t *testing.T) {
+	pub, key := testKey(t)
+	old := PublicKeyHex
+	PublicKeyHex = fmtHex(pub)
+	t.Cleanup(func() { PublicKeyHex = old })
+
+	root := t.TempDir()
+	manifest := validManifest("ordering")
+	manifest.Version = "0.3.0"
+	manifestBytes, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, manifestName), manifestBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "dist"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "dist", "index.html"), []byte("modified"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLegacyOrdering(root); err == nil {
+		t.Fatal("unsigned installed tree unexpectedly verified")
+	}
+	entries, err := packageEntries(root, manifest, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := packageDigest(entries)
+	original := legacyOrderingSignatures
+	t.Cleanup(func() { legacyOrderingSignatures = original })
+	legacyOrderingSignatures = []string{hex.EncodeToString(ed25519.Sign(key, digest[:]))}
+	if err := os.WriteFile(filepath.Join(root, ".lile-manifest.json"), manifestBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLegacyOrdering(root); err != nil {
+		t.Fatalf("authentic prior installation rejected: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".lile-manifest.json"), []byte("different"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLegacyOrdering(root); err == nil {
+		t.Fatal("different sidecar manifest unexpectedly ignored")
+	}
+	if err := os.Remove(filepath.Join(root, ".lile-manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "runtime-node.exe"), []byte("unexpected"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyLegacyOrdering(root); err == nil {
+		t.Fatal("out-of-allowlist file unexpectedly accepted")
+	}
+}
+
 func TestManifestCapabilityDeclarations(t *testing.T) {
 	m := validManifest("sample-app")
 	m.Permissions = []string{"storage", "request", "ai", "documents", "clipboard", "openExternal"}
