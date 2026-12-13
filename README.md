@@ -1,4 +1,4 @@
-# Lite Cowork
+# [Lite Cowork](https://github.com/stancsz/lite-cowork)
 
 A small Windows desktop for opening and editing local files. Open a file directly, create an untitled document, or use **Save As** to choose its location. You do not need to choose a workspace folder or configure an AI service to edit a file.
 
