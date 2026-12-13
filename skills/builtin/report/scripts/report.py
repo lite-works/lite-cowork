@@ -33,9 +33,9 @@ def main() -> int:
             rows.append((identifier, raw_amount))
             total += amount
     if not rows:
-        raise ValueError("CSV contains no sales rows")
+        raise ValueError("CSV contains no data rows")
 
-    report = "# Sales report\n\n"
+    report = "# Table summary\n\n"
     report += "## Source rows\n\n"
     report += tabulate(rows, headers=("Source ID", "Amount"), tablefmt="github", disable_numparse=True)
     report += "\n\n## Total\n\n"

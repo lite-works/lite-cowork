@@ -24,26 +24,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
-export type MiniApp = {
-  id: string;
-  version: string;
-  name: { en: string; zh?: string };
-  description: { en: string; zh?: string };
-  permissions?: string[];
-  allowedHosts?: string[];
-};
-
 export const api = {
-  invoke: (id: string, method: string, args: object) =>
-    request<{value: unknown}>(`/api/app-bridge/${encodeURIComponent(id)}`, {
-      method: "POST", body: JSON.stringify({ ...args, method }),
-    }),
-  miniApps: () => request<{ apps: MiniApp[] }>("/api/miniapps"),
-  installMiniApp: (file: File) => request<MiniApp>("/api/miniapps", {
-    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
-  }),
-  removeMiniApp: (id: string) => request<void>(`/api/miniapps/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  state: () => request<AppState>("/api/state"),
+  openApps: () => request<{ ok: boolean }>("/api/apps/open", { method: "POST" }),
+  state: (diagnostics = false) => request<AppState>(diagnostics ? "/api/state?diagnostics=1" : "/api/state"),
   access: () => request<{ mode: "ask" | "auto" | "full" }>("/api/access"),
   setAccess: (mode: "ask" | "auto" | "full") =>
     request<{ mode: "ask" | "auto" | "full" }>("/api/access", {
@@ -61,13 +44,9 @@ export const api = {
     prompt: string;
     skill?: string;
     parent?: string;
+    repeatOf?: string;
   }) =>
     request<Task>("/api/tasks", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
-  createSalesReport: (input: { id: string; workspace: string; path: string; previousTaskId?: string }) =>
-    request<Task>("/api/reports/sales", {
       method: "POST",
       body: JSON.stringify(input),
     }),

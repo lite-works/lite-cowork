@@ -76,6 +76,8 @@ function controlName(input: string, kind: string, readOnly: boolean) {
 }
 
 export function DocumentEditor({
+  draft = false,
+  saveAs,
   workspace,
   path,
   kind,
@@ -86,6 +88,8 @@ export function DocumentEditor({
   onInPlaceSaved,
   onDirtyChange,
 }: {
+  draft?: boolean;
+  saveAs?: (content: Uint8Array) => Promise<void>;
   workspace: string;
   path: string;
   kind: string;
@@ -97,7 +101,7 @@ export function DocumentEditor({
   onDirtyChange?: (dirty: boolean) => void;
 }) {
   const t = useEditorText();
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(draft);
   const baseValue = useMemo(() => initialValue(source, kind), [source, kind]);
   const [value, setValue] = useState<EditorValue>(() => initialValue(source, kind));
   const [copyName, setCopyName] = useState(() => controlName(path, kind, readOnly));
@@ -115,15 +119,15 @@ export function DocumentEditor({
   useEffect(() => {
     setValue(initialValue(source, kind));
     setCopyName(controlName(path, kind, readOnly));
-    setEditing(false);
+    setEditing(draft);
     setConfirmedOverwrite(false);
     setError('');
-  }, [source, path, kind, readOnly]);
+  }, [source, path, kind, readOnly, draft]);
 
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
-    if (!editing || readOnly || accessReady) return;
+    if (saveAs || !editing || readOnly || accessReady) return;
     let active = true;
     fetch('/api/access', { credentials: 'same-origin' }).then(async response => {
       if (!response.ok) throw await responseError(response);
@@ -139,7 +143,7 @@ export function DocumentEditor({
       setError(e instanceof Error ? t('Could not read save mode', '无法读取保存模式') + ' · ' + e.message : t('Could not read save mode', '无法读取保存模式。'));
     });
     return () => { active = false; };
-  }, [editing, readOnly, accessReady, t]);
+  }, [editing, readOnly, accessReady, saveAs, t]);
 
   const onEdit = () => {
     if (readOnly) return;
@@ -187,18 +191,6 @@ export function DocumentEditor({
   }, [readOnly, editing, dirty, saving, accessReady, accessMode, confirmedOverwrite, path, kind, source, workspace, value, onInPlaceSaved, t]);
 
   useEffect(() => {
-    if (!editing || readOnly) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        void saveInPlace();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, readOnly, saveInPlace]);
-
-  useEffect(() => {
     if (!dirty || !editing) return;
     const preventClose = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
     window.addEventListener('beforeunload', preventClose);
@@ -210,6 +202,10 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
+      if (saveAs) {
+        await saveAs(editing && dirty ? asBytes(value) : source);
+        return;
+      }
       const { files } = await api.files(workspace);
       const desired = copyFilename(copyName, kind);
       const dot = desired.lastIndexOf('.');
@@ -225,7 +221,19 @@ export function DocumentEditor({
     } finally {
       setSaving(false);
     }
-  }, [saving, workspace, copyName, kind, value, baseValue, editing, onSaved, t]);
+  }, [saving, workspace, copyName, kind, value, baseValue, editing, onSaved, t, saveAs, source, dirty]);
+
+  useEffect(() => {
+    if (!editing || readOnly) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void (saveAs ? saveCopy() : saveInPlace());
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, readOnly, saveAs, saveCopy, saveInPlace]);
 
   const editorContent = () => {
     const update = (next: EditorValue) => setValue(next);
@@ -237,13 +245,13 @@ export function DocumentEditor({
   return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
     <div className="document-editor-toolbar">
       <div className="document-editor-file"><FileText size={14}/><span>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">{t('Unsaved', '未保存')}</i>}</div>
-      <label className="document-copy-name"><span>{t('Copy name', '副本文件名')}</span><input data-testid="copy-name" aria-label={t('Copy name', '副本文件名')} value={copyName} onChange={event => setCopyName(event.target.value)}/></label>
+      {!saveAs && <label className="document-copy-name"><span>{t('Copy name', '副本文件名')}</span><input data-testid="copy-name" aria-label={t('Copy name', '副本文件名')} value={copyName} onChange={event => setCopyName(event.target.value)}/></label>}
       {!editing ? <div className="document-editor-actions">
         {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>{t('Edit', '编辑')}</button>}
-        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : t('Save a copy', '另存副本')}</button>
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
       </div> : <div className="document-editor-actions">
-        <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>
-        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : t('Save a copy', '另存副本')}</button>
+        {!saveAs && <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>}
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
         <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>{t('Discard', '放弃')}</button>
       </div>}
     </div>

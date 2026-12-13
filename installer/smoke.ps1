@@ -9,7 +9,6 @@ $ErrorActionPreference = 'Stop'
 $setup = (Resolve-Path $SetupPath).Path
 $upgradeSetup = if ($UpgradeSetupPath) { (Resolve-Path $UpgradeSetupPath).Path } else { $setup }
 $hasUpgradeSetup = $UpgradeSetupPath -and ($upgradeSetup -ne $setup)
-$preservedLegacyRuntimeHashes = @{}
 $uninstallRoot = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $appRegistration = Join-Path $uninstallRoot '{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1'
 if (Test-Path $appRegistration) { throw 'An existing per-user Lite Cowork install is registered. Run this smoke check in a clean Windows user profile to avoid changing it.' }
@@ -104,7 +103,7 @@ function Test-PortOpen([int] $Port) {
 
 function Test-StagedPayloadHashParity {
     $stage = Join-Path (Split-Path -Parent $PSScriptRoot) 'build'
-    $roots = @('lile.exe','lile-launcher.exe','runtime','browser','demo','docs','compat')
+    $roots = @('lile.exe','lile-launcher.exe','browser','demo','docs')
     $staged = @(
         foreach ($entry in $roots) {
             $source = Join-Path $stage $entry
@@ -121,12 +120,7 @@ function Test-StagedPayloadHashParity {
         if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) { throw "Installed file differs from staged build: $relative" }
     }
     $actual = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -notlike 'unins*' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
-    $legacy = @($preservedLegacyRuntimeHashes.Keys)
-    foreach ($relative in $legacy) {
-        $path = Join-Path $install $relative
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $preservedLegacyRuntimeHashes[$relative]) { throw "Upgrade changed or removed the previous runtime file: $relative" }
-    }
-    $extra = @($actual | Where-Object { $_ -notin $staged -and $_ -notin $legacy })
+    $extra = @($actual | Where-Object { $_ -notin $staged })
     if ($extra.Count) { throw "Installed files are absent from staged build: $($extra -join ', ')" }
 }
 
@@ -134,8 +128,6 @@ function Test-PackagedAssetsAndQuickstartLinks {
     $expectedFiles = @(
         'lile.exe',
         'lile-launcher.exe',
-        'runtime\lile-worker.exe',
-        'compat\Ordering.lileapp',
         'browser\lile-browser.exe',
         'browser\Microsoft.Web.WebView2.Core.dll',
         'browser\Microsoft.Web.WebView2.WinForms.dll',
@@ -145,13 +137,16 @@ function Test-PackagedAssetsAndQuickstartLinks {
         'docs\Quickstart.en.html',
         'docs\Quickstart.zh-CN.html',
         'docs\installer.md',
-        'demo\sales.csv'
+        'demo\data.csv'
     )
     foreach ($relativePath in $expectedFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $install $relativePath))) { throw "Installed file missing after candidate setup: $relativePath" }
     }
-    $nodeFiles = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -ieq 'node.exe' -or $_.Name -ieq 'NODE-LICENSE.txt' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
-    if (@($nodeFiles | Where-Object { $_ -notin $preservedLegacyRuntimeHashes.Keys }).Count) { throw 'Core 0.3.1 app contains an unexpected Node runtime file.' }
+    foreach ($relative in @('runtime','ordering','workers','compat','miniapps')) {
+        if (Test-Path -LiteralPath (Join-Path $install $relative)) { throw "Core install unexpectedly contains mini-app path: $relative" }
+    }
+    $nodeFiles = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -ieq 'node.exe' -or $_.Name -ieq 'NODE-LICENSE.txt' -or $_.Name -ieq 'lile-worker.exe' })
+    if ($nodeFiles.Count) { throw 'Core app unexpectedly contains a mini-app runtime or worker.' }
     Test-StagedPayloadHashParity
 
     $shell = New-Object -ComObject WScript.Shell
@@ -171,61 +166,6 @@ function Test-PackagedAssetsAndQuickstartLinks {
     }
 }
 
-function Add-LegacyOrderingRuntimeFixture {
-    $legacy = @(
-        'ordering\node.exe',
-        'ordering\NODE-LICENSE.txt',
-        'ordering\service.mjs',
-        'ordering\pdf.worker.mjs',
-        'ordering\dist\index.html',
-        'ordering\dist\sample-reports\SYNTHETIC_Reorder_Riverbend.csv',
-        'ordering\dist\sample-reports\SYNTHETIC_Other_Stores.csv',
-        'ordering\dist\sample-reports\SYNTHETIC_Future_Prices.csv',
-        'ordering\dist\sample-reports\SYNTHETIC_Current_Prices.csv',
-        'ordering\dist\assets\index-legacy00.js',
-        'ordering\dist\assets\index-legacy00.css',
-        'ordering\workers\lile-worker.exe',
-        'ordering\workers\Dockerfile',
-        'ordering\workers\forecast.py',
-        'ordering\workers\ocr.py',
-        'ordering\workers\requirements.txt'
-    )
-    foreach ($relative in $legacy) {
-        $path = Join-Path $install $relative
-        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
-        [IO.File]::WriteAllText($path, 'legacy 0.2.0 ordering asset', [Text.UTF8Encoding]::new($false))
-    }
-}
-
-function Test-LegacyOrderingRuntimeRemoved {
-    foreach ($relative in @(
-        'ordering\node.exe',
-        'ordering\NODE-LICENSE.txt',
-        'ordering\service.mjs',
-        'ordering\pdf.worker.mjs',
-        'ordering\dist\index.html',
-        'ordering\dist\sample-reports\SYNTHETIC_Reorder_Riverbend.csv',
-        'ordering\dist\sample-reports\SYNTHETIC_Other_Stores.csv',
-        'ordering\dist\sample-reports\SYNTHETIC_Future_Prices.csv',
-        'ordering\dist\sample-reports\SYNTHETIC_Current_Prices.csv',
-        'ordering\dist\assets\index-legacy00.js',
-        'ordering\dist\assets\index-legacy00.css',
-        'ordering\workers\lile-worker.exe',
-        'ordering\workers\Dockerfile',
-        'ordering\workers\forecast.py',
-        'ordering\workers\ocr.py',
-        'ordering\workers\requirements.txt'
-    )) {
-        if (Test-Path -LiteralPath (Join-Path $install $relative)) { throw "Legacy Ordering asset remains after upgrade: $relative" }
-    }
-    foreach ($relative in @('runtime\lile-worker.exe','compat\Ordering.lileapp')) {
-        if (-not (Test-Path -LiteralPath (Join-Path $install $relative) -PathType Leaf)) { throw "Shared runtime file is missing after upgrade: $relative" }
-    }
-    $nodeFiles = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -ieq 'node.exe' -or $_.Name -ieq 'NODE-LICENSE.txt' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
-    if (@($nodeFiles | Where-Object { $_ -notin $preservedLegacyRuntimeHashes.Keys }).Count) { throw 'Legacy 0.2 cleanup left an unexpected Ordering Node runtime or license in the core app.' }
-    if (Test-Path -LiteralPath (Join-Path $install 'miniapps\Ordering.lileapp')) { throw 'Installer unexpectedly embedded the separately distributed Ordering package.' }
-}
-
 try {
     & $PythonPath $fixtureScript seed (Join-Path $data 'lile.sqlite')
     if ($LASTEXITCODE -ne 0) { throw 'Could not create the isolated SQLite fixture.' }
@@ -233,11 +173,7 @@ try {
 
     Invoke-Setup $setup | Out-Null
     if ($hasUpgradeSetup) {
-        foreach ($relative in @('runtime\node.exe','runtime\NODE-LICENSE.txt')) {
-            $path = Join-Path $install $relative
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Previous setup did not install its expected 0.3.0 runtime file: $relative" }
-            $preservedLegacyRuntimeHashes[$relative] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-        }
+        Test-PackagedAssetsAndQuickstartLinks
         Invoke-Setup $upgradeSetup | Out-Null
     } else {
         Test-PackagedAssetsAndQuickstartLinks
@@ -316,13 +252,10 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
     Copy-Item -LiteralPath $cliBackup -Destination $installedCli -Force
     $cliMutated = $false
 
-    # Seed only known 0.2.0 application assets; the upgrade must remove them
-    # while preserving user data and installing the shared runtime.
-    Add-LegacyOrderingRuntimeFixture
+    # Reinstall the standalone core and confirm its files and user data persist.
     Invoke-Setup $upgradeSetup | Out-Null
     Test-PackagedAssetsAndQuickstartLinks
     if (-not (Test-Path -LiteralPath $shortcutPath) -or (Test-Path -LiteralPath (Join-Path $startMenuGroup 'lile.lnk'))) { throw 'Upgrade created a missing or duplicate Start Menu app shortcut.' }
-    Test-LegacyOrderingRuntimeRemoved
     if (-not (Test-Path (Join-Path $data 'upgrade-sentinel.txt'))) { throw 'Upgrade removed the isolated user-data sentinel.' }
     Test-DatabaseFixture
 
@@ -340,7 +273,7 @@ func main() { if len(os.Args) > 1 && os.Args[1] == "stop" { os.Exit(23) } }
         if (-not (Test-Path $newDesktopShortcut) -or (Get-FileHash -Algorithm SHA256 $newDesktopShortcut).Hash -ne $newDesktopBefore) { throw 'The existing Lite Cowork desktop shortcut changed.' }
     } elseif (Test-Path $newDesktopShortcut) { throw 'Uninstall left the Lite Cowork desktop shortcut behind.' }
     if ($desktopBefore -and (Get-FileHash -Algorithm SHA256 $desktopShortcut).Hash -ne $desktopBefore) { throw 'The existing desktop shortcut changed.' }
-    'PASS: per-user install, shortcut icon, isolated doctor, safe stop/missing-CLI upgrade failures, legacy Ordering cleanup, shared runtime install, task/database preservation, upgrade, uninstall, and user-state cleanup.'
+    'PASS: standalone per-user install, shortcut icon, isolated doctor, safe stop/missing-CLI upgrade failures, task/database preservation, reinstall, uninstall, and user-state cleanup.'
 } catch {
     $testFailed = $true
     throw

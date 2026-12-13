@@ -1,21 +1,5 @@
 import JSZip from 'jszip';
 
-export type OrderReport = {
-  store: string;
-  date: string;
-  rows: {
-    sku: string;
-    name: string;
-    action: string;
-    cases: number;
-    donor: string;
-    note: string;
-    suggestedAction: string;
-    suggestedCases: number | null;
-    evidenceId: string;
-  }[];
-};
-
 const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 const CT = 'http://schemas.openxmlformats.org/package/2006/content-types';
 const REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
@@ -54,17 +38,6 @@ function labelValue(label: string, value: unknown) {
   return `<w:p>${run(label, { bold: true, color: '43564F' })}${run(` ${value ?? ''}`)}</w:p>`;
 }
 
-const border = '<w:top w:val="single" w:sz="5" w:space="0" w:color="D8DFDA"/><w:left w:val="single" w:sz="5" w:space="0" w:color="D8DFDA"/><w:bottom w:val="single" w:sz="5" w:space="0" w:color="D8DFDA"/><w:right w:val="single" w:sz="5" w:space="0" w:color="D8DFDA"/><w:insideH w:val="single" w:sz="4" w:space="0" w:color="E5EAE6"/><w:insideV w:val="single" w:sz="4" w:space="0" w:color="E5EAE6"/>';
-
-function table(headers: string[], rows: string[][]) {
-  const widths = headers.length === 6 ? [1420, 2140, 1350, 850, 1450, 2150] : headers.map(() => Math.floor(9360 / headers.length));
-  const cell = (content: string, index: number, heading = false) =>
-    `<w:tc><w:tcPr><w:tcW w:w="${widths[index]}" w:type="dxa"/>${heading ? '<w:shd w:fill="43564F"/><w:vAlign w:val="center"/>' : '<w:vAlign w:val="top"/>'}</w:tcPr>${content || '<w:p/>'}</w:tc>`;
-  const header = `<w:tr><w:trPr><w:tblHeader w:val="true"/><w:cantSplit/></w:trPr>${headers.map((value, index) => cell(paragraph(value, '', { bold: true, color: 'FFFFFF', size: 18 }), index, true)).join('')}</w:tr>`;
-  const body = rows.map((row) => `<w:tr><w:trPr><w:cantSplit/></w:trPr>${row.map((value, index) => cell(value, index)).join('')}</w:tr>`).join('');
-  return `<w:tbl><w:tblPr><w:tblW w:w="9360" w:type="dxa"/><w:tblLayout w:type="fixed"/><w:tblBorders>${border}</w:tblBorders><w:tblCellMar><w:top w:w="90" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="90" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${widths.map((width) => `<w:gridCol w:w="${width}"/>`).join('')}</w:tblGrid>${header}${body}</w:tbl>`;
-}
-
 function blank() {
   // Empty runs keep the document blank while giving the editor editable fields.
   return paragraph('', 'Title') + paragraph('') + paragraph('');
@@ -89,35 +62,6 @@ function memo(lang: 'zh' | 'en') {
   ].join('');
 }
 
-function order(report: OrderReport | undefined, lang: 'zh' | 'en') {
-  if (!report) throw new Error('An OrderReport is required to generate an order document.');
-  const zh = lang === 'zh';
-  const rows = report.rows.map((item) => {
-    const detail = [
-      labelValue(zh ? '备注：' : 'Note:', item.note),
-      labelValue(zh ? '建议：' : 'Suggested:', item.suggestedAction),
-      labelValue(zh ? '建议箱数：' : 'Suggested cases:', item.suggestedCases == null ? (zh ? '未提供' : 'Not provided') : item.suggestedCases),
-      labelValue(zh ? '依据编号：' : 'Evidence ID:', item.evidenceId),
-    ].join('');
-    return [
-      paragraph(item.sku), paragraph(item.name), paragraph(item.action),
-      paragraph(item.cases), paragraph(item.donor), detail,
-    ];
-  });
-  return [
-    paragraph(zh ? '门店订货审核稿' : 'Store Order Review', 'Title'),
-    paragraph(zh ? '草稿 · 仅供内部审核，不得直接发送供应商' : 'DRAFT · For internal review only. Do not submit to a supplier.', 'Subtitle', { color: 'A34E36', bold: true }),
-    labelValue(zh ? '门店：' : 'Store:', report.store),
-    labelValue(zh ? '日期：' : 'Date:', report.date),
-    paragraph(zh ? '请在提交前核对商品、数量及证据。本文为审核稿，不构成供应商订单。' : 'Verify items, quantities, and evidence before any next step. This review draft is not a supplier order.', '', { italic: true, color: '59665F' }),
-    table(
-      zh ? ['SKU', '商品', '操作', '箱数', '调出门店', '备注与建议'] : ['SKU', 'Item', 'Action', 'Cases', 'Donor', 'Notes & suggestions'],
-      rows,
-    ),
-  ].join('');
-}
-
-/** Build an article document while preserving the reviewed title and body text. */
 function article(input: { title: string; body: string; sources?: string[] }, lang: 'zh' | 'en') {
   const zh = lang === 'zh';
   // Blank lines delimit Word paragraphs; single line breaks remain visible line breaks.
@@ -153,9 +97,9 @@ async function makePackage(body: string, title: string): Promise<Uint8Array> {
 }
 
 /** Create an editable DOCX using the browser app's existing JSZip dependency. */
-export async function makeWord(kind: 'blank' | 'memo' | 'order', lang: 'zh' | 'en', report?: OrderReport): Promise<Uint8Array> {
-  const body = kind === 'blank' ? blank() : kind === 'memo' ? memo(lang) : order(report, lang);
-  const title = kind === 'order' ? 'Store Order Review Draft' : kind === 'memo' ? 'Memorandum Template' : 'New Document';
+export async function makeWord(kind: 'blank' | 'memo', lang: 'zh' | 'en'): Promise<Uint8Array> {
+  const body = kind === 'blank' ? blank() : memo(lang);
+  const title = kind === 'memo' ? 'Memorandum Template' : 'New Document';
   return makePackage(body, title);
 }
 

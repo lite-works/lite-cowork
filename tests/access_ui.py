@@ -87,7 +87,7 @@ def new_page(browser: Browser, base_url: str, token: str) -> tuple[object, Page]
 
 
 def set_full_mode(page: Page) -> None:
-    page.locator(".top-actions button[title='Settings']").click()
+    page.get_by_test_id("open-settings").click()
     page.get_by_role("heading", name="Workspace settings").wait_for()
     select = page.locator(".access-mode-select")
     select.wait_for(state="visible")
@@ -103,11 +103,22 @@ def set_full_mode(page: Page) -> None:
 
 
 def open_notes(page: Page) -> None:
-    page.locator("button[title='Browse files']").click()
+    browse = page.get_by_test_id("open-documents")
+    if not browse.is_visible():
+        page.get_by_test_id("menu").click()
+        browse.wait_for(state="visible", timeout=5_000)
+    browse.click()
     file_row = page.locator("button.file-row").filter(has_text="notes.md")
     file_row.wait_for(state="visible")
     file_row.click()
     page.get_by_test_id("edit-document").wait_for(state="visible")
+
+
+def select_workspace(page: Page, name: str) -> None:
+    page.get_by_test_id("menu").click()
+    row = page.locator(".project-row").filter(has_text=name)
+    row.wait_for(state="visible")
+    row.click()
 
 
 def main() -> int:
@@ -167,7 +178,7 @@ def main() -> int:
                         context, page = new_page(browser, base_url, browser_token(base_url, bearer))
                         unexpected_dialogs: list[str] = []
                         page.on("dialog", lambda dialog: (unexpected_dialogs.append(dialog.message), dialog.dismiss()))
-                        page.locator(".project-row").filter(has_text=workspace.name).wait_for(state="visible")
+                        select_workspace(page, workspace.name)
                         set_full_mode(page)
                         context.close()
 
@@ -175,8 +186,8 @@ def main() -> int:
                         # mode save, proving the setting is read from the host.
                         context, page = new_page(browser, base_url, browser_token(base_url, bearer))
                         page.on("dialog", lambda dialog: (unexpected_dialogs.append(dialog.message), dialog.dismiss()))
-                        page.locator(".project-row").filter(has_text=workspace.name).wait_for(state="visible")
-                        page.locator("button[title='Settings']").click()
+                        select_workspace(page, workspace.name)
+                        page.get_by_test_id("open-settings").click()
                         page.locator(".access-mode-select").wait_for(state="visible")
                         if page.locator(".access-mode-select").input_value() != "full":
                             raise AssertionError("Full mode was not active in a fresh browser session")
@@ -205,8 +216,8 @@ def main() -> int:
                             raise AssertionError("workspace registration did not persist across host restart")
 
                         context, page = new_page(browser, base_url, browser_token(base_url, bearer))
-                        page.locator(".project-row").filter(has_text=workspace.name).wait_for(state="visible")
-                        page.locator("button[title='Settings']").click()
+                        select_workspace(page, workspace.name)
+                        page.get_by_test_id("open-settings").click()
                         page.locator(".access-mode-select").wait_for(state="visible")
                         persisted_mode = page.locator(".access-mode-select").input_value()
                         if persisted_mode != "full":

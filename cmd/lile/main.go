@@ -28,7 +28,7 @@ import (
 	"lile/web"
 )
 
-var version = "0.3.0"
+var version = "0.4.0"
 
 type client struct{ url, token string }
 
@@ -215,18 +215,7 @@ func command() error {
 				http.Error(w, "local only", 403)
 				return
 			}
-			// The 0.2.0 service worker can still control the first upgraded
-			// window. Its navigation fallback excludes /api/ but would otherwise
-			// replace the first mini app iframe with a cached desktop shell.
-			if (r.Method == http.MethodGet || r.Method == http.MethodHead) && strings.HasPrefix(r.URL.Path, "/api/desktop/miniapps/") {
-				r.URL.Path = strings.TrimPrefix(r.URL.Path, "/api/desktop")
-				r.URL.RawPath = ""
-			}
 			w.Header().Set("X-Frame-Options", "DENY")
-			if strings.HasPrefix(r.URL.Path, "/ordering/") || strings.HasPrefix(r.URL.Path, "/miniapps/") {
-				w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-				w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'")
-			}
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			if r.Method == http.MethodGet && r.URL.Path == "/api/desktop" {

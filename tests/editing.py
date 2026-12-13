@@ -99,11 +99,19 @@ def launch_browser(playwright) -> tuple[Browser, str]:
 
 def open_file(page: Page, filename: str) -> None:
     if not page.locator(".artifact-drawer").count():
-        page.locator(".top-actions button[title='Browse files']").click()
+        browse_files(page)
     row = page.locator(".artifact-drawer .file-row").filter(has_text=filename).first
     row.wait_for(state="visible", timeout=10_000)
     row.click()
     page.locator(".file-viewer-header .file-name span").filter(has_text=filename).wait_for(timeout=10_000)
+
+
+def browse_files(page: Page) -> None:
+    browse = page.get_by_test_id("open-documents")
+    if not browse.is_visible():
+        page.get_by_test_id("menu").click()
+        browse.wait_for(state="visible", timeout=5_000)
+    browse.click()
 
 
 def close_preview(page: Page) -> None:
@@ -213,11 +221,13 @@ def save_copy(page: Page, filename: str) -> None:
 
 
 def ensure_english(page: Page) -> None:
-    heading = page.locator(".hero h1")
+    heading = page.locator(".file-first-home .hero h1")
     heading.wait_for(state="visible", timeout=10_000)
-    if "What would you like" not in heading.inner_text():
-        page.locator(".lang-button").click()
-        page.locator(".hero h1", has_text="What would you like").wait_for(timeout=5_000)
+    if "Start with a file" not in heading.inner_text():
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("language-en").click()
+        page.locator(".modal-card .modal-head button").click()
+        page.locator(".file-first-home .hero h1", has_text="Start with a file").wait_for(timeout=5_000)
 
 
 def run_case(
@@ -392,7 +402,7 @@ def run_editing(exe: Path, output: Path) -> dict[str, object]:
                     page.goto(f"{base_url}/#local={ephemeral}", wait_until="networkidle", timeout=20_000)
                     page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
                     ensure_english(page)
-                    page.locator(".top-actions button[title='Browse files']").click()
+                    browse_files(page)
                     page.locator(".artifact-drawer .file-row").first.wait_for(state="visible", timeout=10_000)
 
                     for kind in ("docx", "pptx", "xlsx", "md", "pdf"):
@@ -409,7 +419,7 @@ def run_editing(exe: Path, output: Path) -> dict[str, object]:
                             page.goto(base_url, wait_until="domcontentloaded", timeout=15_000)
                             page.wait_for_load_state("networkidle", timeout=15_000)
                             page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
-                            page.locator(".top-actions button[title='Browse files']").click()
+                            browse_files(page)
                     originals_after = {name: sha256(workspace / name) for name in SOURCE_FILES.values()}
                     results["originals_unchanged"] = originals_after == original_hashes
                     results["original_hashes"] = {
