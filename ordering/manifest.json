@@ -1,0 +1,12 @@
+{
+  "id": "ordering",
+  "version": "0.2.1",
+  "name": {
+    "en": "Ordering",
+    "zh": "订酒系统"
+  },
+  "description": {
+    "en": "Prepare and review weekly store orders.",
+    "zh": "准备并审核每周门店订货。"
+  }
+}

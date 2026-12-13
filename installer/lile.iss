@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.2.0"
+  #define AppVersion "0.2.1"
 #endif
 #ifndef RepoRoot
   #define RepoRoot ".."
@@ -34,14 +34,28 @@ ChangesEnvironment=no
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [InstallDelete]
-; Retire Vite's generated, content-hashed entry points when upgrading.
+; Remove only known 0.2.0 Ordering runtime files during the platform migration.
+Type: files; Name: "{app}\ordering\node.exe"
+Type: files; Name: "{app}\ordering\NODE-LICENSE.txt"
+Type: files; Name: "{app}\ordering\service.mjs"
+Type: files; Name: "{app}\ordering\pdf.worker.mjs"
+Type: files; Name: "{app}\ordering\dist\index.html"
+Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Reorder_Riverbend.csv"
+Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Other_Stores.csv"
+Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Future_Prices.csv"
+Type: files; Name: "{app}\ordering\dist\sample-reports\SYNTHETIC_Current_Prices.csv"
 Type: files; Name: "{app}\ordering\dist\assets\index-????????.js"
 Type: files; Name: "{app}\ordering\dist\assets\index-????????.css"
+Type: files; Name: "{app}\ordering\workers\lile-worker.exe"
+Type: files; Name: "{app}\ordering\workers\Dockerfile"
+Type: files; Name: "{app}\ordering\workers\forecast.py"
+Type: files; Name: "{app}\ordering\workers\ocr.py"
+Type: files; Name: "{app}\ordering\workers\requirements.txt"
 
 [Files]
 Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BuildDir}\ordering\*"; DestDir: "{app}\ordering"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#BuildDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs

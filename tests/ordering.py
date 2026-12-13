@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 
 UPSTREAM = Path(__file__).resolve().parent / "ordering"
+DEFAULT_PACKAGE = Path(__file__).resolve().parents[1] / "installer" / "dist" / "Ordering.lileapp"
 FIXTURES = (
     ("SYNTHETIC_Reorder_Riverbend.csv", "reorder"),
     ("SYNTHETIC_Other_Stores.csv", "reference"),
@@ -113,6 +114,56 @@ def read_local_bearer(data_dir):
     if not value:
         raise RuntimeError("temporary local bearer was empty")
     return value
+
+
+def install_package(base_url: str, local_bearer: str, package_path: Path) -> dict:
+    """Install a signed Mini App with the host's authenticated local API."""
+    package_path = Path(package_path).resolve(strict=True)
+    parsed = urlsplit(base_url)
+    body = package_path.read_bytes()
+    conn = http.client.HTTPConnection(parsed.netloc, timeout=60)
+    try:
+        conn.request(
+            "POST", "/api/miniapps", body=body,
+            headers={
+                "Authorization": f"Bearer {local_bearer}",
+                "Content-Type": "application/octet-stream",
+            },
+        )
+        response = conn.getresponse()
+        raw = response.read()
+        if response.status != 200:
+            raise RuntimeError(f"POST /api/miniapps failed with HTTP {response.status}")
+        try:
+            manifest = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("POST /api/miniapps returned invalid JSON") from exc
+        if not isinstance(manifest, dict) or manifest.get("id") != "ordering":
+            raise RuntimeError("installed Mini App package did not identify as Ordering")
+        return manifest
+    finally:
+        conn.close()
+
+
+def installed_packages(base_url: str, local_bearer: str) -> list[dict]:
+    """List installed Mini Apps through the authenticated local API."""
+    parsed = urlsplit(base_url)
+    conn = http.client.HTTPConnection(parsed.netloc, timeout=15)
+    try:
+        conn.request("GET", "/api/miniapps", headers={"Authorization": f"Bearer {local_bearer}"})
+        response = conn.getresponse()
+        raw = response.read()
+        if response.status != 200:
+            raise RuntimeError(f"GET /api/miniapps failed with HTTP {response.status}")
+        try:
+            apps = json.loads(raw).get("apps")
+        except (UnicodeDecodeError, json.JSONDecodeError, AttributeError) as exc:
+            raise RuntimeError("GET /api/miniapps returned invalid JSON") from exc
+        if not isinstance(apps, list):
+            raise RuntimeError("GET /api/miniapps omitted its app list")
+        return apps
+    finally:
+        conn.close()
 
 
 def browser_api(base_url, local_bearer):
@@ -226,7 +277,7 @@ def wait_stopped(process):
         process.wait(timeout=5)
 
 
-def ordering_check(exe, source_profile, fixture_dir, analyze):
+def ordering_check(exe, source_profile, fixture_dir, analyze, package_path):
     with tempfile.TemporaryDirectory(prefix="lile-ordering-live-") as temporary:
         temp = Path(temporary)
         data_dir = temp / "profile"
@@ -240,7 +291,9 @@ def ordering_check(exe, source_profile, fixture_dir, analyze):
         process = start_host(exe, data_dir, port, log_path, isolated_home)
         try:
             wait_ready(base_url, process, data_dir)
-            api = browser_api(base_url, read_local_bearer(data_dir))
+            local_bearer = read_local_bearer(data_dir)
+            package_manifest = install_package(base_url, local_bearer, package_path)
+            api = browser_api(base_url, local_bearer)
             locked = api_json(api, "GET", "/api/ordering/state")
             assert_locked(locked, "before provider verification")
             if locked.get("dataset") is not None or locked.get("decisions") not in ({}, None):
@@ -321,7 +374,11 @@ def ordering_check(exe, source_profile, fixture_dir, analyze):
             wait_stopped(process)
             process = start_host(exe, data_dir, port, log_path, isolated_home)
             wait_ready(base_url, process, data_dir)
-            api = browser_api(base_url, read_local_bearer(data_dir))
+            local_bearer = read_local_bearer(data_dir)
+            installed = installed_packages(base_url, local_bearer)
+            if not any(item.get("id") == package_manifest["id"] for item in installed):
+                raise RuntimeError("installed Ordering package did not persist after process restart")
+            api = browser_api(base_url, local_bearer)
             after_restart = api_json(api, "GET", "/api/ordering/state")
             assert_locked(after_restart, "after process restart")
             if after_restart.get("dataset") is not None or after_restart.get("decisions") not in ({}, None):
@@ -363,6 +420,7 @@ def ordering_check(exe, source_profile, fixture_dir, analyze):
                 "draft_export": "human-reviewed draft; no supplier submission",
                 "consent": "agent request rejected; uploaded-report permission remained off",
                 "restart": "saved report and draft reopened after provider reconnect",
+                "miniapp_restart": "signed Ordering package remained installed after process restart",
                 "provider_calls": "preset checks + synthetic analysis" if analyze else "preset checks only",
             }
         finally:
@@ -379,10 +437,12 @@ def main():
     parser.add_argument("--exe", required=True, type=Path)
     parser.add_argument("--live", action="store_true", required=True)
     parser.add_argument("--fixtures", type=Path, default=UPSTREAM / "fixtures")
+    parser.add_argument("--package", type=Path, default=DEFAULT_PACKAGE, help="signed Ordering.lileapp package")
     parser.add_argument("--analyze", action="store_true", help="Send synthetic evidence to OpenRouter for a paid analysis")
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
     fixture_dir = args.fixtures.resolve(strict=True)
+    package_path = args.package.resolve(strict=True)
     configured_data = os.environ.get("LILE_DATA_DIR")
     if configured_data:
         source_profile = Path(configured_data)
@@ -393,7 +453,7 @@ def main():
         source_profile = Path(local_app_data) / "lile" / "data"
     if not (source_profile / "openrouter.dpapi").is_file():
         parser.error("existing protected credential cache was not found")
-    result = ordering_check(exe, source_profile, fixture_dir, args.analyze)
+    result = ordering_check(exe, source_profile, fixture_dir, args.analyze, package_path)
     print(json.dumps(result, ensure_ascii=False))
 
 

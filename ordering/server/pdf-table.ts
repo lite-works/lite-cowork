@@ -51,6 +51,7 @@ async function runLocalOcr(buffer: Buffer, inputKind: "pdf" | "png" | "jpeg"): P
         LOCALAPPDATA: process.env.LOCALAPPDATA,
         ProgramFiles: process.env.ProgramFiles,
         CELLAR_OCR_MODELS: models,
+        LILE_ORDERING_WORKERS_DIR: process.env.LILE_ORDERING_WORKERS_DIR,
         PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK: "True",
       },
     });

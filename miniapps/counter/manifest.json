@@ -1,0 +1,9 @@
+{
+  "id": "counter",
+  "version": "1.0.0",
+  "name": { "en": "Counter", "zh": "计数器" },
+  "description": {
+    "en": "A small bilingual tally counter that remembers its count.",
+    "zh": "一个会记住计数的双语小计数器。"
+  }
+}

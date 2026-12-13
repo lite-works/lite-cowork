@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "server", "scripts", "tests", "*.ts"]
+  "include": ["src", "server", "scripts", "tests", "*.ts", "../miniapps/sdk/index.ts"]
 }

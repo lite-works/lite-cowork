@@ -24,7 +24,19 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
+export type MiniApp = {
+  id: string;
+  version: string;
+  name: { en: string; zh?: string };
+  description: { en: string; zh?: string };
+};
+
 export const api = {
+  miniApps: () => request<{ apps: MiniApp[] }>("/api/miniapps"),
+  installMiniApp: (file: File) => request<MiniApp>("/api/miniapps", {
+    method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+  }),
+  removeMiniApp: (id: string) => request<void>(`/api/miniapps/${encodeURIComponent(id)}`, { method: "DELETE" }),
   state: () => request<AppState>("/api/state"),
   access: () => request<{ mode: "ask" | "auto" | "full" }>("/api/access"),
   setAccess: (mode: "ask" | "auto" | "full") =>

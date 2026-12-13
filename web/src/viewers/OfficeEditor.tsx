@@ -5,6 +5,25 @@ import './office-editor.css';
 
 export type OfficeKind = 'docx' | 'pptx' | 'xlsx';
 
+function officeError(message: string, t: ReturnType<typeof useEditorText>) {
+  const known: Record<string, [string, string]> = {
+    '无法读取 Office 文件': ['Could not read the Office file.', '无法读取 Office 文件'],
+    '保存编辑失败': ['Could not save the edit.', '保存编辑失败'],
+    '找不到需要更新的 Office XML 内容': ['Could not find the Office XML entry to update.', '找不到需要更新的 Office XML 内容'],
+    '找不到需要更新的文字片段': ['Could not find the text run to update.', '找不到需要更新的文字片段'],
+    '为保护本地文件安全，不支持包含 DOCTYPE 的 Office XML': ['Office XML containing a DOCTYPE is not supported for local file safety.', '为保护本地文件安全，不支持包含 DOCTYPE 的 Office XML'],
+    'Office XML 内容无效或无法解析': ['Office XML is invalid or could not be parsed.', 'Office XML 内容无效或无法解析'],
+    '工作簿中缺少 xl/workbook.xml': ['The workbook is missing xl/workbook.xml.', '工作簿中缺少 xl/workbook.xml'],
+    '工作簿中没有可读取的工作表': ['The workbook contains no readable worksheets.', '工作簿中没有可读取的工作表'],
+    '工作表 XML 缺少 sheetData': ['The worksheet XML is missing sheetData.', '工作表 XML 缺少 sheetData'],
+    '单元格地址无效': ['Invalid cell address.', '单元格地址无效'],
+  };
+  const pair = known[message];
+  if (pair) return t(pair[0], pair[1]);
+  const missing = /^文件中未找到 (DOCX|PPTX) 正文 XML$/.exec(message);
+  return missing ? t(`No ${missing[1]} body XML was found in the file.`, `文件中未找到 ${missing[1]} 正文 XML`) : message;
+}
+
 export function OfficeDocumentEditor({
   kind,
   bytes,
@@ -90,7 +109,7 @@ export function OfficeDocumentEditor({
     return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry));
   }, [commitXml]);
 
-  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{error}</span></div>;
+  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{officeError(error, t)}</span></div>;
   if (!model) return <div className="office-editor office-editor-loading" data-testid="office-document-editor" data-office-kind={kind}>{t('Reading file…', '正在读取文件…')}</div>;
 
   return <div className="office-editor" data-testid="office-document-editor" data-office-kind={kind}>
@@ -455,7 +474,7 @@ function WorkbookEditor({
   };
 
   return <div className="office-workbook">
-    <div className="office-sheet-tabs" role="tablist" aria-label="工作表">
+    <div className="office-sheet-tabs" role="tablist" aria-label={t('Worksheets', '工作表')}>
       {model.sheets.map((item, index) => <button
         key={`${item.path}:${item.name}`}
         type="button"
@@ -469,11 +488,11 @@ function WorkbookEditor({
       <span className="office-range-label">{range}</span>
     </div>
     <div className="office-formula-row">
-      <div className="office-name-box" aria-label="当前单元格">{selected}</div>
+      <div className="office-name-box" aria-label={t('Current cell', '当前单元格')}>{selected}</div>
       <span className="office-fx-mark">fx</span>
       <input
         className="office-formula-input"
-        aria-label="公式或单元格值"
+        aria-label={t('Formula or cell value', '公式或单元格值')}
         data-testid="office-formula-input"
         value={formulaDraft}
         readOnly={readOnly}
@@ -491,7 +510,7 @@ function WorkbookEditor({
       {selectedCell?.formula && <span className="office-formula-badge">{t('Formula', '公式')}</span>}
     </div>
     <div className="office-sheet-grid-wrap">
-      <table className="office-sheet-grid" data-testid="office-sheet-grid" aria-label={`${sheet.name} 单元格网格`}>
+      <table className="office-sheet-grid" data-testid="office-sheet-grid" aria-label={`${sheet.name} ${t('cell grid', '单元格网格')}`}>
         <thead><tr><th className="office-row-header"/><>{columns.map((column) => <th key={column}>{column}</th>)}</></tr></thead>
         <tbody>{rows.map((row) => <tr key={row}>
           <th className="office-row-header">{row}</th>
@@ -512,7 +531,7 @@ function WorkbookEditor({
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') event.currentTarget.blur();
                 }}
-                title={cell?.formula ? `公式: =${cell.formula}` : display}
+                title={cell?.formula ? `${t('Formula', '公式')}: =${cell.formula}` : display}
               />
             </td>;
           })}

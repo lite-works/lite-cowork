@@ -1,6 +1,6 @@
 # Installation, data, and troubleshooting
 
-This guide covers the **lile 0.2.0 private beta for Windows 10 or 11, x64**. The setup is per-user: it installs under `%LOCALAPPDATA%\Programs\lile` and does not need administrator access. The core app does not require Docker Desktop. The package includes its Node runtime and handles WebView2 setup when needed.
+This guide covers the **lile 0.2.1 private beta for Windows 10 or 11, x64**. The setup is per-user: it installs under `%LOCALAPPDATA%\Programs\lile` and does not need administrator access. Lile is a lightweight Go platform; Ordering is a separately installed signed mini app. The platform includes the shared Node runtime and handles WebView2 setup when needed. The host does not sandbox mini app code: publisher-signed apps run as trusted same-origin code.
 
 For the short user walkthrough, open [Quickstart (English)](Quickstart.en.html) or [快速上手（简体中文）](Quickstart.zh-CN.html).
 
@@ -8,9 +8,19 @@ For the short user walkthrough, open [Quickstart (English)](Quickstart.en.html) 
 
 1. Obtain `lile-Setup.exe` from the beta distributor and check its accompanying SHA-256 file if one is provided. A matching hash confirms file integrity; it does not verify publisher identity.
 2. Run setup as your Windows user and accept the per-user install location. Open **lile** from the Start menu.
-3. On Home, choose **Open documents**, **Ask AI**, or **Start an order**. You can use document browsing without setting up ordering credentials.
+3. For Ordering, obtain the signed `Ordering.lileapp` package from your distributor. In Lile, choose **Mini Apps → Choose package**, select the package, then choose **Install → Open**. `Counter.lileapp` is an optional second example.
 
-The app runs its host locally and opens its desktop interface. The package handles its bundled Node runtime and WebView2 requirements. Network access may still be needed for model requests, OpenRouter checks, and optional runtime or model-related downloads. No claim is made here that an installer artifact has passed a particular machine's smoke test; check the release's own verification record.
+The app runs its host locally and opens its desktop interface. Its shared Node runtime and WebView2 requirements are handled by setup. Network access may still be needed for model requests, OpenRouter checks, and optional runtime or model-related downloads. A SHA-256 file checks package integrity; it does not establish publisher identity. No claim is made here that an installer artifact has passed a particular machine's smoke test; check the release's own verification record.
+
+## Choose the app language
+
+Open **Settings → General → System Language** and choose **English** or **简体中文**. The segmented choice applies immediately throughout Lile, including Ordering, and preserves saved work. On first use, Lile starts in Simplified Chinese for Chinese Windows display languages and in English for all other languages. This preference changes Lile only and does not change Windows. Select either option later to switch languages at any time.
+
+## Mini app installation, removal, and data
+
+Install only publisher-signed mini app packages from a publisher you trust. Mini app code has access to the host's same-origin APIs and is not an untrusted-code sandbox. Lile verifies the package signature before installation.
+
+Ordering is not built into the host installer. Obtain `Ordering.lileapp` separately and use **Mini Apps → Choose package → Install → Open**. Choose **Remove / 移除** in Mini Apps to remove Ordering and its installed files while preserving its data. Installed files are under `%LOCALAPPDATA%\lile\data\miniapps\ordering`; Ordering's database and saved workflow data are under `%LOCALAPPDATA%\lile\data\ordering`. Upgrading from 0.2.0 also preserves the existing data; install `Ordering.lileapp` again to reopen it. The optional `Counter.lileapp` package is a small second example.
 
 ## Ordering setup and consent
 
@@ -22,7 +32,7 @@ To make an order report, select **Generate Order Report**. In the **Save order r
 
 ## Data and uninstall
 
-Lile keeps application data under `%LOCALAPPDATA%\lile\data`. The installer preserves this directory when upgrading. Uninstall from **Settings → Apps → Installed apps → lile → Uninstall** to remove the app and its shortcuts. Uninstall deliberately retains user data.
+Lile keeps application data under `%LOCALAPPDATA%\lile\data`, including mini app data. Removing a mini app does not delete its saved data. The installer preserves this directory when upgrading. Uninstall from **Settings → Apps → Installed apps → lile → Uninstall** to remove the app and its shortcuts. Uninstall deliberately retains user data.
 
 Before uninstalling or manually changing data, copy `%LOCALAPPDATA%\lile\data` and any important workspaces to a location you control. To remove retained app data, first inspect the directory and confirm the backup is usable, then delete it yourself. Workspaces outside this app-data folder are not managed as backups by Lile. Do not treat uninstall as a data-erasure operation.
 
@@ -48,7 +58,7 @@ This is a private beta for Windows x64. Results need human review. The app does 
 For maintainers: use Windows x64, PowerShell 7.4+, Go 1.26.3+, and Node.js 22.12+. The locked frontend builds need network access. The installer build is:
 
 ```powershell
-pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.0
+pwsh -NoProfile -File .\installer\build.ps1 -Version 0.2.1
 ```
 
 It writes `installer\dist\lile-Setup.exe` and `lile-Setup.exe.sha256`. Python 3 with its standard `sqlite3` module is needed for the installer smoke check. To run the check against a built setup, use:

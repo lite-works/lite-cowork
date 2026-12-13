@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Brain,
@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { Skill } from "./types";
+import { useEditorText } from "./viewers/language";
 import "./brain.css";
 
 export type BrainPanelProps = {
@@ -101,19 +102,22 @@ async function send<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-function scopeName(skill: string) {
-  return skill ? `${skill} skill` : "Workspace memory";
+function scopeName(skill: string, t: (english: string, chinese: string) => string) {
+  return skill ? `${skill} ${t("skill", "技能")}` : t("Workspace memory", "工作区记忆");
 }
 
-function outcomeName(outcome: string) {
-  if (outcome === "applied") return "Applied";
-  if (outcome === "done") return "Ready to review";
-  if (outcome === "error") return "Stopped with an error";
-  if (outcome === "cancelled") return "Cancelled";
+function outcomeName(outcome: string, t: (english: string, chinese: string) => string) {
+  if (outcome === "applied") return t("Applied", "已应用");
+  if (outcome === "done") return t("Ready to review", "可供检查");
+  if (outcome === "error") return t("Stopped with an error", "因错误而停止");
+  if (outcome === "cancelled") return t("Cancelled", "已取消");
   return outcome;
 }
 
 export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
+  const t = useEditorText();
+  const translateRef = useRef(t);
+  translateRef.current = t;
   const enabledSkills = useMemo(
     () => skills.filter((skill) => skill.enabled),
     [skills],
@@ -159,7 +163,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
       } catch (reason) {
         if (signal?.aborted) return;
         setError(
-          reason instanceof Error ? reason.message : "Unable to load memory",
+          reason instanceof Error ? reason.message : translateRef.current("Unable to load memory", "无法加载记忆"),
         );
       } finally {
         if (!signal?.aborted) setLoading(false);
@@ -212,14 +216,14 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
       resetForm();
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to save note");
+      setError(reason instanceof Error ? reason.message : t("Unable to save note", "无法保存笔记"));
     } finally {
       setSaving(false);
     }
   };
 
   const deleteNote = async (note: BrainNote) => {
-    if (!window.confirm(`Move “${note.title}” to deleted notes?`)) return;
+    if (!window.confirm(t(`Move “${note.title}” to deleted notes?`, `将“${note.title}”移至已删除笔记？`))) return;
     setSaving(true);
     try {
       const params = new URLSearchParams({
@@ -231,7 +235,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
       if (editing === note.id) resetForm();
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to delete note");
+      setError(reason instanceof Error ? reason.message : t("Unable to delete note", "无法删除笔记"));
     } finally {
       setSaving(false);
     }
@@ -253,7 +257,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
       });
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to save feedback");
+      setError(reason instanceof Error ? reason.message : t("Unable to save feedback", "无法保存反馈"));
     } finally {
       setSaving(false);
     }
@@ -275,7 +279,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
       });
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Unable to promote learning");
+      setError(reason instanceof Error ? reason.message : t("Unable to promote learning", "无法提升此学习模式"));
     } finally {
       setSaving(false);
     }
@@ -296,7 +300,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
       await load();
     } catch (reason) {
       setError(
-        reason instanceof Error ? reason.message : "Unable to update preferences",
+        reason instanceof Error ? reason.message : t("Unable to update preferences", "无法更新偏好设置"),
       );
     } finally {
       setSaving(false);
@@ -304,38 +308,37 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
   };
 
   return (
-    <section className="brain-panel" aria-label="Second Brain">
+    <section className="brain-panel" aria-label={t("Second Brain", "第二大脑")}>
       <header className="brain-header">
         <button className="brain-back" onClick={onClose}>
           <ArrowLeft size={16} />
-          <span>Back to workspace</span>
+          <span>{t("Back to workspace", "返回工作区")}</span>
         </button>
         <div className="brain-heading">
           <div className="brain-mark">
             <Brain size={20} />
           </div>
           <div>
-            <div className="brain-eyebrow">LOCAL MEMORY</div>
-            <h1>Second Brain</h1>
+            <div className="brain-eyebrow">{t("LOCAL MEMORY", "本地记忆")}</div>
+            <h1>{t("Second Brain", "第二大脑")}</h1>
           </div>
         </div>
         <p className="brain-intro">
-          Keep useful notes on this PC. Memory stays local unless you mark a note
-          shared with a skill.
+          {t("Keep useful notes on this PC. Memory stays local unless you mark a note shared with a skill.", "在这台电脑上保存有用的笔记。除非标记为与技能共享，否则记忆仅保存在本地。")}
         </p>
       </header>
 
       {!workspace ? (
         <div className="brain-empty-state">
           <div className="brain-empty-icon"><Brain size={22} /></div>
-          <h2>Select a workspace</h2>
-          <p>Choose a workspace in Lile before managing its local memory.</p>
+          <h2>{t("Select a workspace", "选择工作区")}</h2>
+          <p>{t("Choose a workspace in Lile before managing its local memory.", "请先在 Lile 中选择工作区，再管理其本地记忆。")}</p>
         </div>
       ) : (
         <div className="brain-content">
           <section className="brain-controls">
             <label className="brain-scope-label" htmlFor="brain-scope">
-              MEMORY SCOPE
+              {t("MEMORY SCOPE", "记忆范围")}
             </label>
             <div className="brain-controls-row">
               <label className="brain-scope-select">
@@ -347,10 +350,10 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                     resetForm();
                   }}
                 >
-                  <option value="">Workspace-wide · agent memory</option>
+                  <option value="">{t("Workspace-wide · agent memory", "整个工作区 · 智能体记忆")}</option>
                   {enabledSkills.map((skill) => (
                     <option value={skill.name} key={skill.name}>
-                      {skill.name} · skill memory
+                      {skill.name} · {t("skill memory", "技能记忆")}
                     </option>
                   ))}
                 </select>
@@ -370,15 +373,15 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                 }}
               >
                 {showComposer && !editing ? <X size={15} /> : <Plus size={15} />}
-                {showComposer && !editing ? "Close editor" : "New note"}
+                {showComposer && !editing ? t("Close editor", "关闭编辑器") : t("New note", "新建笔记")}
               </button>
             </div>
             <div className="brain-scope-caption">
               <LockKeyhole size={13} />
               <span>
                 {scopeSkill
-                  ? `Private to this workspace and the ${scopeSkill} skill.`
-                  : "Private to this workspace and available as agent-level memory."}
+                  ? t(`Private to this workspace and the ${scopeSkill} skill.`, `仅此工作区和 ${scopeSkill} 技能可用。`)
+                  : t("Private to this workspace and available as agent-level memory.", "仅此工作区可用，并作为智能体级记忆提供。")}
               </span>
             </div>
           </section>
@@ -388,31 +391,31 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
               <div className="brain-editor-title">
                 <div>
                   <span className="brain-section-kicker">
-                    {editing ? "EDIT MEMORY" : "NEW MEMORY"}
+                    {editing ? t("EDIT MEMORY", "编辑记忆") : t("NEW MEMORY", "新建记忆")}
                   </span>
-                  <h2>{editing ? "Refine a useful note" : "Capture something useful"}</h2>
+                  <h2>{editing ? t("Refine a useful note", "完善有用的笔记") : t("Capture something useful", "记录有用的信息")}</h2>
                 </div>
-                <button className="brain-icon-button" onClick={resetForm} aria-label="Close editor">
+                <button className="brain-icon-button" onClick={resetForm} aria-label={t("Close editor", "关闭编辑器")}>
                   <X size={16} />
                 </button>
               </div>
               <label className="brain-field">
-                <span>Title</span>
+                <span>{t("Title", "标题")}</span>
                 <input
                   maxLength={160}
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
-                  placeholder="A concise, searchable title"
+                  placeholder={t("A concise, searchable title", "简洁且便于搜索的标题")}
                 />
               </label>
               <label className="brain-field">
-                <span>Note</span>
+                <span>{t("Note", "笔记")}</span>
                 <textarea
                   maxLength={12000}
                   rows={5}
                   value={content}
                   onChange={(event) => setContent(event.target.value)}
-                  placeholder="Add a reusable fact, decision, preference, or lesson…"
+                  placeholder={t("Add a reusable fact, decision, preference, or lesson…", "添加可复用的事实、决定、偏好或经验…")}
                 />
               </label>
               <label className="brain-check-row">
@@ -423,8 +426,8 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                 />
                 <span className="brain-check-icon"><Share2 size={14} /></span>
                 <span>
-                  <b>Share with this skill</b>
-                  <small>May be added to matching prompts as untrusted reference text.</small>
+                  <b>{t("Share with this skill", "与此技能共享")}</b>
+                  <small>{t("May be added to matching prompts as untrusted reference text.", "可能作为不可信参考文本添加到匹配的提示中。")}</small>
                 </span>
               </label>
               <div className="brain-editor-actions">
@@ -435,7 +438,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                   onClick={() => void saveNote()}
                 >
                   {saving ? <LoaderCircle className="brain-spin" size={15} /> : <Check size={15} />}
-                  Save note
+                  {t("Save note", "保存笔记")}
                 </button>
               </div>
             </section>
@@ -444,20 +447,19 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
           <section className="brain-improve-card">
             <div className="brain-improve-icon"><Sparkles size={16} /></div>
             <div className="brain-improve-copy">
-              <b>Improve from task outcomes</b>
+              <b>{t("Improve from task outcomes", "根据任务结果改进")}</b>
               <span>
-                Learn from applied results and your feedback using metadata only.
-                Prompts, file contents, reports, and error text are not saved.
+                {t("Learn from applied results and your feedback using metadata only. Prompts, file contents, reports, and error text are not saved.", "仅使用元数据从已应用的结果和你的反馈中学习。不会保存提示内容、文件内容、报告或错误文本。")}
               </span>
               {data.autoImprove && (data.preference.engine || data.preference.skill) && (
                 <small className="brain-preference-summary">
-                  Current signals: {data.preference.engine || "no engine preference"}
-                  {data.preference.skill ? ` · ${data.preference.skill} skill` : ""}
-                  {data.preference.sampleSize ? ` · ${data.preference.sampleSize} outcomes` : ""}
+                  {t("Current signals: ", "当前信号：")}{data.preference.engine || t("no engine preference", "无引擎偏好")}
+                  {data.preference.skill ? ` · ${data.preference.skill} ${t("skill", "技能")}` : ""}
+                  {data.preference.sampleSize ? ` · ${data.preference.sampleSize} ${t("outcomes", "个结果")}` : ""}
                 </small>
               )}
             </div>
-            <label className="brain-switch" title="Enable local preference suggestions">
+            <label className="brain-switch" title={t("Enable local preference suggestions", "启用本地偏好建议")}>
               <input
                 type="checkbox"
                 checked={data.autoImprove}
@@ -465,24 +467,24 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                 onChange={(event) => void setAutoImprove(event.target.checked)}
               />
               <i />
-              <span>{data.autoImprove ? "On" : "Off"}</span>
+              <span>{data.autoImprove ? t("On", "开") : t("Off", "关")}</span>
             </label>
           </section>
 
           <div className="brain-list-heading">
             <div>
-              <span className="brain-section-kicker">{scopeName(scopeSkill).toUpperCase()}</span>
-              <h2>Saved memories <span>{data.notes.length}</span></h2>
+              <span className="brain-section-kicker">{scopeName(scopeSkill, t).toUpperCase()}</span>
+              <h2>{t("Saved memories", "已保存的记忆")} <span>{data.notes.length}</span></h2>
             </div>
             <label className="brain-search">
               <Search size={15} />
               <input
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
-                placeholder="Search this scope"
-                aria-label="Search memories"
+                placeholder={t("Search this scope", "搜索此范围")}
+                aria-label={t("Search memories", "搜索记忆")}
               />
-              {search && <button onClick={() => setSearch("")} aria-label="Clear search"><X size={13} /></button>}
+              {search && <button onClick={() => setSearch("")} aria-label={t("Clear search", "清除搜索")}><X size={13} /></button>}
             </label>
           </div>
 
@@ -490,12 +492,12 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
             <div className="brain-error" role="alert">
               <CircleAlert size={15} />
               <span>{error}</span>
-              <button onClick={() => setError("")} aria-label="Dismiss error"><X size={14} /></button>
+              <button onClick={() => setError("")} aria-label={t("Dismiss error", "关闭错误提示")}><X size={14} /></button>
             </div>
           )}
 
           {loading && !data.notes.length ? (
-            <div className="brain-loading"><LoaderCircle className="brain-spin" size={18} /> Loading local memory…</div>
+            <div className="brain-loading"><LoaderCircle className="brain-spin" size={18} /> {t("Loading local memory…", "正在加载本地记忆…")}</div>
           ) : data.notes.length ? (
             <div className="brain-note-list">
               {data.notes.map((note) => (
@@ -504,13 +506,13 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                     <div className="brain-note-badges">
                       <span className={`brain-badge ${note.shared ? "shared" : "private"}`}>
                         {note.shared ? <Share2 size={12} /> : <LockKeyhole size={12} />}
-                        {note.shared ? "Shared with skill" : "Private"}
+                        {note.shared ? t("Shared with skill", "与技能共享") : t("Private", "私有")}
                       </span>
-                      <time dateTime={note.updated}>{new Date(note.updated).toLocaleDateString()}</time>
+                      <time dateTime={note.updated}>{new Date(note.updated).toLocaleDateString(t("en-CA", "zh-CN"))}</time>
                     </div>
                     <div className="brain-note-actions">
-                      <button className="brain-icon-button" onClick={() => editNote(note)} aria-label={`Edit ${note.title}`}><Pencil size={14} /></button>
-                      <button className="brain-icon-button danger" disabled={saving} onClick={() => void deleteNote(note)} aria-label={`Delete ${note.title}`}><Trash2 size={14} /></button>
+                      <button className="brain-icon-button" onClick={() => editNote(note)} aria-label={t(`Edit ${note.title}`, `编辑${note.title}`)}><Pencil size={14} /></button>
+                      <button className="brain-icon-button danger" disabled={saving} onClick={() => void deleteNote(note)} aria-label={t(`Delete ${note.title}`, `删除${note.title}`)}><Trash2 size={14} /></button>
                     </div>
                   </div>
                   <h3>{note.title}</h3>
@@ -521,14 +523,14 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
           ) : (
             <div className="brain-empty-list">
               <div className="brain-empty-icon"><FilePlus2 size={20} /></div>
-              <h3>{search ? "No matching memories" : "A quiet place to start"}</h3>
+              <h3>{search ? t("No matching memories", "没有匹配的记忆") : t("A quiet place to start", "从这里开始记录")}</h3>
               <p>
                 {search
-                  ? "Try another search in this workspace and scope."
-                  : "Save a decision, reusable fact, preference, or lesson for this scope."}
+                  ? t("Try another search in this workspace and scope.", "请在此工作区和范围内尝试其他搜索词。")
+                  : t("Save a decision, reusable fact, preference, or lesson for this scope.", "为此范围保存决定、可复用的事实、偏好或经验。")}
               </p>
               {!search && (
-                <button onClick={() => setShowComposer(true)}><Plus size={14} /> Add a memory</button>
+                <button onClick={() => setShowComposer(true)}><Plus size={14} /> {t("Add a memory", "添加记忆")}</button>
               )}
             </div>
           )}
@@ -536,10 +538,10 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
           <section className="brain-learnings">
             <div className="brain-list-heading">
               <div>
-                <span className="brain-section-kicker">LOCAL TASK HISTORY</span>
-                <h2>Reusable patterns <span>{data.learnings.length}</span></h2>
+                <span className="brain-section-kicker">{t("LOCAL TASK HISTORY", "本地任务历史")}</span>
+                <h2>{t("Reusable patterns", "可复用模式")} <span>{data.learnings.length}</span></h2>
               </div>
-              <span className="brain-metadata-only"><Lightbulb size={13} /> Metadata only</span>
+              <span className="brain-metadata-only"><Lightbulb size={13} /> {t("Metadata only", "仅元数据")}</span>
             </div>
             {data.learnings.length ? (
               <div className="brain-learning-list">
@@ -547,41 +549,41 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
                   <article className="brain-learning-card" key={learning.id}>
                     <div className="brain-learning-main">
                       <div className="brain-learning-line">
-                        <span className={`brain-outcome ${learning.outcome}`}>{outcomeName(learning.outcome)}</span>
+                        <span className={`brain-outcome ${learning.outcome}`}>{outcomeName(learning.outcome, t)}</span>
                         <span>{learning.engine}</span>
                         {learning.taskSkill && <span>{learning.taskSkill}</span>}
-                        <span>{new Date(learning.created).toLocaleDateString()}</span>
+                        <span>{new Date(learning.created).toLocaleDateString(t("en-CA", "zh-CN"))}</span>
                       </div>
                       <p>
-                        {learning.added} added · {learning.modified} modified · {learning.deleted} deleted
+                        {learning.added} {t("added", "新增")} · {learning.modified} {t("modified", "修改")} · {learning.deleted} {t("deleted", "删除")}
                         {Object.keys(learning.fileTypes || {}).length > 0 && (
                           <> · {Object.entries(learning.fileTypes).map(([type, count]) => `${type} ${count}`).join(", ")}</>
                         )}
                       </p>
-                      <small>Scope: {scopeName(learning.scopeSkill)}</small>
+                      <small>{t("Scope: ", "范围：")}{scopeName(learning.scopeSkill, t)}</small>
                     </div>
                     <div className="brain-learning-actions">
                       <button
                         className={`brain-feedback ${learning.feedback === "positive" ? "selected" : ""}`}
                         disabled={saving}
-                        title="This pattern helped"
+                        title={t("This pattern helped", "此模式有帮助")}
                         onClick={() => void setFeedback(learning, "positive")}
                       ><ThumbsUp size={14} /></button>
                       <button
                         className={`brain-feedback ${learning.feedback === "negative" ? "selected" : ""}`}
                         disabled={saving}
-                        title="This pattern did not help"
+                        title={t("This pattern did not help", "此模式没有帮助")}
                         onClick={() => void setFeedback(learning, "negative")}
                       ><ThumbsDown size={14} /></button>
                       {learning.promoted ? (
-                        <span className="brain-promoted"><Check size={13} /> Saved</span>
+                        <span className="brain-promoted"><Check size={13} /> {t("Saved", "已保存")}</span>
                       ) : (
                         <button
                           className="brain-promote"
                           disabled={saving || learning.feedback !== "positive" || learning.outcome !== "applied"}
-                          title={learning.outcome !== "applied" ? "Only applied results can become reusable memory" : learning.feedback === "positive" ? "Promote to a reusable note" : "Give positive feedback before promoting"}
+                          title={learning.outcome !== "applied" ? t("Only applied results can become reusable memory", "只有已应用的结果才能转为可复用记忆") : learning.feedback === "positive" ? t("Promote to a reusable note", "提升为可复用笔记") : t("Give positive feedback before promoting", "请先提供正面反馈再进行提升")}
                           onClick={() => void promote(learning)}
-                        ><Plus size={13} /> Promote</button>
+                        ><Plus size={13} /> {t("Promote", "提升")}</button>
                       )}
                     </div>
                   </article>
@@ -590,12 +592,14 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
             ) : (
               <div className="brain-learning-empty">
                 <Lightbulb size={16} />
-                <span>Applied and completed tasks will leave metadata-only patterns here.</span>
+                <span>{t("Applied and completed tasks will leave metadata-only patterns here.", "已应用和已完成的任务会在此留下仅含元数据的模式。")}</span>
               </div>
             )}
             <label className="brain-share-promotion">
               <input type="checkbox" checked={sharingPromoted} onChange={(event) => setSharingPromoted(event.target.checked)} />
-              <span>Mark promoted notes shared with {scopeSkill || "the workspace agent"}</span>
+              <span>{scopeSkill
+                ? t(`Mark promoted notes shared with ${scopeSkill}`, `将提升的笔记标记为与 ${scopeSkill} 技能共享`)
+                : t("Mark promoted notes shared with the workspace agent", "将提升的笔记标记为与工作区智能体共享")}</span>
             </label>
           </section>
         </div>

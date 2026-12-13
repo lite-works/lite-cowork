@@ -55,7 +55,23 @@ func (a *App) Handler(ui fs.FS) http.Handler {
 			respond(w, nil, err)
 		}
 	})
-	mux.Handle("/ordering/", http.StripPrefix("/ordering/", http.FileServer(http.Dir(filepath.Join(resources("ordering"), "dist")))))
+	mux.HandleFunc("/ordering/", func(w http.ResponseWriter, r *http.Request) {
+		a.miniappStatic(w, r, "ordering", "/"+strings.TrimPrefix(r.URL.Path, "/ordering/"))
+	})
+	mux.HandleFunc("/miniapps/", func(w http.ResponseWriter, r *http.Request) {
+		idAndPath := strings.TrimPrefix(r.URL.Path, "/miniapps/")
+		id, rest, found := strings.Cut(idAndPath, "/")
+		if id == "" {
+			http.NotFound(w, r)
+			return
+		}
+		if !found || rest == "" {
+			rest = "/"
+		} else {
+			rest = "/" + rest
+		}
+		a.miniappStatic(w, r, id, rest)
+	})
 	mux.Handle("/", http.FileServerFS(ui))
 	return mux
 }
@@ -68,6 +84,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	ok := func() { respond(w, object{"ok": true}, nil) }
 	if strings.HasPrefix(r.URL.Path, "/api/ordering/") {
 		return a.orderingHTTP(w, r)
+	}
+	if r.URL.Path == "/api/ordering" {
+		return a.orderingHTTP(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/miniapps") {
+		return a.miniappHTTP(w, r)
 	}
 	if r.URL.Path == "/api/brain" {
 		return a.brainHTTP(w, r)

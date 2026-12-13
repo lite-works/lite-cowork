@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
+import { useEditorText } from './language';
 
 export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' | 'pptx' }) {
+  const t = useEditorText();
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
   const [hostWidth, setHostWidth] = useState(0);
@@ -25,7 +27,7 @@ export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' 
     const safeFrame = (html: string) => {
       if (!live) return;
       const frame = document.createElement('iframe');
-      frame.title = kind === 'docx' ? 'Document preview' : 'Presentation preview';
+      frame.title = kind === 'docx' ? t('Document preview', '文档预览') : t('Presentation preview', '演示文稿预览');
       frame.setAttribute('sandbox', '');
       frame.referrerPolicy = 'no-referrer';
       const safeHtml = DOMPurify.sanitize(html, {
@@ -71,11 +73,11 @@ export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' 
           safeFrame(`<div class="page">${source.innerHTML}</div>`);
         }
       } catch (e) {
-        if (live) setError(e instanceof Error ? e.message : 'Could not preview this Office document');
+        if (live) setError(e instanceof Error ? e.message : t('Could not preview this Office document', '无法预览此 Office 文档'));
       }
     })();
     return () => { live = false; host.current?.replaceChildren(); };
-  }, [bytes, kind, hostWidth]);
+  }, [bytes, kind, hostWidth, t]);
 
-  return <div className="office-viewer">{error ? <div className="viewer-error" role="alert"><strong>Preview unavailable</strong><span>{error}</span></div> : null}<div className="office-frame" ref={host}/></div>;
+  return <div className="office-viewer">{error ? <div className="viewer-error" role="alert"><strong>{t('Preview unavailable', '无法预览')}</strong><span>{error}</span></div> : null}<div className="office-frame" ref={host}/></div>;
 }

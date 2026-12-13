@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { useEditorText } from './language';
 import {
   Bold, Code2, Eye, Heading2, Italic, Link2, List, ListOrdered,
   Quote, Redo2, Undo2, EyeOff,
@@ -28,6 +29,7 @@ function extensionOf(path: string) {
 }
 
 export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
+  const t = useEditorText();
   const input = useRef<HTMLTextAreaElement>(null);
   const selection = useRef({ start: 0, end: 0 });
   const history = useRef<History>({ values: [value], index: 0 });
@@ -96,7 +98,7 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
 
     const marker = action === 'bold' ? '**' : action === 'italic' ? '*' : action === 'code' ? '`' : '';
     if (action === 'link') {
-      const label = selected || '链接文字';
+      const label = selected || t('Link text', '链接文字');
       const insertion = `[${label}](https://)`;
       const next = value.slice(0, start) + insertion + value.slice(end);
       const cursor = start + insertion.length - 1;
@@ -155,32 +157,32 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
   const canUndo = history.current.index > 0;
   const canRedo = history.current.index < history.current.values.length - 1;
   const actions: { id: Action; label: string; icon: typeof Bold; shortcut?: string }[] = [
-    { id: 'bold', label: '粗体', icon: Bold, shortcut: '⌘/Ctrl B' },
-    { id: 'italic', label: '斜体', icon: Italic, shortcut: '⌘/Ctrl I' },
-    { id: 'heading', label: '标题', icon: Heading2 },
-    { id: 'bullet', label: '项目符号', icon: List },
-    { id: 'numbered', label: '编号列表', icon: ListOrdered },
-    { id: 'quote', label: '引用', icon: Quote },
-    { id: 'code', label: '行内代码', icon: Code2 },
-    { id: 'link', label: '链接', icon: Link2 },
+    { id: 'bold', label: t('Bold', '粗体'), icon: Bold, shortcut: '⌘/Ctrl B' },
+    { id: 'italic', label: t('Italic', '斜体'), icon: Italic, shortcut: '⌘/Ctrl I' },
+    { id: 'heading', label: t('Heading', '标题'), icon: Heading2 },
+    { id: 'bullet', label: t('Bulleted list', '项目符号'), icon: List },
+    { id: 'numbered', label: t('Numbered list', '编号列表'), icon: ListOrdered },
+    { id: 'quote', label: t('Quote', '引用'), icon: Quote },
+    { id: 'code', label: t('Inline code', '行内代码'), icon: Code2 },
+    { id: 'link', label: t('Link', '链接'), icon: Link2 },
   ];
 
-  return <section className="writing-editor" aria-label={`编辑 ${path}`}>
+  return <section className="writing-editor" aria-label={`${t('Edit', '编辑')} ${path}`}>
     <div className="writing-editor-topline">
       <div className="writing-editor-title">
         <span className="writing-editor-status" aria-hidden="true" />
-        <span>安静写作</span>
+        <span>{t('Focused writing', '安静写作')}</span>
         <span className="writing-editor-separator">·</span>
         <span className="writing-editor-path" title={path}>{path}</span>
       </div>
       <div className="writing-editor-count" aria-live="polite">
-        <span>{counts.words.toLocaleString()} 词</span>
+        <span>{counts.words.toLocaleString()} {t('words', '词')}</span>
         <span className="writing-editor-separator">·</span>
-        <span>{counts.characters.toLocaleString()} 字</span>
+        <span>{counts.characters.toLocaleString()} {t('characters', '字')}</span>
       </div>
     </div>
 
-    <div className="writing-editor-toolbar" role="toolbar" aria-label="文本格式工具">
+    <div className="writing-editor-toolbar" role="toolbar" aria-label={t('Text formatting tools', '文本格式工具')}>
       <div className="writing-editor-tool-group">
         {actions.map(({ id, label, icon: Icon, shortcut }) => <button
           className="writing-editor-tool"
@@ -195,11 +197,11 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
       </div>
       <span className="writing-editor-toolbar-divider" aria-hidden="true" />
       <div className="writing-editor-tool-group">
-        <button className="writing-editor-tool" type="button" data-editor-action="undo" aria-label="撤销" aria-keyshortcuts="Control+Z Meta+Z" title="撤销（⌘/Ctrl Z）" disabled={!canUndo} onMouseDown={event => event.preventDefault()} onClick={() => moveHistory(-1)}><Undo2 size={16} strokeWidth={1.8}/></button>
-        <button className="writing-editor-tool" type="button" data-editor-action="redo" aria-label="重做" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title="重做（⌘/Ctrl Shift Z）" disabled={!canRedo} onMouseDown={event => event.preventDefault()} onClick={() => moveHistory(1)}><Redo2 size={16} strokeWidth={1.8}/></button>
+        <button className="writing-editor-tool" type="button" data-editor-action="undo" aria-label={t('Undo', '撤销')} aria-keyshortcuts="Control+Z Meta+Z" title={`${t('Undo', '撤销')}（⌘/Ctrl Z）`} disabled={!canUndo} onMouseDown={event => event.preventDefault()} onClick={() => moveHistory(-1)}><Undo2 size={16} strokeWidth={1.8}/></button>
+        <button className="writing-editor-tool" type="button" data-editor-action="redo" aria-label={t('Redo', '重做')} aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" title={`${t('Redo', '重做')}（⌘/Ctrl Shift Z）`} disabled={!canRedo} onMouseDown={event => event.preventDefault()} onClick={() => moveHistory(1)}><Redo2 size={16} strokeWidth={1.8}/></button>
       </div>
-      <button className={`writing-editor-preview-toggle${preview ? ' is-active' : ''}`} type="button" data-editor-action="preview" aria-pressed={preview} aria-keyshortcuts="Control+Shift+P Meta+Shift+P" aria-label={preview ? '返回编辑' : '打开格式化预览'} onMouseDown={event => event.preventDefault()} onClick={() => setPreview(open => !open)}>
-        {preview ? <><EyeOff size={15}/> 编辑</> : <><Eye size={15}/> 预览</>}
+      <button className={`writing-editor-preview-toggle${preview ? ' is-active' : ''}`} type="button" data-editor-action="preview" aria-pressed={preview} aria-keyshortcuts="Control+Shift+P Meta+Shift+P" aria-label={preview ? t('Return to editing', '返回编辑') : t('Open formatted preview', '打开格式化预览')} onMouseDown={event => event.preventDefault()} onClick={() => setPreview(open => !open)}>
+        {preview ? <><EyeOff size={15}/> {t('Edit', '编辑')}</> : <><Eye size={15}/> {t('Preview', '预览')}</>}
       </button>
     </div>
 
@@ -208,7 +210,7 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
         ? <textarea
             ref={input}
             className="writing-editor-input"
-            aria-label={`${path} 文本内容`}
+            aria-label={`${path} ${t('text content', '文本内容')}`}
             spellCheck
             value={value}
             onChange={event => remember(event.currentTarget.value)}
@@ -216,13 +218,13 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
             onSelect={rememberSelection}
             onClick={rememberSelection}
             onKeyUp={rememberSelection}
-            placeholder="从这里开始写下想法…"
+            placeholder={t('Start writing your thoughts here…', '从这里开始写下想法…')}
           />
-        : <article className="writing-editor-preview markdown-body" aria-label="格式化预览" dangerouslySetInnerHTML={{ __html: safePreview }} />}
+        : <article className="writing-editor-preview markdown-body" aria-label={t('Formatted preview', '格式化预览')} dangerouslySetInnerHTML={{ __html: safePreview }} />}
     </div>
     <div className="writing-editor-footer">
-      <span>{isMarkdown ? 'Markdown' : extensionOf(path).toUpperCase() || '纯文本'} · 编辑副本</span>
-      <span>⌘/Ctrl Z 撤销 <span className="writing-editor-separator">·</span> ⌘/Ctrl Shift P 预览</span>
+      <span>{isMarkdown ? 'Markdown' : extensionOf(path).toUpperCase() || t('Plain text', '纯文本')} · {t('Editing a copy', '编辑副本')}</span>
+      <span>⌘/Ctrl Z {t('Undo', '撤销')} <span className="writing-editor-separator">·</span> ⌘/Ctrl Shift P {t('Preview', '预览')}</span>
     </div>
   </section>;
 }

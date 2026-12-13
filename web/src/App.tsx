@@ -1,4 +1,5 @@
-import { EditorLanguage } from "./viewers/language";
+import MiniApps from "./MiniApps";
+import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
 import {
   lazy,
   Suspense,
@@ -11,14 +12,13 @@ import {
 import {
   Activity,
   AlignLeft,
-  ArrowLeft,
   Maximize2,
   Minimize2,
   ArrowUpRight,
   Brain,
   Globe2,
   FilePlus2,
-  ShoppingBasket,
+  LayoutGrid,
   Check,
   ChevronDown,
   ChevronRight,
@@ -59,9 +59,8 @@ const ReplyRenderer = lazy(() =>
 const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
-type Lang = "zh" | "en";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
-type MainPanel = "workspace" | "ordering" | "brain";
+type MainPanel = "workspace" | "miniapps" | "brain";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied"].includes(status);
@@ -73,7 +72,9 @@ const copy = {
     documentName: "文件名",
     documentHint: "选择模板，或输入 .md、.txt 或 .docx 文件名。",
     createDocument: "创建文档",
-    ordering: "订货",
+    miniApps: "小程序",
+    general: "常规",
+    languageHint: "更改将立即生效",
     backToWorkspace: "返回 Lile",
     openBrowser: "打开浏览器",
     browserOpenFailed: "无法打开浏览器",
@@ -95,7 +96,7 @@ const copy = {
     settings: "设置",
     online: "已连接",
     title: "今天想完成什么？",
-    subtitle: "审核门店订货、编辑本地文档，或交给 AI 处理任务。",
+    subtitle: "打开小程序、编辑本地文档，或交给 AI 处理任务。",
     placeholder: "描述你想完成的事情…",
     workspace: "工作区",
     select: "选择项目",
@@ -138,7 +139,7 @@ const copy = {
     keyImported: "凭据已导入",
     keyFormat: "格式：sk-bar-v1- 加 64 位小写十六进制字符。",
     appearance: "外观",
-    language: "语言",
+    language: "系统语言",
     light: "浅色",
     dark: "深色",
     system: "跟随系统",
@@ -183,7 +184,9 @@ const copy = {
     documentName: "File name",
     documentHint: "Choose a template or enter a .md, .txt or .docx file name.",
     createDocument: "Create document",
-    ordering: "Ordering",
+    miniApps: "Mini Apps",
+    general: "General",
+    languageHint: "Changes take effect immediately",
     backToWorkspace: "Back to Lile",
     openBrowser: "Open browser",
     browserOpenFailed: "Could not open browser",
@@ -207,7 +210,7 @@ const copy = {
     settings: "Settings",
     online: "Connected",
     title: "What would you like to get done today?",
-    subtitle: "Review a store order, work on local files, or delegate a task.",
+    subtitle: "Open a mini app, work on local files, or delegate a task.",
     placeholder: "Describe what you want to get done…",
     workspace: "Workspace",
     select: "Choose a project",
@@ -252,7 +255,7 @@ const copy = {
     keyFormat:
       "Format: sk-bar-v1- followed by 64 lowercase hexadecimal characters.",
     appearance: "Appearance",
-    language: "Language",
+    language: "System Language",
     light: "Light",
     dark: "Dark",
     system: "System",
@@ -298,20 +301,40 @@ function taskLabel(task: Task) {
     (task.engine === "claude" ? "Claude thread" : "Codex thread")
   );
 }
+const errorMessages = new Map<string, string>([
+  ["Unable to connect", "无法连接。"],
+  ["Failed to fetch", "连接失败，请检查网络或本地服务。"],
+  ["Task could not be started", "无法启动任务。"],
+  ["Folder could not be added", "无法添加文件夹。"],
+  ["folder selection cancelled", "已取消选择文件夹。"],
+  ["File could not be added", "无法添加文件。"],
+  ["invalid filename", "文件名无效。"],
+  ["Could not create document", "无法创建文档。"],
+  ["Could not import credentials", "无法导入凭据。"],
+  ["Invalid recovery JSON", "恢复文件的 JSON 格式无效。"],
+  ["OpenRouter is not configured", "尚未配置 OpenRouter。"],
+  ["OpenRouter connection failed", "无法连接 OpenRouter。"],
+  ["decryption failed: password, ciphertext, or recovery data is incorrect", "解密失败，请核对密码、密文和恢复数据。"],
+  ["Apply failed", "无法应用更改。"],
+  ["Unable to stop task", "无法停止任务。"],
+  ["Unable to update skill", "无法更新技能。"],
+  ["Unable to import skill", "无法导入技能。"],
+]);
+
 function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState("");
   const [token, setToken] = useState("");
-  const [lang, setLang] = useState<Lang>(
-    () => (localStorage.getItem("lile-lang") as Lang) || "zh",
-  );
+  const [lang, setLang] = useState<Lang>(initialLanguage);
   const [theme, setTheme] = useState(
     () => localStorage.getItem("lile-theme") || "light",
   );
   const c = copy[lang];
+  const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? message : message;
   const [modal, setModal] = useState<Modal>(null);
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
+  const [libraryVisit, setLibraryVisit] = useState(0);
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [accessSaving, setAccessSaving] = useState(false);
@@ -326,8 +349,6 @@ function App() {
   const [destination, setDestination] = useState("");
   const [template, setTemplate] = useState<"blank" | "memo">("blank");
   const [report, setReport] = useState<OrderReport | null>(null);
-  const [draftCount, setDraftCount] = useState(0);
-  const orderFrame = useRef<HTMLIFrameElement>(null);
   const [creatingDocument, setCreatingDocument] = useState(false);
   const [documentError, setDocumentError] = useState("");
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
@@ -359,29 +380,14 @@ function App() {
   const [connectionState, setConnectionState] = useState<
     "idle" | "checking" | "ok" | "error"
   >("idle");
-  useEffect(() => {
-    if (activePanel !== "ordering") return;
-    const receive = (event: MessageEvent) => {
-      if (event.origin !== location.origin || !orderFrame.current ||
-          event.source !== orderFrame.current.contentWindow) return;
-      const data = event.data;
-      if (data?.type === "lile:draft-count" && Number.isSafeInteger(data.count)) {
-        setDraftCount(Math.max(0, data.count));
-      }
-      if (data?.type !== "lile:order-report" || !Array.isArray(data.report?.rows)
-          || !data.report.rows.length || typeof data.report.store !== "string"
-          || typeof data.report.date !== "string") return;
-      const incoming: OrderReport = data.report;
-      setReport(incoming);
-      setDestination(workspace);
-      const store = incoming.store.replace(/[\\/:*?"<>|]/g, "-").slice(0, 64);
-      setDocumentName(`Order-${store}-${incoming.date}.docx`);
-      setDocumentError("");
-      setModal("new-document");
-    };
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
-  }, [activePanel, workspace]);
+  const openReport = (incoming: OrderReport) => {
+    setReport(incoming);
+    setDestination(workspace);
+    const store = incoming.store.replace(/[\\/:*?"<>|]/g, "-").slice(0, 64);
+    setDocumentName(`Order-${store}-${incoming.date}.docx`);
+    setDocumentError("");
+    setModal("new-document");
+  };
   const current = state?.tasks.find((t) => t.id === selected);
   const currentEvents = selected ? events[selected] || [] : [];
   const tools = currentEvents.filter((e) => e.type === "tool");
@@ -509,6 +515,7 @@ function App() {
   useEffect(() => {
     localStorage.setItem("lile-lang", lang);
     document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.title = lang === "zh" ? "lile · 工作区" : "lile · Workspace";
   }, [lang]);
   useEffect(() => {
     localStorage.setItem("lile-engine", engine);
@@ -812,7 +819,7 @@ function App() {
         <div className="auth-card">
           <div className="brand-mark">l</div>
           <h1>{c.signIn}</h1>
-          <p>{authError || c.tokenHint}</p>
+          <p>{localizeError(authError) || c.tokenHint}</p>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -842,7 +849,7 @@ function App() {
           <div className="auth-alt">
             <Languages size={15} />
             <button onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
-              {c.language}: {lang === "zh" ? "中文" : "English"}
+              {c.language}: {lang === "zh" ? "English" : "简体中文"}
             </button>
           </div>
         </div>
@@ -862,6 +869,7 @@ function App() {
       </main>
     );
   return (
+    <EditorLanguage.Provider value={lang}>
     <div className="app-shell" data-theme={theme}>
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
@@ -872,7 +880,7 @@ function App() {
           </div>
           <button
             className="icon-button mobile-only"
-            aria-label="Close menu"
+            aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
             onClick={() => setSidebarOpen(false)}
           >
             <X size={17} />
@@ -895,15 +903,17 @@ function App() {
           <kbd>Ctrl /</kbd>
         </button>
         <button
-          className={`nav-row panel-nav ${activePanel === "ordering" ? "active" : ""}`}
+          data-testid="miniapps-nav"
+          className={`nav-row panel-nav ${activePanel === "miniapps" ? "active" : ""}`}
           onClick={() => {
-            setActivePanel("ordering");
+            setLibraryVisit(visit => visit + 1);
+            setActivePanel("miniapps");
             setDrawer(false);
             setSidebarOpen(false);
           }}
         >
-          <ShoppingBasket size={17} />
-          {c.ordering}
+          <LayoutGrid size={17} />
+          {c.miniApps}
         </button>
         <div className="side-label">
           <span>{c.projects}</span>
@@ -964,7 +974,7 @@ function App() {
             <span className="connection-dot" />
             <span>{c.online}</span>
             <span className="connection-detail">
-              {state.docker ? "Docker" : "Local"}
+              {state.docker ? "Docker" : lang === "zh" ? "本机" : "Local"}
             </span>
           </div>
           <button
@@ -1007,7 +1017,7 @@ function App() {
       {sidebarOpen && (
         <button
           className="mobile-shade"
-          aria-label="Close menu"
+          aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
           onClick={() => setSidebarOpen(false)}
         />
       )}
@@ -1016,14 +1026,14 @@ function App() {
           <button
             className="icon-button mobile-only"
             onClick={() => setSidebarOpen(true)}
-            aria-label="Menu"
+            aria-label={lang === "zh" ? "菜单" : "Menu"}
           >
             <Menu size={18} />
           </button>
           <div className="breadcrumbs">
             <span>
-              {activePanel === "ordering"
-                ? c.ordering
+              {activePanel === "miniapps"
+                ? c.miniApps
                 : activePanel === "brain"
                   ? c.brain
                   : state.workspaces.find((w) => w.id === workspace)?.name ||
@@ -1093,12 +1103,15 @@ function App() {
             <button
               className="icon-button lang-button"
               onClick={() => setLang(lang === "zh" ? "en" : "zh")}
+              aria-label={c.language}
               title={c.language}
             >
               <Languages size={16} />
             </button>
             <button
               className="icon-button mobile-hide"
+              data-testid="open-settings"
+              aria-label={c.settings}
               title={c.settings}
               onClick={() => setModal("settings")}
             >
@@ -1108,34 +1121,15 @@ function App() {
         </header>
         {error && (
           <div className="toast">
-            <span>{error}</span>
+            <span>{localizeError(error)}</span>
             <button onClick={() => setError("")}>
               <X size={14} />
             </button>
           </div>
         )}
         <section className="workspace-content">
-          {activePanel === "ordering" ? (
-            <section className="internal-panel ordering-panel">
-              <header className="internal-panel-header">
-                <button
-                  className="back-link"
-                  onClick={() => setActivePanel("workspace")}
-                >
-                  <ArrowLeft size={16} /> {c.backToWorkspace}
-                </button>
-                <div>
-                  <ShoppingBasket size={18} />
-                  <h1>{c.ordering}</h1>
-                </div>
-              </header>
-              <iframe
-                ref={orderFrame}
-                src="/ordering/"
-                title={c.ordering}
-                className="internal-panel-frame"
-              />
-            </section>
+          {activePanel === "miniapps" ? (
+            <MiniApps key={libraryVisit} lang={lang} onBack={() => setActivePanel("workspace")} onReport={openReport} />
           ) : activePanel === "brain" ? (
             <Suspense
               fallback={<div className="viewer-loading">{c.loading}</div>}
@@ -1156,15 +1150,13 @@ function App() {
                 <p>{c.subtitle}</p>
               </div>
               <div className="start-actions">
-                <button data-testid="start-order" onClick={() => {
-                  setActivePanel("ordering");
+                <button data-testid="open-miniapps" onClick={() => {
+                  setActivePanel("miniapps");
                   setDrawer(false);
                 }}>
-                  <ShoppingBasket size={21} />
-                  <b>{lang === "zh" ? "开始订货" : "Start an order"}</b>
-                  <small>{draftCount
-                    ? (lang === "zh" ? `草稿中有 ${draftCount} 条已审核记录` : `${draftCount} reviewed in draft`)
-                    : (lang === "zh" ? "导入报表或继续审核" : "Import reports or resume review")}</small>
+                  <LayoutGrid size={21} />
+                  <b>{c.miniApps}</b>
+                  <small>{lang === "zh" ? "安装和打开小程序" : "Install and open apps"}</small>
                 </button>
                 <button data-testid="open-documents" onClick={async () => {
                   if (!workspace && !(await addWorkspace())) return;
@@ -1218,8 +1210,8 @@ function App() {
               />
               <div className="home-footnote">
                 <span><ShieldCheck size={13} />
-                  {lang === "zh" ? "订货需验证凭据。AI 任务还需 Docker Desktop。" :
-                    "Ordering needs a verified key. AI tasks also need Docker Desktop."}
+                  {lang === "zh" ? "本地文档无需联网。AI 任务需要凭据和 Docker Desktop。" :
+                    "Documents work offline. AI tasks need credentials and Docker Desktop."}
                 </span>
               </div>
               {!state.ready && (
@@ -1337,7 +1329,7 @@ function App() {
                   {current.error && (
                     <div className="task-error">
                       <X size={14} />
-                      {current.error}
+                      {localizeError(current.error)}
                     </div>
                   )}
                   {current.changes.length > 0 && (
@@ -1526,7 +1518,6 @@ function App() {
           </div>
           {file && (
             <div className="viewer-shell">
-              <EditorLanguage.Provider value={lang}>
               <Suspense
                 fallback={<div className="viewer-loading">{c.loading}</div>}
               >
@@ -1559,7 +1550,6 @@ function App() {
                   }}
                 />
               </Suspense>
-              </EditorLanguage.Provider>
             </div>
           )}
           <input
@@ -1603,7 +1593,7 @@ function App() {
                   >
                     <History size={15} />
                     <span>{taskLabel(t)}</span>
-                    <small>{new Date(t.created).toLocaleDateString()}</small>
+                    <small>{new Date(t.created).toLocaleDateString(lang === "zh" ? "zh-CN" : "en-US")}</small>
                   </button>
                 ))}
               </>
@@ -1685,7 +1675,7 @@ function App() {
               placeholder="notes.md"
               autoComplete="off"
             />
-            {documentError && <div className="form-error">{documentError}</div>}
+            {documentError && <div className="form-error">{localizeError(documentError)}</div>}
             <div className="document-format-hint">{report ? ".docx" : ".docx · .md · .txt"}</div>
             <div className="new-document-actions">
               <button
@@ -1715,6 +1705,24 @@ function App() {
       )}
       {modal === "settings" && (
         <ModalShell title={c.settingsTitle} close={() => setModal(null)}>
+          <div className="settings-group language-group">
+            <h3>{c.general}</h3>
+            <div className="settings-label">
+              <span id="language-label">{c.language}</span>
+              <small>{c.languageHint}</small>
+            </div>
+            <div className="segmented" role="group" aria-labelledby="language-label">
+              {(["en", "zh"] as const).map((value) => (
+                <button key={value} data-testid={`language-${value}`}
+                  lang={value === "zh" ? "zh-CN" : "en"}
+                  aria-pressed={lang === value}
+                  className={lang === value ? "selected" : ""}
+                  onClick={() => setLang(value)}>
+                  {value === "zh" ? "简体中文" : "English"}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="settings-group">
             <div className="settings-label">
               <span>{c.appearance}</span>
@@ -1733,25 +1741,6 @@ function App() {
               >
                 <Moon size={15} />
                 {c.dark}
-              </button>
-            </div>
-          </div>
-          <div className="settings-group">
-            <div className="settings-label">
-              <span>{c.language}</span>
-            </div>
-            <div className="segmented">
-              <button
-                className={lang === "zh" ? "selected" : ""}
-                onClick={() => setLang("zh")}
-              >
-                中文
-              </button>
-              <button
-                className={lang === "en" ? "selected" : ""}
-                onClick={() => setLang("en")}
-              >
-                English
               </button>
             </div>
           </div>
@@ -1933,6 +1922,7 @@ function App() {
         </ModalShell>
       )}
     </div>
+    </EditorLanguage.Provider>
   );
 }
 
@@ -2131,15 +2121,23 @@ function ModalShell({
   close: () => void;
   children: React.ReactNode;
 }) {
+  const t = useEditorText();
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [close]);
   return (
     <div
       className="modal-scrim"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <section className="modal-card">
+      <section className="modal-card" role="dialog" aria-modal="true" aria-label={title}>
         <header className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-button" onClick={close} aria-label="Close">
+          <button className="icon-button" onClick={close} aria-label={t("Close", "关闭")}>
             <X size={17} />
           </button>
         </header>

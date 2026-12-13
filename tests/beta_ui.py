@@ -21,7 +21,7 @@ import time
 import traceback
 
 from docx import Document
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Page, sync_playwright, expect
 
 from desktop import api_json, wait_server
 
@@ -40,12 +40,53 @@ def ensure_english(page: Page) -> None:
         page.locator(".hero h1", has_text="What would you like").wait_for(timeout=5_000)
 
 
+def set_host_language(page: Page, language: str) -> None:
+    """Change the host language through Settings while the embedded app is open."""
+    settings = page.locator(".topbar-settings, [data-testid='open-settings']").first
+    settings.click()
+    page.get_by_test_id(f"language-{language}").click()
+    page.keyboard.press("Escape")
+
+
+def inject_delayed_conflicting_ordering_state(context) -> None:
+    """Make the first embedded state response stale and English, without logging it."""
+    context.add_init_script(r"""(() => {
+      if (window.top === window) return;
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (...args) => {
+        const response = await originalFetch(...args);
+        const requestUrl = typeof args[0] === "string" ? args[0] : args[0]?.url;
+        if (!requestUrl || new URL(requestUrl, window.location.href).pathname !== "/api/ordering/state") return response;
+        const state = await response.clone().json();
+        state.language = "en";
+        window.__lileConflictingStateStarted = true;
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        window.__lileConflictingStateResolved = true;
+        return new Response(JSON.stringify(state), {
+          status: response.status,
+          headers: { "Content-Type": "application/json" }
+        });
+      };
+    })();""")
+
+
 def independent_docx(path: Path) -> str:
     doc = Document(path)
     return "\n".join([p.text for p in doc.paragraphs] + [cell.text for table in doc.tables for row in table.rows for cell in row.cells])
 
 
-def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
+def install_ordering_from_ui(page: Page, package: Path) -> None:
+    page.get_by_test_id("miniapps-nav").click()
+    page.get_by_test_id("miniapp-file").set_input_files(str(package))
+    page.get_by_test_id("install-miniapp").click()
+    ordering = page.get_by_test_id("open-miniapp-ordering")
+    ordering.wait_for(state="visible", timeout=30_000)
+    ordering.click()
+
+
+def run(exe: Path, package: Path, output: Path, source_profile: Path) -> dict[str, object]:
+    if not package.is_file():
+        raise RuntimeError(f"Mini App package not found: {package}")
     cache = source_profile / "openrouter.dpapi"
     if not cache.is_file():
         raise RuntimeError("the existing DPAPI protected credential cache was not found")
@@ -93,11 +134,23 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
                         browser = pw.chromium.launch(headless=True)
                     context = browser.new_context(accept_downloads=True, viewport={"width": 1440, "height": 1000})
                     context.add_init_script("if (window.top === window) { localStorage.setItem('lile-lang','en'); localStorage.setItem('lile-theme','light'); }")
+                    inject_delayed_conflicting_ordering_state(context)
                     page = context.new_page()
                     page.set_default_timeout(15_000)
                     page.goto(f"{base}/#local={browser_token}", wait_until="networkidle")
                     ensure_english(page)
                     started = time.monotonic()
+                    # This disposable profile starts without Ordering. Install
+                    # the supplied package through the app's own Mini Apps UI.
+                    page.get_by_test_id("miniapps-nav").click()
+                    if page.get_by_test_id("open-miniapp-ordering").count():
+                        raise AssertionError("fresh disposable profile unexpectedly already has Ordering installed")
+                    page.get_by_test_id("miniapp-file").set_input_files(str(package))
+                    page.get_by_test_id("install-miniapp").click()
+                    page.get_by_test_id("open-miniapp-ordering").wait_for(state="visible", timeout=30_000)
+                    report["miniapp_install"] = "Ordering installed through Mini Apps UI in a fresh disposable profile"
+                    page.locator(".project-list .project-row").first.click()
+                    page.locator(".new-document-trigger").wait_for(state="visible")
                     # Exercise blank and memo creation through the ordinary
                     # document modal before opening the ordering panel.
                     for kind, name in (("word-blank", "beta-blank.docx"), ("word-memo", "beta-memo.docx")):
@@ -118,14 +171,26 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
                     assert independent_docx(workspace / "beta-blank.docx").strip() == ""
                     assert "Memorandum" in independent_docx(workspace / "beta-memo.docx")
                     report["documents"] = "blank and memo DOCX documents created in disposable workspace"
-                    # Open Ordering from the workspace navigation. Its iframe is
-                    # interacted with directly so this exercises the real GUI.
-                    start_order = page.get_by_test_id("start-order")
-                    if start_order.count():
-                        start_order.click()
-                    else:
-                        page.get_by_text("Ordering", exact=True).first.click()
-                    frame = page.frame_locator('iframe[title="Ordering"]')
+                    # Open the independently installed Mini App from its tile.
+                    page.get_by_test_id("miniapps-nav").click()
+                    page.get_by_test_id("open-miniapp-ordering").click()
+                    frame = page.frame_locator('iframe.internal-panel-frame')
+                    # The embedded app starts in English and receives a synthetic
+                    # delayed server response that also says English. Switch its
+                    # host to Chinese before that stale response arrives.
+                    page.wait_for_function("() => document.querySelector('iframe.internal-panel-frame')?.contentWindow?.__lileConflictingStateStarted === true", timeout=15_000)
+                    set_host_language(page, "zh")
+                    page.wait_for_function("() => document.querySelector('iframe.internal-panel-frame')?.contentWindow?.__lileConflictingStateResolved === true", timeout=15_000)
+                    frame.locator("html").wait_for(state="attached")
+                    expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
+                    frame.get_by_role("heading", name="连接 OpenRouter @preset/auto").wait_for(state="visible", timeout=10_000)
+                    # A conflicting preference in the embedded document must
+                    # not undo the live host choice.
+                    frame.locator("html").evaluate("() => localStorage.setItem('cellar.language', 'en')")
+                    expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
+                    set_host_language(page, "en")
+                    expect(frame.locator("html")).to_have_attribute("lang", "en")
+                    frame.get_by_role("heading", name="Connect OpenRouter @preset/auto").wait_for(state="visible")
                     connect = frame.get_by_role("button", name="Verify and connect OpenRouter @preset/auto")
                     connect.wait_for(state="visible", timeout=30_000)
                     # This explicit GUI action verifies the approved preset. The
@@ -179,6 +244,18 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
                     frame.get_by_role("button", name="Reviewed draft", exact=False).filter(has_text="1").wait_for(timeout=10_000)
                     report["review"] = "Riverbend regular SKU 100101 changed to buy 2 with reason"
 
+                    set_host_language(page, "zh")
+                    expect(frame.locator("html")).to_have_attribute("lang", "zh-CN")
+                    frame.get_by_role("button", name="报表与数据").wait_for(state="visible")
+                    frame.locator("tbody tr").filter(has_text="100101").wait_for(state="visible")
+                    page.screenshot(path=str(output / "ordering-language-zh.png"), full_page=True)
+                    set_host_language(page, "en")
+                    expect(frame.locator("html")).to_have_attribute("lang", "en")
+                    frame.get_by_role("button", name="Reports & data").wait_for(state="visible")
+                    frame.locator("tbody tr").filter(has_text="100101").wait_for(state="visible")
+                    page.screenshot(path=str(output / "ordering-language-en.png"), full_page=True)
+                    report["bilingual_ordering"] = "Settings switched the open Ordering iframe both ways and retained reviewed SKU 100101"
+
                     with page.expect_download(timeout=15_000) as download_info:
                         frame.get_by_role("button", name="Export draft").click()
                     csv_download = download_info.value
@@ -219,6 +296,12 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
                     run.fill("Beta order report review: QA edit.")
                     run.evaluate("el => el.blur()")
                     page.get_by_test_id("dirty-indicator").wait_for(state="visible")
+                    for expected_language in ("zh", "en"):
+                        page.locator(".lang-button").click()
+                        expect(page.get_by_test_id("save-copy")).to_have_text("另存副本" if expected_language == "zh" else "Save a copy")
+                        page.get_by_test_id("dirty-indicator").wait_for(state="visible")
+                        if run.evaluate("el => el.innerText || el.value || el.textContent || ''") != "Beta order report review: QA edit.":
+                            raise AssertionError("the unsaved DOCX edit was lost while switching the host language")
                     page.get_by_test_id("copy-name").fill("order-report-edited.docx")
                     page.get_by_test_id("save-copy").click()
                     page.wait_for_function("document.querySelector('.file-viewer-header .file-name span')?.textContent?.includes('order-report-edited.docx')", timeout=20_000)
@@ -237,6 +320,27 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
                     text = independent_docx(workspace / "order-report-edited.docx")
                     assert "100101" in text and "Riverbend" in text and "QA edit" in text
                     assert "QA edit" not in independent_docx(workspace / name)
+                    # Confirm uninstall removes the app entry, then reinstall
+                    # the same package and reconnect through its verified preset.
+                    page.get_by_test_id("miniapps-nav").click()
+                    page.get_by_test_id("remove-miniapp-ordering").wait_for(state="visible")
+                    page.once("dialog", lambda dialog: dialog.accept())
+                    page.get_by_test_id("remove-miniapp-ordering").click()
+                    page.get_by_test_id("open-miniapp-ordering").wait_for(state="detached", timeout=15_000)
+                    if page.get_by_test_id("remove-miniapp-ordering").count():
+                        raise AssertionError("Ordering remained listed after uninstall")
+                    report["miniapp_uninstall"] = "uninstall confirmation accepted and installed app entry removed"
+                    install_ordering_from_ui(page, package)
+                    frame = page.frame_locator('iframe.internal-panel-frame')
+                    reconnect = frame.get_by_role("button", name="Verify and connect OpenRouter @preset/auto")
+                    reconnect.wait_for(state="visible", timeout=30_000)
+                    reconnect.click()
+                    frame.get_by_role("button", name="Reports & data").wait_for(timeout=30_000)
+                    draft = frame.get_by_role("button", name="Reviewed draft", exact=False).filter(has_text="1")
+                    draft.wait_for(timeout=15_000)
+                    draft.click()
+                    frame.locator("tbody tr").filter(has_text="100101").get_by_text("Buy", exact=True).wait_for()
+                    report["miniapp_reinstall"] = "reinstalled package, reverified preset, and recovered the reviewed SKU 100101 draft"
                     report["automated_flow_seconds"] = round(time.monotonic()-started, 2)
                     report["docx_parser"] = "python-docx independently verified order data and saved edit"
                     context.close(); browser.close()
@@ -252,15 +356,17 @@ def run(exe: Path, output: Path, source_profile: Path) -> dict[str, object]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exe", type=Path, required=True)
+    parser.add_argument("--package", type=Path, default=Path("installer/dist/Ordering.lileapp"))
     parser.add_argument("--profile", type=Path, required=True, help="profile containing the existing openrouter.dpapi cache")
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
+    package = args.package.resolve(strict=True)
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
     try:
         source_profile = args.profile.resolve(strict=True)
-        result = run(exe, output, source_profile)
+        result = run(exe, package, output, source_profile)
         result["result"] = "passed"
     except Exception as error:
         frames = traceback.extract_tb(error.__traceback__)

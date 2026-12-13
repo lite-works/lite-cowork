@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import DOMPurify from 'dompurify';
+import { useEditorText } from './language';
 
 export function ImageViewer({ bytes, path, kind }: { bytes: Uint8Array; path: string; kind: string }) {
+  const t = useEditorText();
   const [src, setSrc] = useState('');
   const [error, setError] = useState('');
 
@@ -36,15 +38,15 @@ export function ImageViewer({ bytes, path, kind }: { bytes: Uint8Array; path: st
       url = URL.createObjectURL(blob);
       setSrc(url);
     } catch {
-      setError('Unable to prepare this image preview.');
+      setError('prepare');
     }
     return () => { if (url) URL.revokeObjectURL(url); };
   }, [bytes, kind]);
 
   return <div className="image-viewer">
-    {error ? <div className="viewer-error" role="alert">{error}</div>
-      : !src ? <div className="viewer-loading">Loading image…</div>
-      : <img className="image-preview" src={src} alt={path} onError={() => setError('This image could not be decoded.')} />}
+    {error ? <div className="viewer-error" role="alert">{error === 'prepare' ? t('Unable to prepare this image preview.', '无法生成此图像的预览。') : error === 'decode' ? t('This image could not be decoded.', '无法解码此图像。') : error}</div>
+      : !src ? <div className="viewer-loading">{t('Loading image…', '正在加载图像…')}</div>
+      : <img className="image-preview" src={src} alt={path} onError={() => setError('decode')} />}
     <div className="image-caption">{path}</div>
   </div>;
 }

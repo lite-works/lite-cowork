@@ -107,6 +107,10 @@ export function DocumentEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const dirty = !sameValue(value, baseValue);
+  const visibleError = error
+    .replace(/^Could not read save mode|^无法读取保存模式/, t('Could not read save mode', '无法读取保存模式'))
+    .replace(/^Save failed|^保存失败/, t('Save failed', '保存失败'))
+    .replace(/^Could not save copy|^另存失败/, t('Could not save copy', '另存失败'));
 
   useEffect(() => {
     setValue(initialValue(source, kind));
@@ -135,7 +139,7 @@ export function DocumentEditor({
       setError(e instanceof Error ? t('Could not read save mode', '无法读取保存模式') + ' · ' + e.message : t('Could not read save mode', '无法读取保存模式。'));
     });
     return () => { active = false; };
-  }, [editing, readOnly, accessReady]);
+  }, [editing, readOnly, accessReady, t]);
 
   const onEdit = () => {
     if (readOnly) return;
@@ -180,7 +184,7 @@ export function DocumentEditor({
     } finally {
       setSaving(false);
     }
-  }, [readOnly, editing, dirty, saving, accessReady, accessMode, confirmedOverwrite, path, kind, source, workspace, value, onInPlaceSaved]);
+  }, [readOnly, editing, dirty, saving, accessReady, accessMode, confirmedOverwrite, path, kind, source, workspace, value, onInPlaceSaved, t]);
 
   useEffect(() => {
     if (!editing || readOnly) return;
@@ -221,7 +225,7 @@ export function DocumentEditor({
     } finally {
       setSaving(false);
     }
-  }, [saving, workspace, copyName, kind, value, baseValue, editing, onSaved]);
+  }, [saving, workspace, copyName, kind, value, baseValue, editing, onSaved, t]);
 
   const editorContent = () => {
     const update = (next: EditorValue) => setValue(next);
@@ -243,7 +247,7 @@ export function DocumentEditor({
         <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>{t('Discard', '放弃')}</button>
       </div>}
     </div>
-    {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{error}</div>}
+    {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{visibleError}</div>}
     <div className="document-editor-content">
       {editing ? <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening editor…', '正在打开编辑器…')}</div>}>{editorContent()}</Suspense> : viewer}
     </div>
