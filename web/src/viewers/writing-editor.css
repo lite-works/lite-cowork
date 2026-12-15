@@ -430,8 +430,8 @@
 }
 
 .writing-editor-codemirror .cm-markdown-syntax {
-  color: var(--writing-muted);
-  opacity: .58;
+  color: transparent;
+  opacity: 0;
 }
 
 .writing-editor-codemirror .cm-markdown-syntax-active {

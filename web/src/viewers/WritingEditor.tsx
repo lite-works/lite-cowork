@@ -29,7 +29,7 @@ const externalMarkdownChange = Annotation.define<boolean>();
 const markdownStyleCompartment = new Compartment();
 const markdownLineSeparatorCompartment = new Compartment();
 const markdownSyntaxNodes = new Set([
-  'HeaderMark', 'ListMark', 'QuoteMark', 'LinkMark', 'URL', 'CodeMark', 'CodeInfo',
+  'HeaderMark', 'ListMark', 'QuoteMark', 'LinkMark', 'CodeMark',
   'EmphasisMark', 'StrongEmphasisMark',
 ]);
 const markdownContentClasses: Record<string, string> = {
