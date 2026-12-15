@@ -45,6 +45,56 @@ def key_value(page) -> str:
     return page.get_by_test_id("provider-key").input_value()
 
 
+def assert_provider_settings_surface(page, lang: str) -> None:
+    workspace_title = "Workspace settings" if lang == "en" else "工作区设置"
+    ai_title = "AI services" if lang == "en" else "AI 服务"
+    previous_service_label = "AI service" if lang == "en" else "AI 服务"
+    provider_label = "Provider" if lang == "en" else "服务提供商"
+    assert page.get_by_text(workspace_title, exact=True).count() == 1
+    assert page.locator(".settings-eyebrow").count() == 0, "the duplicate workspace eyebrow remains"
+    assert page.get_by_role("heading", name=ai_title, exact=True).count() == 1
+    provider = page.get_by_test_id("provider-settings")
+    assert provider.get_by_text(previous_service_label, exact=True).count() == 0, (
+        "the redundant AI service heading remains in provider settings"
+    )
+    assert page.get_by_role("group", name=provider_label, exact=True).count() == 1, (
+        f"the provider selector is not accessible as {provider_label!r}"
+    )
+    assert page.get_by_test_id("save-settings").count() == 1, "the save action is missing"
+
+
+def navigation_colors(button) -> dict:
+    return button.evaluate(
+        """element => {
+          const parse = value => {
+            const parts = value.match(/[\\d.]+/g);
+            if (!parts || parts.length < 3) return null;
+            return parts.slice(0, 3).map(part => {
+              const channel = Number(part) / 255;
+              return channel <= 0.04045
+                ? channel / 12.92
+                : ((channel + 0.055) / 1.055) ** 2.4;
+            });
+          };
+          const luminance = channels =>
+            0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+          const style = getComputedStyle(element);
+          const foreground = parse(style.color);
+          const background = parse(style.backgroundColor);
+          if (!foreground || !background) return null;
+          const foregroundLuminance = luminance(foreground);
+          const backgroundLuminance = luminance(background);
+          const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+          const darker = Math.min(foregroundLuminance, backgroundLuminance);
+          return {
+            foreground: style.color,
+            background: style.backgroundColor,
+            contrast: (lighter + 0.05) / (darker + 0.05),
+          };
+        }"""
+    )
+
+
 def run(exe: Path, output: Path) -> dict:
     report = {"result": "failed", "scope": "synthetic settings; isolated host/profile; localhost only; no provider calls"}
     output.mkdir(parents=True, exist_ok=True)
@@ -83,6 +133,8 @@ def run(exe: Path, output: Path) -> dict:
                 page.set_default_timeout(20_000)
                 track_page(page)
                 open_settings(page, base, token)
+                page.get_by_test_id("settings-section-ai").click()
+                assert_provider_settings_surface(page, "en")
 
                 # The standard destination saves with a raw key and never
                 # reports the credential back to the client.
@@ -289,6 +341,8 @@ def run(exe: Path, output: Path) -> dict:
                 page_zh.set_default_timeout(20_000)
                 track_page(page_zh)
                 open_settings(page_zh, base, host.token())
+                page_zh.get_by_test_id("settings-section-ai").click()
+                assert_provider_settings_surface(page_zh, "zh")
                 assert page_zh.evaluate("window.devicePixelRatio") == 1.5
                 assert page_zh.get_by_test_id("provider-model").input_value() == "@preset/auto"
                 page_zh.screenshot(path=str(output / "settings-zh-150.png"), full_page=True)
@@ -313,11 +367,38 @@ def run(exe: Path, output: Path) -> dict:
                 assert dark_background and dark_background != light_background, (
                     f"English dark theme did not change the app background: {dark_background!r}"
                 )
+                page.mouse.move(0, 0)
+                selected_nav = page.locator('.settings-nav button[aria-current="page"]')
+                selected_colors = navigation_colors(selected_nav)
+                assert selected_nav.get_attribute("data-testid") == "settings-section-ai"
+                assert selected_colors and selected_colors["contrast"] >= 4.5, (
+                    f"dark selected navigation contrast is low: {selected_colors!r}"
+                )
                 page.screenshot(path=str(output / "settings-en-dark.png"), full_page=True)
+                page.get_by_test_id("settings-section-general").hover()
+                hover_nav = page.get_by_test_id("settings-section-general")
+                hover_colors = navigation_colors(hover_nav)
+                assert hover_nav.evaluate("element => element.matches(':hover')")
+                assert page.get_by_test_id("settings-section-ai").get_attribute("aria-current") == "page"
+                assert hover_colors and hover_colors["contrast"] >= 4.5, (
+                    f"dark hovered navigation contrast is low: {hover_colors!r}"
+                )
+                nav_background = page.locator(".settings-nav").evaluate(
+                    "element => getComputedStyle(element).backgroundColor"
+                )
+                assert hover_colors["background"] != nav_background, (
+                    "dark hover background does not distinguish the navigation item"
+                )
+                page.screenshot(path=str(output / "settings-en-dark-hover.png"), full_page=True)
+                report["dark_navigation"] = {
+                    "selected": selected_colors,
+                    "hover": hover_colors,
+                }
                 report["screenshots"] = [
                     str(output / "settings-zh-150.png"),
                     str(output / "settings-zh-narrow.png"),
                     str(output / "settings-en-dark.png"),
+                    str(output / "settings-en-dark-hover.png"),
                 ]
 
                 assert not external, f"the browser left this machine: {external}"

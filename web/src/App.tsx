@@ -1675,7 +1675,6 @@ function App() {
             </nav>
             <main className="settings-content">
               <header className="settings-page-head">
-                <span className="settings-eyebrow">{c.settingsTitle}</span>
                 <h3 id="settings-page-title">
                   {settingsSection === "general"
                     ? c.settingsGeneral

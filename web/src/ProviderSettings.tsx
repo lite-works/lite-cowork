@@ -27,7 +27,7 @@ import type { Lang } from "./viewers/language";
 
 const copy = {
   zh: {
-    service: "AI 服务",
+    service: "服务提供商",
     openrouter: "OpenRouter",
     openai: "OpenAI",
     anthropic: "Anthropic",
@@ -96,7 +96,7 @@ const copy = {
     codexOnly: "当前服务仅支持 Codex。",
   },
   en: {
-    service: "AI service",
+    service: "Provider",
     openrouter: "OpenRouter",
     openai: "OpenAI",
     anthropic: "Anthropic",
@@ -320,10 +320,11 @@ export function ProviderSettings({
 
   return (
     <div className="provider-settings" data-testid="provider-settings">
-      <div className="settings-label">
-        <span>{c.service}</span>
-        {busy && <small>{c.saving}</small>}
-      </div>
+      {busy && (
+        <small className="provider-saving" role="status">
+          {c.saving}
+        </small>
+      )}
       <div className="credential-status">
         <span className={`credential-dot ${ready ? "configured" : ""}`} />
         <b>{ready ? c.configured : c.notConfigured}</b>
@@ -340,8 +341,10 @@ export function ProviderSettings({
       <small className="provider-note configured-hint">{c.configuredHint}</small>
 
       <div className="provider-field">
-        <span className="provider-field-label">{c.service}</span>
-        <div className="segmented" role="group" aria-label={c.service}>
+        <span className="provider-field-label" id="provider-service-label">
+          {c.service}
+        </span>
+        <div className="segmented" role="group" aria-labelledby="provider-service-label">
           {providerIds.map((id) => (
             <button
               key={id}
