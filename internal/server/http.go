@@ -69,6 +69,20 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		return a.documentsHTTP(w, r)
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/reports/") {
+		action := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/reports/"), "/")
+		switch action {
+		case "scan", "save", "undo":
+		default:
+			// Business report routes belong to the hosted product only.
+			http.NotFound(w, r)
+			return nil
+		}
+		if !local {
+			return errors.New("reports are available on the Windows host only")
+		}
+		return a.reportsHTTP(w, r, action)
+	}
 	if r.URL.Path == "/api/brain" {
 		return a.brainHTTP(w, r)
 	}

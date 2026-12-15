@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   Activity,
+  BarChart3,
   Maximize2,
   Minimize2,
   ArrowUpRight,
@@ -65,6 +66,8 @@ const ReplyRenderer = lazy(() =>
 const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
+import { ReportPanel } from "./reports/ReportPanel";
+import { TaskEntry } from "./reports/TaskEntry";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
 type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
@@ -319,6 +322,7 @@ function App() {
   const [recentFiles, setRecentFiles] = useState<RecentDocument[]>([]);
   const [openingNativeFile, setOpeningNativeFile] = useState(false);
   const [showAIComposer, setShowAIComposer] = useState(false);
+  const [showReports, setShowReports] = useState(false);
   const [repeatOf, setRepeatOf] = useState("");
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState("");
@@ -747,11 +751,21 @@ function App() {
       /* Keep the local settings shell available. */
     }
   };
-  const revealAI = async () => {
-    const next = !showAIComposer;
-    setShowAIComposer(next);
-    if (next) try { await loadState(true); } catch { /* The AI action reports its own connection issue. */ }
+  // The local report path is a separate, explicit action: it never runs an agent.
+  const openLocalReport = () => {
+    setShowReports(true);
   };
+  // Ordinary requests are handed to the existing AI composer.
+  const runTaskEntry = (request: string) => {
+    setPrompt(request);
+    setShowAIComposer(true);
+    requestAnimationFrame(() => input.current?.focus());
+  };
+  const taskEntryHints = useMemo(() => {
+    const folder = state?.workspaces.find((item) => item.id === workspace)?.name;
+    const attached = files.slice(0, 3);
+    return folder ? [folder, ...attached] : attached;
+  }, [state?.workspaces, workspace, files]);
   const changeAccessMode = async (mode: AccessMode) => {
     const previous = accessMode;
     setAccessMode(mode);
@@ -1085,6 +1099,7 @@ function App() {
               <div className="file-first-actions">
                 <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
+                <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
               {recentFiles.length > 0 && !showAIComposer && (
                 <div className="file-first-recent" data-testid="recent-files">
@@ -1092,9 +1107,22 @@ function App() {
                   {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
                 </div>
               )}
-              <button className="ai-nudge" data-testid="show-ai-task" onClick={() => void revealAI()}><Sparkles size={15}/>{lang === "zh" ? "需要 AI 帮忙？" : "Need AI help?"}<ChevronDown size={15}/></button>
               {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} fileInput={fileInput} addFile={addFile} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
-            </div>
+
+              {!showAIComposer && (
+                <TaskEntry
+                  lang={lang}
+                  value={prompt}
+                  onChange={handleType}
+                  onRun={runTaskEntry}
+                  workspaces={state.workspaces}
+                  workspace={workspace}
+                  onWorkspace={changeWorkspace}
+                  onAddWorkspace={addWorkspace}
+                  testId="task-entry-home"
+                  runTestId="show-ai-task"
+                />
+              )}            </div>
           ) : (
             <div className="thread-view">
               <div className="thread-scroll">
@@ -1256,6 +1284,21 @@ function App() {
                 </div>
                 <div ref={endRef} />
               </div>
+              <div className="thread-report-bar">
+                <button data-testid="open-report-thread" className="secondary-button" onClick={openLocalReport}><BarChart3 size={15}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
+                <TaskEntry
+                  lang={lang}
+                  value={prompt}
+                  onChange={handleType}
+                  onRun={runTaskEntry}
+                  workspaces={state.workspaces}
+                  workspace={workspace}
+                  onWorkspace={changeWorkspace}
+                  onAddWorkspace={addWorkspace}
+                  hints={taskEntryHints}
+                  testId="task-entry-thread"
+                />
+              </div>
               <div className="thread-composer">
                 <Composer
                   c={c}
@@ -1306,6 +1349,16 @@ function App() {
           )}
         </section>
       </main>
+      {showReports && (
+        <ReportPanel
+          lang={lang}
+          workspaces={state.workspaces}
+          workspace={workspace}
+          onWorkspace={changeWorkspace}
+          onAddWorkspace={addWorkspace}
+          onClose={() => setShowReports(false)}
+        />
+      )}
       {drawer && (
         <aside
           className={`artifact-drawer ${file ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}

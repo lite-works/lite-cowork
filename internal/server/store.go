@@ -46,17 +46,21 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	provider    *provider.Store
-	runTask     func(sandbox.Task, context.Context) error
-	documents   *documentsState
-	documentsMu sync.Mutex
-	db          *sql.DB
-	dir         string
-	mu          sync.Mutex
-	files       sync.Mutex
-	running     map[string]context.CancelFunc
-	stop        func()
-	stopping    bool
+	// Live report scans are held in memory only, so a restart cannot reuse an
+	// earlier authorisation.
+	reportMu        sync.Mutex
+	reportSnapshots map[string]reportSnapshot
+	provider        *provider.Store
+	runTask         func(sandbox.Task, context.Context) error
+	documents       *documentsState
+	documentsMu     sync.Mutex
+	db              *sql.DB
+	dir             string
+	mu              sync.Mutex
+	files           sync.Mutex
+	running         map[string]context.CancelFunc
+	stop            func()
+	stopping        bool
 }
 
 func Open(dir string, stop func()) (*App, error) {

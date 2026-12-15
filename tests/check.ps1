@@ -13,6 +13,8 @@ try {
         } finally { Pop-Location }
     }
     node web/test-word.mjs
+    node web/test-report.mjs
+    node web/test-report-inputs.mjs
     go test -count=1 -timeout=3m ./...
     go vet ./...
     node --check runtime/relay.cjs
