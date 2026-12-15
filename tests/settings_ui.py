@@ -63,35 +63,104 @@ def assert_provider_settings_surface(page, lang: str) -> None:
     assert page.get_by_test_id("save-settings").count() == 1, "the save action is missing"
 
 
-def navigation_colors(button) -> dict:
+def navigation_colors(button, expected: dict | None = None, timeout_ms: int = 8_000) -> dict:
+    """Return navigation colours once they are settled, opaque and stable.
+
+    The navigation colours animate for 120ms, so an immediate read can catch a
+    transparent or half interpolated value. The style is sampled again on every
+    animation frame until the colours stop changing, no transition is still
+    running, both colours are fully opaque and the expectation holds.
+    """
     return button.evaluate(
-        """element => {
+        """(element, options) => new Promise((resolve, reject) => {
           const parse = value => {
             const parts = value.match(/[\\d.]+/g);
             if (!parts || parts.length < 3) return null;
-            return parts.slice(0, 3).map(part => {
-              const channel = Number(part) / 255;
-              return channel <= 0.04045
-                ? channel / 12.92
-                : ((channel + 0.055) / 1.055) ** 2.4;
-            });
+            return {
+              channels: parts.slice(0, 3).map(part => {
+                const channel = Number(part) / 255;
+                return channel <= 0.04045
+                  ? channel / 12.92
+                  : ((channel + 0.055) / 1.055) ** 2.4;
+              }),
+              alpha: parts.length > 3 ? Number(parts[3]) : 1,
+            };
           };
+          const toHex = channels => "#" + channels.map(channel =>
+            Math.round(channel * 255).toString(16).padStart(2, "0")).join("");
           const luminance = channels =>
             0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
-          const style = getComputedStyle(element);
-          const foreground = parse(style.color);
-          const background = parse(style.backgroundColor);
-          if (!foreground || !background) return null;
-          const foregroundLuminance = luminance(foreground);
-          const backgroundLuminance = luminance(background);
-          const lighter = Math.max(foregroundLuminance, backgroundLuminance);
-          const darker = Math.min(foregroundLuminance, backgroundLuminance);
-          return {
-            foreground: style.color,
-            background: style.backgroundColor,
-            contrast: (lighter + 0.05) / (darker + 0.05),
+          const read = () => {
+            const style = getComputedStyle(element);
+            const foreground = parse(style.color);
+            const background = parse(style.backgroundColor);
+            if (!foreground || !background) return null;
+            return { style, foreground, background };
           };
-        }"""
+          const started = performance.now();
+          let previous = null;
+          let last = null;
+          let watchdog = null;
+          const fail = reason => {
+            if (watchdog !== null) clearTimeout(watchdog);
+            reject(new Error(reason + "; last sample " + JSON.stringify(last)));
+          };
+          watchdog = setTimeout(
+            () => fail("navigation colours did not settle in time"),
+            options.timeout + 500,
+          );
+          const step = () => {
+            const current = read();
+            if (!current) {
+              requestAnimationFrame(step);
+              return;
+            }
+            last = {
+              foreground: current.style.color,
+              background: current.style.backgroundColor,
+              foregroundHex: toHex(current.foreground.channels),
+              backgroundHex: toHex(current.background.channels),
+              foregroundAlpha: current.foreground.alpha,
+              backgroundAlpha: current.background.alpha,
+            };
+            const opaque = current.foreground.alpha === 1 && current.background.alpha === 1;
+            const stable = previous
+              && previous.foreground === current.style.color
+              && previous.background === current.style.backgroundColor;
+            previous = last;
+            const animating = typeof element.getAnimations === "function"
+              && element.getAnimations().some(animation => animation.playState === "running");
+            const elapsed = performance.now() - started;
+            const expectation = options.expected;
+            const matches = !expectation
+              || (last.foregroundHex === expectation.foreground
+                && last.backgroundHex === expectation.background);
+            if (opaque && stable && matches && !animating && elapsed >= options.settle) {
+              const foregroundLuminance = luminance(current.foreground.channels);
+              const backgroundLuminance = luminance(current.background.channels);
+              const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+              const darker = Math.min(foregroundLuminance, backgroundLuminance);
+              clearTimeout(watchdog);
+              resolve({
+                foreground: current.style.color,
+                background: current.style.backgroundColor,
+                foregroundHex: last.foregroundHex,
+                backgroundHex: last.backgroundHex,
+                foregroundAlpha: current.foreground.alpha,
+                backgroundAlpha: current.background.alpha,
+                contrast: (lighter + 0.05) / (darker + 0.05),
+              });
+              return;
+            }
+            if (elapsed > options.timeout) {
+              fail("navigation colours did not settle");
+              return;
+            }
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        })""",
+        {"expected": expected, "timeout": timeout_ms, "settle": 160},
     )
 
 
@@ -371,16 +440,22 @@ def run(exe: Path, output: Path) -> dict:
                 selected_nav = page.locator('.settings-nav button[aria-current="page"]')
                 selected_colors = navigation_colors(selected_nav)
                 assert selected_nav.get_attribute("data-testid") == "settings-section-ai"
-                assert selected_colors and selected_colors["contrast"] >= 4.5, (
+                assert selected_colors["contrast"] >= 4.5, (
                     f"dark selected navigation contrast is low: {selected_colors!r}"
+                )
+                assert selected_colors["foregroundAlpha"] == 1 and selected_colors["backgroundAlpha"] == 1, (
+                    f"dark selected navigation colours are not opaque: {selected_colors!r}"
                 )
                 page.screenshot(path=str(output / "settings-en-dark.png"), full_page=True)
                 page.get_by_test_id("settings-section-general").hover()
                 hover_nav = page.get_by_test_id("settings-section-general")
-                hover_colors = navigation_colors(hover_nav)
                 assert hover_nav.evaluate("element => element.matches(':hover')")
+                hover_colors = navigation_colors(
+                    hover_nav,
+                    expected={"foreground": "#f5f7fa", "background": "#242a33"},
+                )
                 assert page.get_by_test_id("settings-section-ai").get_attribute("aria-current") == "page"
-                assert hover_colors and hover_colors["contrast"] >= 4.5, (
+                assert hover_colors["contrast"] >= 4.5, (
                     f"dark hovered navigation contrast is low: {hover_colors!r}"
                 )
                 nav_background = page.locator(".settings-nav").evaluate(
