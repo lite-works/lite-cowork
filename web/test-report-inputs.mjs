@@ -45,6 +45,19 @@ async function buildXlsx() {
   return zip.generateAsync({ type: 'uint8array' });
 }
 
+/**
+ * Openpyxl-style workbook relationships: namespace prefixes, varied attribute
+ * order, an absolute first sheet target and a relative second sheet target.
+ */
+async function buildOpenpyxlRelationshipXlsx() {
+  const zip = await JSZip.loadAsync(await buildXlsx());
+  const MAIN = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+  const REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
+  const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  zip.file('xl/workbook.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><x:workbook xmlns:x="' + MAIN + '" xmlns:r="' + OFFICE + '"><x:sheets><x:sheet name="Ledger" sheetId="1" r:id="rId1"/><x:sheet name="明细" sheetId="2" r:id="rId2"/></x:sheets></x:workbook>');
+  zip.file('xl/_rels/workbook.xml.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><pkg:Relationships xmlns:pkg="' + REL + '"><pkg:Relationship Type="' + OFFICE + '/worksheet" Target="/xl/worksheets/sheet1.xml" Id="rId1"/><pkg:Relationship Target="worksheets/sheet2.xml" Id="rId2" Type="' + OFFICE + '/worksheet"/><pkg:Relationship Type="' + OFFICE + '/styles" Target="styles.xml" Id="rId3"/><pkg:Relationship Target="sharedStrings.xml" Id="rId4" Type="' + OFFICE + '/sharedStrings"/></pkg:Relationships>');
+  return zip.generateAsync({ type: 'uint8array' });
+}
 /** The same workbook plus a macro part, which must be refused. */
 async function buildMacroXlsx() {
   const zip = await JSZip.loadAsync(await buildXlsx());
@@ -127,6 +140,14 @@ assert.ok(byId.get('B-001'), 'the Chinese sheet is read');
 assert.equal(byId.get('B-001').currency, 'CNY');
 assert.equal(byId.get('B-001').amountCents, 3000);
 
+const relationshipModel = await readInputs([
+  { path: 'openpyxl-rel.xlsx', data: b64(await buildOpenpyxlRelationshipXlsx()) },
+]);
+const relationshipRows = new Map(relationshipModel.included.map((entry) => [entry.id, entry]));
+assert.ok(relationshipRows.get('A-002'), 'an absolute worksheet relationship target is resolved');
+assert.ok(relationshipRows.get('B-001'), 'a relative worksheet relationship target is resolved');
+assert.equal(relationshipRows.get('B-001').currency, 'CNY');
+assert.ok(!relationshipModel.issues.some((issue) => issue.code === 'no-sheets'));
 /* a formula keeps its stored result and is reported */
 assert.ok(model.issues.some((issue) => issue.code === 'formula-cached-value'), 'the formula is reported');
 
@@ -176,6 +197,7 @@ const exceptionModel = await readInputs([
   { path: 'binary.xlsb', data: b64(new Uint8Array([1, 2, 3])) },
   { path: 'locked.docx', data: b64(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])) },
   { path: 'broken.csv', issue: 'the host could not read the file' },
+  { path: 'invalid-encoding.csv', data: b64(new Uint8Array([0x00, 0x01, 0x02, 0xff])) },
   { path: 'missing.csv' },
 ]);
 const codes = exceptionModel.issues.map((issue) => issue.code);
@@ -184,6 +206,13 @@ assert.ok(codes.includes('pdf-scanned'), 'a scanned page is reported');
 assert.ok(codes.includes('format-unsupported'), 'an unsupported format is reported');
 assert.ok(exceptionModel.issues.some((issue) => issue.code === 'file-encrypted'), 'an encrypted document is reported');
 assert.ok(codes.includes('file-unreadable'), 'a host read error is reported');
+const unreadable = exceptionModel.issues.find((issue) => issue.code === 'file-unreadable');
+assert.equal(unreadable?.severity, 'error', 'the host file failure is returned as an error to the UI model');
+assert.ok(unreadable?.message.includes('broken.csv'), 'the file failure retains its filename');
+const unreadableCoverage = exceptionModel.coverage.find((entry) => entry.filename === 'broken.csv');
+assert.equal(unreadableCoverage?.rejectedRows, 1, 'an unreadable file is counted as failed in coverage');
+assert.ok(exceptionModel.issues.some((issue) => issue.code === 'file-unreadable' && issue.message.includes('invalid-encoding.csv')), 'invalid text bytes are reported as a file failure');
+assert.equal(exceptionModel.coverage.find((entry) => entry.filename === 'invalid-encoding.csv')?.rejectedRows, 1, 'an invalid encoding reaches UI coverage as failed');
 assert.ok(codes.includes('file-missing-data'), 'a file without content is reported');
 assert.equal(exceptionModel.included.length, 0, 'no figure comes from a refused file');
 assert.equal(exceptionModel.coverage.find((entry) => entry.filename === 'macro.xlsm').rejectedRows, 0);
@@ -283,6 +312,6 @@ await mkdir(outDir, { recursive: true });
 await writeFile(join(outDir, 'scan.pdf'), await buildPdf(true));
 await writeFile(join(outDir, 'book.xlsx'), await buildXlsx());
 await writeFile(join(outDir, 'note.docx'), await buildDocx());
-console.log('PASS: CSV; XLSX (all sheets, shared/inline strings, cached formulas, styles, English/Chinese headers); DOCX (tables and clear CSV-style paragraphs); TXT/MD (header tables and clear CSV-style records); text PDF (tables and clear CSV-style lines)');
+console.log('PASS: CSV; XLSX (all sheets, openpyxl absolute/relative namespaced relationships, shared/inline strings, cached formulas, styles, English/Chinese headers); DOCX (tables and clear CSV-style paragraphs); TXT/MD (header tables and clear CSV-style records); text PDF (tables and clear CSV-style lines)');
 console.log(`FIXTURES=${outDir}`);
 console.log(`totals: ${model.totals.map((total) => `${total.label}=${total.amountCents}`).join(', ')}`);

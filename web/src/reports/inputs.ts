@@ -75,16 +75,26 @@ export function decodeBase64(data: string): Uint8Array {
 }
 
 function decodeText(bytes: Uint8Array): string {
-  let text = '';
   const limit = Math.min(bytes.length, REPORT_LIMITS.maxInputBytes);
-  for (let index = 0; index < limit; index += 1) text += String.fromCharCode(bytes[index]);
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, limit));
+  } catch {
+    throw new Error('file is not valid UTF-8 text');
+  }
   // A byte order mark is dropped so the first header cell is not polluted.
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
   return text;
 }
 
 function failedInput(filename: string, code: string, message: string): ReportInput {
-  return { filename, records: [], issues: [{ severity: 'error', code, message }], totalRows: 0 };
+  const source = { filename };
+  return {
+    filename,
+    records: [{ source, valid: false, error: { code, message } }],
+    issues: [{ severity: 'error', code, message, source }],
+    totalRows: 1,
+  };
 }
 
 /* ------------------------------------------------------------------ csv */
@@ -147,7 +157,12 @@ export async function readPdfBytes(bytes: Uint8Array, filename: string): Promise
       // The legacy build is the one that runs outside a browser.
       pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     } else {
-      pdfjs = await import('pdfjs-dist');
+      const [browserPdfjs, worker] = await Promise.all([
+        import('pdfjs-dist'),
+        import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
+      ]);
+      browserPdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      pdfjs = browserPdfjs;
     }
   } catch (error) {
     return failedInput(filename, 'pdf-engine-unavailable', `${filename}: the PDF reader could not be loaded (${(error as Error).message}).`);

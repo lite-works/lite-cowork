@@ -175,19 +175,55 @@ interface SheetNames {
   readonly sheets: Array<{ name: string; path: string }>;
 }
 
+function xmlAttributes(source: string): Map<string, string> {
+  const attributes = new Map<string, string>();
+  for (const match of source.matchAll(/([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu)) {
+    const name = match[1].split(':').pop()?.toLowerCase() ?? '';
+    attributes.set(name, decodeXmlText(match[2] ?? match[3] ?? ''));
+  }
+  return attributes;
+}
+
+function resolveWorksheetTarget(rawTarget: string): string | undefined {
+  const target = decodeXmlText(rawTarget).replace(/\\/gu, '/');
+  if (!target || /^[A-Za-z][A-Za-z0-9+.-]*:/u.test(target) || target.startsWith('//') || target.includes(String.fromCharCode(92))) return undefined;
+  const segments = target.startsWith('/') ? [] : ['xl'];
+  for (const part of target.replace(/^\/+/, '').split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (!segments.length) return undefined;
+      segments.pop();
+      continue;
+    }
+    segments.push(part);
+  }
+  const path = segments.join('/');
+  if (!/^xl\/worksheets\/[^/]+\.xml$/iu.test(path)) return undefined;
+  return path;
+}
+
 async function readSheetNames(zip: JSZip): Promise<SheetNames> {
   const workbookXml = await readText(zip, 'xl/workbook.xml');
   const relsXml = await readText(zip, 'xl/_rels/workbook.xml.rels');
   const targets = new Map<string, string>();
-  for (const match of relsXml.matchAll(/<Relationship\b[^>]*Id="([^"]+)"[^>]*Target="([^"]+)"[^>]*\/?>/gu)) {
-    const target = match[2];
-    targets.set(match[1], target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//u, '')}`);
+  for (const match of relsXml.matchAll(/<(?:[A-Za-z_][\w.-]*:)?Relationship\b([^>]*)\/?\s*>/gu)) {
+    const attributes = xmlAttributes(match[1]);
+    const id = attributes.get('id');
+    const target = attributes.get('target');
+    const targetMode = attributes.get('targetmode');
+    const type = attributes.get('type')?.toLowerCase() ?? '';
+    if (!id || !target || targetMode?.toLowerCase() === 'external' || !type.endsWith('/worksheet')) continue;
+    const resolved = resolveWorksheetTarget(target);
+    if (resolved) targets.set(id, resolved);
   }
   const sheets: Array<{ name: string; path: string }> = [];
-  for (const match of workbookXml.matchAll(/<sheet\b[^>]*name="([^"]*)"[^>]*r:id="([^"]*)"[^>]*\/?>/gu)) {
-    const target = targets.get(match[2]);
-    if (!target) continue;
-    sheets.push({ name: decodeXmlText(match[1]), path: target });
+  for (const match of workbookXml.matchAll(/<(?:[A-Za-z_][\w.-]*:)?sheet\b([^>]*)\/?\s*>/gu)) {
+    const attributes = xmlAttributes(match[1]);
+    const name = attributes.get('name');
+    const relationshipId = attributes.get('id');
+    const target = relationshipId ? targets.get(relationshipId) : undefined;
+    if (!name || !target) continue;
+    sheets.push({ name, path: target });
   }
   return { sheets };
 }
