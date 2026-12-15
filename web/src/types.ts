@@ -1,6 +1,6 @@
 import type { ProviderConfig } from "./provider";
 
-export type Workspace = { id: string; name: string };
+export type Workspace = { id: string; name: string; path?: string };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type Change = { path: string; kind: "added" | "modified" | "deleted" };
 export type Task = {

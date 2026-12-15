@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -442,19 +443,6 @@ function App() {
       setLoading(false);
     }
   }, []);
-  const clearWorkspaceContext = (nextWorkspace: string) => {
-    if (workspace === nextWorkspace) return;
-    setFiles([]);
-    setSuggestions((current) => current === "files" ? null : current);
-    if (workspaceFile) {
-      setFile("");
-      setWorkspaceFile(false);
-    }
-    if (workspaceFile || prompt.includes("@"))
-      setError(lang === "zh"
-        ? "工作区已更改。请重新选择引用的文件；草稿文字已保留。"
-        : "Workspace changed. Re-select any referenced files; draft text was kept.");
-  };
   const loadRecentFiles = useCallback(async () => {
     try { setRecentFiles((await standalone.recent()).documents.slice(0, 5)); }
     catch { setRecentFiles([]); }
@@ -578,12 +566,23 @@ function App() {
     api
       .files(
         workspace,
-        current && ["done", "applied", "rejected"].includes(current.status)
+        current &&
+        current.workspace === workspace &&
+        ["done", "applied", "rejected"].includes(current.status)
           ? current.id
           : undefined,
       )
       .then((r) => active && setFiles(r.files || []))
-      .catch(() => active && setFiles([]));
+      .catch((e) => {
+        if (!active) return;
+        setFiles([]);
+        const detail = e instanceof Error ? e.message : "Unable to list workspace files";
+        setError(
+          lang === "zh"
+            ? `${detail} 如这是默认文件夹，请恢复到显示的路径，或选择有效文件夹。`
+            : `${detail} If this is the default folder, restore it to the displayed path or choose a valid folder with Add folder.`,
+        );
+      });
     return () => {
       active = false;
     };
@@ -591,21 +590,23 @@ function App() {
   useEffect(() => {
     if (explorerOpen && workspace) refreshWorkspaceFiles(workspace);
   }, [explorerOpen, workspace, refreshWorkspaceFiles]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = previousWorkspace.current;
     previousWorkspace.current = workspace;
     if (!previous || previous === workspace) return;
     setFiles([]);
     setSuggestions((old) => old === "files" ? null : old);
-    if (workspaceFile) {
+    if (file || workspaceFile) {
       setFile("");
       setWorkspaceFile(false);
     }
     if (workspaceFile || prompt.includes("@"))
-      setError(lang === "zh"
-        ? "工作区已更改。请重新选择引用的文件；草稿文字已保留。"
-        : "Workspace changed. Re-select any referenced files; draft text was kept.");
-  }, [workspace, workspaceFile, prompt, lang]);
+      setError(
+        lang === "zh"
+          ? "工作区已更改。请重新选择引用的文件；草稿文字已保留。"
+          : "Workspace changed. Re-select any referenced files; draft text was kept.",
+      );
+  }, [workspace, file, workspaceFile, prompt, lang]);
   useEffect(() => {
     if (!selected || !current) return;
     const source = new EventSource(
@@ -700,7 +701,6 @@ function App() {
       if (added.id) {
         const next = await loadState();
         if (next?.workspaces.some((item) => item.id === added.id)) {
-          clearWorkspaceContext(added.id);
           setWorkspace(added.id);
           localStorage.setItem("lile-workspace", added.id);
           return added.id;
@@ -931,7 +931,6 @@ function App() {
   };
   const changeWorkspace = (id: string) => {
     if (!state?.workspaces.some((item) => item.id === id)) return;
-    clearWorkspaceContext(id);
     setWorkspace(id);
     localStorage.setItem("lile-workspace", id);
     setActivePanel("workspace");
@@ -988,7 +987,6 @@ function App() {
     setSkill("");
     setActivePanel("workspace");
     setSelected(task.id);
-    clearWorkspaceContext(task.workspace);
     setWorkspace(task.workspace);
     if (task.engine !== "local")
       setEngine(
@@ -1147,7 +1145,9 @@ function App() {
                 }}
               >
                 <Folder size={15} />
-                <span>{w.name}</span>
+                <span title={workspace === w.id ? w.path : undefined}>
+                  {workspace === w.id && w.path ? w.path : w.name}
+                </span>
                 {workspace === w.id && <span className="project-dot" />}
               </button>
             ))
@@ -1332,7 +1332,7 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); clearWorkspaceContext(current.workspace); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>

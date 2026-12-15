@@ -26,6 +26,7 @@ const Model = "@preset/auto"
 type Project struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Path string `json:"path"`
 }
 type Task struct {
 	RepeatOf  string             `json:"repeatOf,omitempty"`
@@ -144,10 +145,10 @@ func (a *App) projects() ([]Project, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var p Project
-		if err = rows.Scan(&p.ID, &p.Name); err != nil {
+		if err = rows.Scan(&p.ID, &p.Path); err != nil {
 			return list, err
 		}
-		p.Name = filepath.Base(p.Name)
+		p.Name = filepath.Base(p.Path)
 		list = append(list, p)
 	}
 	return list, rows.Err()
