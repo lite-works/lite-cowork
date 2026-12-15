@@ -708,6 +708,17 @@ function figureSignature(record: ReportRecord): string {
   return `${amount}|${currency}|${kind}|${date}`;
 }
 
+function compareSourcePreference(left: ReportSource, right: ReportSource): number {
+  const leftPath = left.filename.replace(/\\/gu, '/');
+  const rightPath = right.filename.replace(/\\/gu, '/');
+  const depthDifference = leftPath.split('/').filter(Boolean).length - rightPath.split('/').filter(Boolean).length;
+  if (depthDifference !== 0) return depthDifference;
+  const leftName = leftPath.toLowerCase();
+  const rightName = rightPath.toLowerCase();
+  if (leftName !== rightName) return leftName < rightName ? -1 : 1;
+  return (left.row ?? left.page ?? left.paragraph ?? 0) - (right.row ?? right.page ?? right.paragraph ?? 0);
+}
+
 function makeEntry(item: FlatRecord, status: ReportEntryStatus, included: boolean, note?: string): ReportEntry {
   const record = item.record;
   return {
@@ -761,14 +772,18 @@ export function buildReportModel(inputs: ReportInput[], options: ReportModelOpti
   for (let inputIndex = 0; inputIndex < inputs.length; inputIndex += 1) {
     const input = inputs[inputIndex];
     for (const record of input.records) {
-      counter += 1;
-      const sourceId = `S${counter}`;
-      sources.push({
-        id: sourceId,
-        source: record.source,
-        reference: describeSource(record.source),
-        note: record.valid ? record.notes : record.error?.message,
-      });
+      const sourceOnly = record.source.sheet === undefined && record.source.row === undefined &&
+        record.source.page === undefined && record.source.paragraph === undefined;
+      const fileLevelFailure = !record.valid && record.id === undefined && record.amountCents === undefined && sourceOnly;
+      const sourceId = fileLevelFailure ? '' : `S${++counter}`;
+      if (!fileLevelFailure) {
+        sources.push({
+          id: sourceId,
+          source: record.source,
+          reference: describeSource(record.source),
+          note: record.valid ? record.notes : record.error?.message,
+        });
+      }
       flat.push({ inputIndex, record, sourceId });
     }
   }
@@ -798,10 +813,14 @@ export function buildReportModel(inputs: ReportInput[], options: ReportModelOpti
     const baseline = figureSignature(first);
     const identical = group.every((item) => figureSignature(item.record) === baseline);
     if (identical) {
-      group.forEach((item, index) => {
-        const status: ReportEntryStatus = index === 0 ? 'included' : 'duplicate';
-        const note = index === 0 ? undefined : `duplicate of ${group[0].sourceId}, counted once`;
-        entries.push(makeEntry(item, status, index === 0, note));
+      const preferred = group.reduce((best, item) =>
+        compareSourcePreference(item.record.source, best.record.source) < 0 ? item : best,
+      );
+      group.forEach((item) => {
+        const included = item === preferred;
+        const status: ReportEntryStatus = included ? 'included' : 'duplicate';
+        const note = included ? undefined : `duplicate of ${preferred.sourceId}, counted once`;
+        entries.push(makeEntry(item, status, included, note));
         statusBySource.set(item.sourceId, status);
       });
       if (group.length > 1) {
@@ -809,7 +828,7 @@ export function buildReportModel(inputs: ReportInput[], options: ReportModelOpti
           severity: 'info',
           code: 'duplicate-identical',
           message: `Identifier "${key}" appears ${group.length} times with identical figures; it was counted once.`,
-          source: first.source,
+          source: preferred.record.source,
           detail: group.map((item) => `${item.sourceId} ${describeSource(item.record.source)}`).join('; '),
         });
       }

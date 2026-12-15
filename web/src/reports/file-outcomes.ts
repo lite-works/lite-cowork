@@ -16,6 +16,12 @@ export function outcomesFor(files: ReportScanFile[], model: ReportModel): FileOu
     if (file.issue !== undefined) {
       return { path: file.path, state: "failed", detail: file.issue || "The scanner could not read this file." };
     }
+    const fileLevelFailure = model.issues.find((issue) =>
+      issue.severity === "error" && issue.source?.filename === file.path &&
+      issue.source.sheet === undefined && issue.source.row === undefined &&
+      issue.source.page === undefined && issue.source.paragraph === undefined,
+    );
+    if (fileLevelFailure) return { path: file.path, state: "failed", detail: fileLevelFailure.message };
     const coverage = model.coverage.find((item) => item.filename === file.path);
     if (coverage) return { path: file.path, state: "read", detail: String(coverage.totalRows) + " rows" };
     const issues = model.issues.filter((issue) => issue.source?.filename === file.path);

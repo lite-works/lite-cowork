@@ -65,6 +65,13 @@ const ledgerText = await fixture('ledger.csv');
 const ledgerInput = importCsv(ledgerText, 'ledger.csv');
 const ledger = buildReportModel([ledgerInput], { title: 'Daily ledger', createdAt: '2026-01-15T00:00:00.000Z' });
 
+const duplicateSourceModel = buildReportModel([
+  importCsv('ID,Amount\n001,1.00\n', 'copy/ledger-copy.csv'),
+  importCsv('ID,Amount\n001,1.00\n', 'ledger.csv'),
+]);
+assert.equal(duplicateSourceModel.included[0].reference, 'ledger.csv · row 2');
+assert.equal(duplicateSourceModel.totals[0].amountCents, 100);
+
 assert.equal(ledger.totals.length, 1);
 assert.equal(ledger.totals[0].currency, 'USD');
 assert.equal(ledger.totals[0].amountCents, 800);
@@ -126,6 +133,18 @@ assert.equal(coverageOutcomes.find((file) => file.path === "broken.csv").state, 
 assert.match(coverageOutcomes.find((file) => file.path === "broken.csv").detail, /UTF-8/u);
 assert.equal(coverageOutcomes.find((file) => file.path === "empty.csv").state, "read");
 assert.equal(coverageOutcomes.find((file) => file.path === "duplicate.csv").state, "read");
+
+const unreadableInputModel = buildReportModel([
+  {
+    filename: "broken.csv",
+    records: [{ source: { filename: "broken.csv" }, valid: false, error: { code: "file-unreadable", message: "file could not be read" } }],
+    issues: [{ severity: "error", code: "file-unreadable", message: "file could not be read", source: { filename: "broken.csv" } }],
+    totalRows: 1,
+  },
+]);
+assert.equal(unreadableInputModel.sources.length, 0, "a file-level read failure is not a cited source row");
+assert.equal(unreadableInputModel.coverage[0].rejectedRows, 1, "a file-level read failure remains in coverage");
+assert.equal(outcomesFor([{ path: "broken.csv" }], unreadableInputModel)[0].state, "failed");
 
 const partialSource = await readFile(new URL("./src/reports/ReportPanel.tsx", import.meta.url), "utf8");
 assert.match(partialSource, /data-testid="report-partial"/u);
