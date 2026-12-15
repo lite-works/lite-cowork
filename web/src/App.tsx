@@ -838,11 +838,6 @@ function App() {
     setShowAIComposer(true);
     requestAnimationFrame(() => input.current?.focus());
   };
-  const taskEntryHints = useMemo(() => {
-    const folder = state?.workspaces.find((item) => item.id === workspace)?.name;
-    const attached = files.slice(0, 3);
-    return folder ? [folder, ...attached] : attached;
-  }, [state?.workspaces, workspace, files]);
   const changeAccessMode = async (mode: AccessMode) => {
     const previous = accessMode;
     setAccessMode(mode);
