@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"lile/internal/pairing"
@@ -37,24 +36,6 @@ func respond(w http.ResponseWriter, v any, err error) {
 
 var errFolderPickerCancelled = errors.New("folder selection cancelled")
 
-func folderPickerOutput(output []byte, processErr error) (string, error) {
-	if processErr != nil {
-		return "", fmt.Errorf("folder picker failed: %w", processErr)
-	}
-	path := strings.TrimPrefix(string(output), "\ufeff")
-	if path == "" {
-		return "", errFolderPickerCancelled
-	}
-	return path, nil
-}
-
-func pick() (string, error) {
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-NonInteractive", "-Command",
-		`[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Choose a folder to share with Lite Cowork'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }`)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	b, err := cmd.Output()
-	return folderPickerOutput(b, err)
-}
 func (a *App) Handler(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

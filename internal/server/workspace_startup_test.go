@@ -148,18 +148,24 @@ func TestOpenCreatesDefaultWorkspaceOnlyForFreshDedicatedPath(t *testing.T) {
 	})
 }
 
-func TestFolderPickerOutputDistinguishesCancellationFromProcessFailure(t *testing.T) {
-	selected := "  C:\\Users\\Stan\\Projects\\  "
-	got, err := folderPickerOutput([]byte(selected), nil)
+func TestFolderPickerResultPreservesPathAndDistinguishesHRESULTs(t *testing.T) {
+	selected := "C:\\Users\\Stån\\Projects "
+	got, err := folderPickerResult(0, 0, selected)
 	if err != nil || got != selected {
 		t.Fatalf("selected path = %q, %v; want exact %q", got, err, selected)
 	}
-	if _, err := folderPickerOutput(nil, nil); !errors.Is(err, errFolderPickerCancelled) {
-		t.Fatalf("successful empty dialog result = %v, want typed cancellation", err)
+	if _, err := folderPickerResult(hresultCancelled, 0, ""); !errors.Is(err, errFolderPickerCancelled) {
+		t.Fatalf("cancel HRESULT = %v, want typed cancellation", err)
 	}
-	processErr := errors.New("dialog process failed")
-	if _, err := folderPickerOutput(nil, processErr); err == nil || errors.Is(err, errFolderPickerCancelled) || !strings.Contains(err.Error(), processErr.Error()) {
-		t.Fatalf("failed empty dialog result = %v, want process error", err)
+	const failureHRESULT = uint32(0x80004005)
+	if _, err := folderPickerResult(failureHRESULT, 0, ""); err == nil || errors.Is(err, errFolderPickerCancelled) || !strings.Contains(err.Error(), "0x80004005") {
+		t.Fatalf("failure HRESULT = %v, want non-cancellation error with code", err)
+	}
+	if _, err := folderPickerResult(0, failureHRESULT, ""); err == nil || errors.Is(err, errFolderPickerCancelled) || !strings.Contains(err.Error(), "0x80004005") {
+		t.Fatalf("selection HRESULT = %v, want non-cancellation error with code", err)
+	}
+	if _, err := folderPickerResult(0, 0, ""); err == nil || errors.Is(err, errFolderPickerCancelled) {
+		t.Fatalf("empty successful result = %v, want an error", err)
 	}
 }
 
