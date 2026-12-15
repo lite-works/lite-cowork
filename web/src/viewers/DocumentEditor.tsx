@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, Check, FileText, LoaderCircle, Save, X } from 'lucide-react';
 import { api } from '../api';
 import { useEditorText } from './language';
@@ -30,6 +30,13 @@ function initialValue(source: Uint8Array, kind: string): EditorValue {
 
 function asBytes(value: EditorValue) {
   return typeof value === 'string' ? new TextEncoder().encode(value) : value.slice();
+}
+
+function savedBytes(value: EditorValue, source: Uint8Array) {
+  // Keep an existing UTF-8 signature without exposing it as an editable character.
+  if (typeof value === 'string' && source[0] === 0xef && source[1] === 0xbb && source[2] === 0xbf)
+    return asBytes('\ufeff' + value);
+  return asBytes(value);
 }
 
 function sameValue(left: EditorValue, right: EditorValue) {
@@ -112,7 +119,10 @@ export function DocumentEditor({
   const [confirmedOverwrite, setConfirmedOverwrite] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const dirty = !sameValue(value, baseValue);
+  const [officePending, setOfficePending] = useState(false);
+  const officeFlushRef = useRef<(() => Promise<Uint8Array>) | null>(null);
+  const dirty = !sameValue(value, baseValue) || officePending;
+  const registerOfficeFlush = useCallback((flush: () => Promise<Uint8Array>) => { officeFlushRef.current = flush; }, []);
   const visibleError = error
     .replace(/^Could not read save mode|^无法读取保存模式/, t('Could not read save mode', '无法读取保存模式'))
     .replace(/^Save failed|^保存失败/, t('Save failed', '保存失败'))
@@ -156,6 +166,7 @@ export function DocumentEditor({
   const onDiscard = () => {
     if (dirty && !window.confirm(t('Discard unsaved changes?', '放弃尚未保存的修改吗？'))) return;
     setValue(baseValue);
+    setOfficePending(false);
     setError('');
     setEditing(false);
   };
@@ -169,6 +180,9 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
+      const finalValue = kind === 'xlsx' || kind === 'docx' || kind === 'pptx'
+        ? await (officeFlushRef.current?.() ?? Promise.resolve(asBytes(value)))
+        : savedBytes(value, source);
       const headers: Record<string, string> = {
         'Content-Type': mimeFor(kind),
         'X-Original-SHA256': await sha256(source),
@@ -179,7 +193,7 @@ export function DocumentEditor({
         method: 'PUT',
         credentials: 'same-origin',
         headers,
-        body: fileData(value, kind),
+        body: fileData(finalValue, kind),
       });
       if (!response.ok) throw await responseError(response);
       setEditing(false);
@@ -204,8 +218,11 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
+      const finalValue = editing && (kind === 'xlsx' || kind === 'docx' || kind === 'pptx')
+        ? await (officeFlushRef.current?.() ?? Promise.resolve(asBytes(value)))
+        : editing ? savedBytes(value, source) : source;
       if (saveAs) {
-        await saveAs(editing && dirty ? asBytes(value) : source);
+        await saveAs(editing && dirty ? finalValue : source);
         return;
       }
       const { files } = await api.files(workspace);
@@ -216,7 +233,7 @@ export function DocumentEditor({
       const occupied = new Set(files.map(file => file.toLowerCase()));
       let unique = desired;
       for (let number = 2; occupied.has(unique.toLowerCase()); number++) unique = `${fileStem}-${number}${ext}`;
-      const result = await api.upload(workspace, new File([fileData(editing ? value : baseValue, kind)], unique, { type: mimeFor(kind) }));
+      const result = await api.upload(workspace, new File([fileData(finalValue, kind)], unique, { type: mimeFor(kind) }));
       onSaved(result.path, true);
     } catch (e) {
       setError(e instanceof Error ? t('Could not save copy', '另存失败') + ' · ' + e.message : t('Could not save copy', '文件副本保存失败。'));
@@ -241,7 +258,7 @@ export function DocumentEditor({
     const update = (next: EditorValue) => setValue(next);
     if (textKind(kind)) return <WritingEditor documentId={documentId} value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
     if (kind === 'pdf') return <PdfEditor bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
-    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} onChange={bytes => update(bytes)} documentId={documentId}/>;
+    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} saving={saving} onChange={bytes => update(bytes)} registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} documentId={documentId}/>;
   };
 
   return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
