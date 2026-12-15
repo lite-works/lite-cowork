@@ -1,0 +1,512 @@
+/* Local report panel and task entry. The palette follows the app variables
+   so the panel inherits the current light or dark theme. */
+
+.report-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px 20px;
+  background: #17191c59;
+  backdrop-filter: blur(3px);
+}
+
+.report-panel {
+  width: min(980px, 100%);
+  max-height: calc(100vh - 64px);
+  overflow: auto;
+  padding: 22px 24px 28px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--paper);
+  box-shadow: var(--shadow);
+}
+
+.report-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.report-head h2 {
+  margin: 2px 0 4px;
+  font-size: 20px;
+  letter-spacing: -0.01em;
+}
+
+.report-kicker {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.report-boundary {
+  margin: 0;
+  max-width: 62ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.report-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+}
+
+.report-field {
+  display: grid;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.report-select,
+.report-input {
+  min-width: 190px;
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 13px;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+.report-input {
+  width: 100%;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.report-textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.report-note {
+  margin: 6px 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.report-error,
+.report-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.report-error {
+  border: 1px solid #e7c3c3;
+  background: #fdf3f3;
+  color: #8d2f2f;
+}
+
+.report-notice {
+  border: 1px solid var(--line);
+  background: var(--hover);
+  color: var(--muted);
+}
+
+.report-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin: 16px 0 4px;
+}
+
+.report-stat {
+  display: grid;
+  gap: 2px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--bg);
+}
+
+.report-stat b {
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+
+.report-stat span {
+  font-size: 11.5px;
+  color: var(--soft);
+}
+
+.report-stat.failed b {
+  color: #b4544a;
+}
+
+.report-section {
+  margin-top: 22px;
+}
+
+.report-section > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.report-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.report-count {
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.report-issues,
+.report-list,
+.report-files,
+.report-totals,
+.report-checks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.report-issues li,
+.report-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.report-issue {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.report-issue-severity {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.report-issue.error .report-issue-severity {
+  color: #b4544a;
+}
+
+.report-issue.warning .report-issue-severity {
+  color: #a8762a;
+}
+
+.report-issue b {
+  display: block;
+  font-weight: 600;
+}
+
+.report-issue-source,
+.report-issue-detail {
+  display: block;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.report-issue-source {
+  font-family: var(--mono);
+}
+
+.report-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.report-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.report-table th,
+.report-table td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.report-table th {
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--soft);
+  background: var(--bg);
+}
+
+.report-table td:first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.report-file-state {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-style: normal;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--soft);
+  background: var(--hover);
+}
+
+.report-file-state.failed {
+  color: #b4544a;
+  background: #fdf3f3;
+}
+
+.report-file-state.skipped {
+  color: var(--muted);
+}
+
+.report-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.report-link:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.report-totals li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.report-totals b {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+
+.report-totals span {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.report-files {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 4px 12px;
+  margin-bottom: 10px;
+}
+
+.report-files label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.report-button-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.report-confirm {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--bg);
+}
+
+.report-confirm h4 {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+}
+
+.report-checks li {
+  padding: 3px 0;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.report-output-path,
+.report-template-meta {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--soft);
+}
+
+.report-template-form {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* Task entry ------------------------------------------------------- */
+
+.task-entry {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--paper);
+}
+
+.task-entry-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.task-entry-input {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.task-entry-run span {
+  display: none;
+}
+
+.task-entry-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.task-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.task-chip:hover {
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.task-entry-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--soft);
+}
+
+.task-entry-select {
+  padding: 5px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.task-entry-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+}
+
+.task-entry-link:hover {
+  background: var(--hover);
+}
+
+.task-entry-hints {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+
+.task-entry-error {
+  margin: 0;
+  font-size: 12px;
+  color: #b4544a;
+}
+
+.task-entry-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--soft);
+}
+
+@media (max-width: 720px) {
+  .report-overlay {
+    padding: 12px;
+  }
+
+  .report-panel {
+    max-height: calc(100vh - 24px);
+    padding: 18px 16px 22px;
+  }
+
+  .task-entry-run span {
+    display: inline;
+  }
+}
