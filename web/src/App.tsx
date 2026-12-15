@@ -69,6 +69,7 @@ const BrainPanel = lazy(() =>
 );
 import { ReportPanel } from "./reports/ReportPanel";
 import { TaskEntry } from "./reports/TaskEntry";
+import { WorkspaceFileTree } from "./WorkspaceFileTree";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
 type SettingsSection = "general" | "ai" | "workspace";
 type MainPanel = "workspace" | "brain";
@@ -365,6 +366,7 @@ function App() {
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [accessSaving, setAccessSaving] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  const [explorerOpen, setExplorerOpen] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -856,7 +858,12 @@ function App() {
   const showFile = (path: string, staged = false) => {
     setFile(path);
     setWorkspaceFile(!staged);
-    setDrawer(true);
+    if (staged) {
+      setDrawer(true);
+      setExplorerOpen(false);
+    } else {
+      setExplorerOpen(true);
+    }
     setSidebarOpen(false);
   };
   const changeWorkspace = (id: string) => {
@@ -867,6 +874,7 @@ function App() {
       setFile("");
       setWorkspaceFile(false);
       setDrawer(false);
+      setExplorerOpen(true);
     }
   };
   const leaveDocument = () => {
@@ -880,6 +888,7 @@ function App() {
     setActivePanel("workspace");
     setSidebarOpen(false);
     setDrawer(false);
+    setExplorerOpen(false);
     setSelected(null);
     setSkill("");
     setRepeatOf("");
@@ -926,6 +935,7 @@ function App() {
     setFile("");
     setWorkspaceFile(false);
     setDrawer(false);
+    setExplorerOpen(false);
     setSidebarOpen(false);
   };
   const tasks = state?.tasks || [];
@@ -1049,10 +1059,10 @@ function App() {
         </button>
         <button className="nav-row" onClick={async () => {
           const added = await addWorkspace();
-          if (added) { setSidebarOpen(false); setDrawer(true); }
+          if (added) { setSidebarOpen(false); setDrawer(false); setExplorerOpen(true); }
         }}><Plus size={16}/>{c.addFolder}</button>
         {workspace && <button className="nav-row" data-testid="open-documents"
-          onClick={() => { setSidebarOpen(false); setDrawer(true); }}>
+          onClick={() => { setSidebarOpen(false); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
         </button>}
         {state.workspaces.length > 0 && <div className="side-label"><span>{c.projects}</span></div>}
@@ -1064,7 +1074,8 @@ function App() {
                 className={`project-row ${workspace === w.id ? "selected" : ""}`}
                 onClick={() => {
                   if (!leaveDocument()) return;
-                  setDrawer(true);
+                  setDrawer(false);
+                  setExplorerOpen(true);
                   setWorkspace(w.id);
                   setActivePanel("workspace");
                   setSelected(null);
@@ -1466,9 +1477,30 @@ function App() {
           onClose={() => setShowReports(false)}
         />
       )}
+      {explorerOpen && activePanel === "workspace" && (
+        <WorkspaceFileTree
+          lang={lang}
+          title={c.files}
+          workspaceName={state.workspaces.find((item) => item.id === workspace)?.name || c.workspace}
+          files={drawerFiles}
+          selectedPath={file}
+          searchQuery={drawerQuery}
+          searchPlaceholder={c.searchPlaceholder}
+          emptyMessage={c.noFiles}
+          emptySearchMessage={lang === "zh" ? "没有匹配的文件" : "No matching files"}
+          clearSearchLabel={lang === "zh" ? "清除搜索" : "Clear search"}
+          uploadLabel={c.attach}
+          closeLabel={c.close}
+          onSearchChange={setSearch}
+          onClearSearch={() => setSearch("")}
+          onUpload={() => fileInput.current?.click()}
+          onClose={() => setExplorerOpen(false)}
+          onSelect={(path) => showFile(path)}
+        />
+      )}
       {drawer && (
         <aside
-          className={`artifact-drawer ${workspaceFile && file ? "workspace-file-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
+          className={`artifact-drawer ${file && !workspaceFile ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
         >
           <div className="drawer-head">
             <div>
@@ -1528,52 +1560,36 @@ function App() {
             </button>
           </div>
           <div className="drawer-file-list">
-{drawerChanges.length ? (
-            <>
-              <div className="drawer-section-label">
-                {c.changes.toUpperCase()}
+            {drawerChanges.length ? (
+              <>
+                <div className="drawer-section-label">
+                  {c.changes.toUpperCase()}
+                </div>
+                {drawerChanges.map((x) => (
+                  <button
+                    key={x.path}
+                    className={`file-row ${file === x.path ? "active" : ""}`}
+                    onClick={() => showFile(x.path, true)}
+                  >
+                    <FileText size={15} />
+                    <span>{x.path}</span>
+                    <i className={`change-dot ${x.kind}`} />
+                  </button>
+                ))}
+              </>
+            ) : (
+              <div className="drawer-empty">
+                <FolderOpen size={20} />
+                {drawerQuery
+                  ? lang === "zh"
+                    ? "没有匹配的文件"
+                    : "No matching files"
+                  : c.noFiles}
               </div>
-              {drawerChanges.map((x) => (
-                <button
-                  key={x.path}
-                  className={`file-row ${file === x.path ? "active" : ""}`}
-                  onClick={() => showFile(x.path, true)}
-                >
-                  <FileText size={15} />
-                  <span>{x.path}</span>
-                  <i className={`change-dot ${x.kind}`} />
-                </button>
-              ))}
-            </>
-          ) : null}
-          <div className="drawer-section-label">{c.files.toUpperCase()}</div>
-          {drawerFiles.map((path) => (
-            <button
-              key={path}
-              className={`file-row ${file === path ? "active" : ""}`}
-              onClick={() =>
-                showFile(
-                  path,
-                  !!current &&
-                    (current.status === "done" || current.status === "applied" || current.status === "rejected"),
-                )
-              }
-            >
-              <FileText size={15} />
-              <span>{path}</span>
-            </button>
-          ))}
-          {!drawerFiles.length && !drawerChanges.length && (
-            <div className="drawer-empty">
-              <FolderOpen size={20} />
-              {drawerQuery
-                ? lang === "zh"
-                  ? "没有匹配的文件"
-                  : "No matching files"
-                : c.noFiles}
-            </div>
-          )}
+            )}
           </div>
+        </aside>
+      )}
           <input
             ref={fileInput}
             hidden
@@ -1583,8 +1599,6 @@ function App() {
               e.currentTarget.value = "";
             }}
           />
-        </aside>
-      )}
       {modal === "search" && (
         <div
           className="modal-scrim"
