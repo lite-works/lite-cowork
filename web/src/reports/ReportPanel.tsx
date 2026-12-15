@@ -13,6 +13,7 @@ import { makeBrief } from "./brief";
 import {
   formatMoney,
   generateReportWorkbook,
+  reportCompletenessError,
   verifyReportWorkbook,
   type ReportEntry,
   type ReportModel,
@@ -37,6 +38,13 @@ const LAST_OUTPUT_KEY = "lite-cowork-report-last-output";
  * skipped.
  */
 function outcomesFor(files: ReportScanFile[], model: ReportModel): FileOutcome[] {
+  if (!model.complete) {
+    return files.map((file) => ({
+      path: file.path,
+      state: file.issue ? "failed" : "skipped",
+      detail: "not reviewed because the report is incomplete",
+    }));
+  }
   return files.map((file) => {
     const coverage = model.coverage.find((item) => item.filename === file.path);
     if (coverage) {
@@ -163,6 +171,7 @@ const text = {
     templateEmpty: "还没有保存的模板。",
     noFolder: "请先选择一个已登记的文件夹。",
     emptyScan: "这个文件夹里没有可读取的表格。",
+    reportIncomplete: "输入超过报告处理上限；当前结果不完整，不能保存 XLSX 或 Word 简报。请缩小文件范围或拆分输入后重新扫描。",
     failedScan: "扫描失败",
     saving: "正在保存…",
     close: "关闭",
@@ -219,6 +228,7 @@ const text = {
     templateEmpty: "No template is saved yet.",
     noFolder: "Choose a registered folder first.",
     emptyScan: "This folder has no readable table.",
+    reportIncomplete: "A report input limit was reached. This result is incomplete and cannot be saved as XLSX or Word. Narrow the files or split the inputs, then scan again.",
     failedScan: "Scan failed",
     saving: "Saving…",
     close: "Close",
@@ -273,6 +283,7 @@ export function ReportPanel({
   const current = workspaces.find((item) => item.id === workspace);
   // The service identifies a registered folder by its project id.
   const folderId = workspace;
+  const reportBlocked = model ? reportCompletenessError(model) !== null : false;
 
   useEffect(() => {
     setTemplates(loadTemplates());
@@ -338,6 +349,12 @@ export function ReportPanel({
 
   const prepareSave = async (kind: SaveKind) => {
     if (!model || !scan) return;
+    if (reportCompletenessError(model)) {
+      setPending(null);
+      setError(c.reportIncomplete);
+      return;
+    }
+    setPending(null);
     setSaving(true);
     setError("");
     setNotice("");
@@ -378,6 +395,11 @@ export function ReportPanel({
 
   const confirmSave = async () => {
     if (!pending || !scan) return;
+    if (!model || reportCompletenessError(model)) {
+      setPending(null);
+      setError(c.reportIncomplete);
+      return;
+    }
     if (pending.revision !== revision) {
       setError(lang === "zh" ? "报告已变化，请重新生成后再确认。" : "The report changed. Prepare the save again.");
       setPending(null);
@@ -548,6 +570,12 @@ export function ReportPanel({
                 <span>{c.failed}</span>
               </div>
             </div>
+            {reportBlocked && (
+              <div className="report-error" role="alert" data-testid="report-incomplete">
+                <AlertTriangle size={15} />
+                <span>{c.reportIncomplete}</span>
+              </div>
+            )}
 
             <section className="report-section">
               <header>
@@ -602,16 +630,16 @@ export function ReportPanel({
                               <span>{file.path}</span>
                               {file.state !== "read" && <em className={`report-file-state ${file.state}`}>{file.state}</em>}
                             </td>
-                            <td>{coverage?.totalRows ?? 0}</td>
-                            <td>{coverage?.includedRows ?? 0}</td>
-                            <td>{coverage?.duplicateRows ?? 0}</td>
-                            <td>{coverage?.conflictRows ?? 0}</td>
-                            <td>{coverage?.rejectedRows ?? 0}</td>
+                            <td>{model.complete ? coverage?.totalRows ?? 0 : "—"}</td>
+                            <td>{model.complete ? coverage?.includedRows ?? 0 : "—"}</td>
+                            <td>{model.complete ? coverage?.duplicateRows ?? 0 : "—"}</td>
+                            <td>{model.complete ? coverage?.conflictRows ?? 0 : "—"}</td>
+                            <td>{model.complete ? coverage?.rejectedRows ?? 0 : "—"}</td>
                             <td>
                               <button
                                 className="report-link"
                                 data-testid={`report-inspect-${file.path}`}
-                                disabled={file.state !== "read"}
+                                disabled={file.state !== "read" || !model.complete}
                                 onClick={() => setSelectedFile(file.path === selectedFile ? "" : file.path)}
                               >
                                 {c.inspect}
@@ -768,7 +796,7 @@ export function ReportPanel({
               <button
                 className="primary-button"
                 data-testid="report-save-xlsx"
-                disabled={saving}
+                disabled={saving || reportBlocked}
                 onClick={() => void prepareSave("xlsx")}
               >
                 <Save size={15} />
@@ -777,7 +805,7 @@ export function ReportPanel({
               <button
                 className="secondary-button"
                 data-testid="report-save-docx"
-                disabled={saving}
+                disabled={saving || reportBlocked}
                 onClick={() => void prepareSave("docx")}
               >
                 <FileText size={15} />

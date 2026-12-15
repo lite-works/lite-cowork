@@ -102,6 +102,8 @@ export interface ReportTotal {
 }
 
 export interface ReportModel {
+  /** False means a safety limit prevented a complete review; never export it. */
+  readonly complete: boolean;
   readonly title: string;
   readonly createdAt: string;
   readonly entries: ReportEntry[];
@@ -120,6 +122,37 @@ export const REPORT_LIMITS = {
   maxIssues: 2_000,
   maxCellTextLength: 2_000,
 } as const;
+
+const REPORT_LIMIT_ISSUE_CODES = new Set([
+  'input-too-large',
+  'too-many-rows',
+  'too-many-entries',
+  'too-many-issues',
+]);
+
+function isReportLimitIssue(issue: ReportIssue): boolean {
+  if (REPORT_LIMIT_ISSUE_CODES.has(issue.code)) return true;
+  if (issue.code !== 'file-unreadable' && issue.code !== 'package-rejected') return false;
+  return /\b(?:limit|exceeds?|exceeded|maximum|too many)\b/iu.test(issue.message);
+}
+
+/** Return why a report cannot be exported, or null when the model is complete. */
+export function reportCompletenessError(model: ReportModel): string | null {
+  if (model.complete === false) {
+    const incomplete = model.issues.find((issue) => issue.code === 'report-incomplete');
+    return incomplete?.message ?? 'The report is incomplete and cannot be exported.';
+  }
+  const limit = model.issues.find(isReportLimitIssue);
+  return limit
+    ? `The report is incomplete because an input limit was reached: ${limit.message}`
+    : null;
+}
+
+/** Throw before producing either report format when source data was truncated. */
+export function assertReportComplete(model: ReportModel): void {
+  const error = reportCompletenessError(model);
+  if (error) throw new Error(error);
+}
 
 const UNSPECIFIED_CURRENCY = '';
 
@@ -621,6 +654,35 @@ export interface ReportModelOptions {
   readonly createdAt?: string;
 }
 
+function incompleteReportModel(
+  inputs: ReportInput[],
+  options: ReportModelOptions,
+  cause: ReportIssue,
+): ReportModel {
+  const limitIssues = inputs.flatMap((input) => input.issues).filter(isReportLimitIssue);
+  const detail = limitIssues[0] ?? cause;
+  const issues = [
+    ...limitIssues.slice(0, Math.max(0, REPORT_LIMITS.maxIssues - 1)),
+    {
+      severity: 'error' as const,
+      code: 'report-incomplete',
+      message: `No partial report was produced. ${detail.message} Reduce or split the inputs, then scan again.`,
+      source: detail.source,
+    },
+  ];
+  return {
+    complete: false,
+    title: options.title ?? 'Lite Cowork Report',
+    createdAt: options.createdAt ?? new Date().toISOString(),
+    entries: [],
+    included: [],
+    sources: [],
+    issues,
+    coverage: [],
+    totals: [],
+  };
+}
+
 interface FlatRecord {
   readonly inputIndex: number;
   readonly record: ReportRecord;
@@ -674,6 +736,25 @@ const SEVERITY_RANK: Record<ReportIssueSeverity, number> = { error: 0, warning: 
  * all versions are excluded and the conflict is raised as an error.
  */
 export function buildReportModel(inputs: ReportInput[], options: ReportModelOptions = {}): ReportModel {
+  const inputIssues = inputs.flatMap((input) => input.issues);
+  const inputLimitIssue = inputIssues.find(isReportLimitIssue);
+  if (inputLimitIssue) return incompleteReportModel(inputs, options, inputLimitIssue);
+  if (inputIssues.length > REPORT_LIMITS.maxIssues) {
+    return incompleteReportModel(inputs, options, {
+      severity: 'error',
+      code: 'too-many-issues',
+      message: `Inputs contain ${inputIssues.length} issues, above the ${REPORT_LIMITS.maxIssues} issue limit.`,
+    });
+  }
+  const recordCount = inputs.reduce((total, input) => total + input.records.length, 0);
+  if (recordCount > REPORT_LIMITS.maxEntries) {
+    return incompleteReportModel(inputs, options, {
+      severity: 'error',
+      code: 'too-many-entries',
+      message: `Combined inputs contain ${recordCount} records, above the ${REPORT_LIMITS.maxEntries} report limit.`,
+    });
+  }
+
   const sources: ReportSourceRecord[] = [];
   const flat: FlatRecord[] = [];
   let counter = 0;
@@ -750,12 +831,19 @@ export function buildReportModel(inputs: ReportInput[], options: ReportModelOpti
   }
 
   if (entries.length > REPORT_LIMITS.maxEntries) {
-    issues.push({
+    return incompleteReportModel(inputs, options, {
       severity: 'error',
       code: 'too-many-entries',
-      message: `${entries.length} figures exceed the ${REPORT_LIMITS.maxEntries} entry limit; the extra figures were dropped.`,
+      message: `The reviewed report exceeds the ${REPORT_LIMITS.maxEntries} entry limit.`,
     });
-    entries.length = REPORT_LIMITS.maxEntries;
+  }
+
+  if (issues.length > REPORT_LIMITS.maxIssues) {
+    return incompleteReportModel(inputs, options, {
+      severity: 'error',
+      code: 'too-many-issues',
+      message: `The review produced ${issues.length} issues, above the ${REPORT_LIMITS.maxIssues} issue limit.`,
+    });
   }
 
   const included = entries.filter((entry) => entry.included);
@@ -825,17 +913,8 @@ export function buildReportModel(inputs: ReportInput[], options: ReportModelOpti
   });
 
   issues.sort((left, right) => SEVERITY_RANK[left.severity] - SEVERITY_RANK[right.severity]);
-  if (issues.length > REPORT_LIMITS.maxIssues) {
-    const dropped = issues.length - REPORT_LIMITS.maxIssues;
-    issues.length = REPORT_LIMITS.maxIssues;
-    issues.push({
-      severity: 'error',
-      code: 'too-many-issues',
-      message: `${dropped} further issues were dropped to stay within the ${REPORT_LIMITS.maxIssues} issue limit.`,
-    });
-  }
-
   return {
+    complete: true,
     title: options.title ?? 'Lite Cowork Report',
     createdAt: options.createdAt ?? new Date().toISOString(),
     entries,
@@ -1192,6 +1271,7 @@ function sourcesSheet(model: ReportModel): SheetSpec {
 
 /** Build a polished XLSX workbook in memory from a reviewed report model. */
 export async function generateReportWorkbook(model: ReportModel): Promise<Uint8Array> {
+  assertReportComplete(model);
   const sheets = [summarySheet(model), detailSheet(model), issuesSheet(model), sourcesSheet(model)];
   const zip = new JSZip();
 
@@ -1356,6 +1436,7 @@ export async function verifyReportWorkbook(
   bytes: Uint8Array,
   model?: ReportModel,
 ): Promise<ReportWorkbookVerification> {
+  if (model) assertReportComplete(model);
   const checks: ReportWorkbookCheck[] = [];
   const zip = await JSZip.loadAsync(bytes);
 

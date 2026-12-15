@@ -13,6 +13,7 @@ import {
   generateReportWorkbook,
   importCsv,
   parseMoneyAmount,
+  assertReportComplete,
   verifyReportWorkbook,
 } from './src/reports/core.ts';
 
@@ -137,6 +138,79 @@ assert.equal(conflicted.included.length, 0);
 assert.equal(conflicted.totals.length, 0);
 assert.equal(conflicted.issues.filter((issue) => issue.code === 'duplicate-conflict').length, 1);
 assert.equal(conflicted.issues.find((issue) => issue.code === 'duplicate-conflict').severity, 'error');
+
+/* ------------------------------------------- report completeness limits */
+
+function reportRows(filename, start, count) {
+  const records = Array.from({ length: count }, (_, index) => ({
+    source: { filename, row: index + 2 },
+    id: `LIMIT-${start + index}`,
+    amountCents: 100,
+    currency: 'USD',
+    kind: 'charge',
+    valid: true,
+  }));
+  return { filename, records, issues: [], totalRows: count };
+}
+
+const firstLimitFile = reportRows('limit-a.csv', 0, 33334);
+const secondLimitFile = reportRows('limit-b.csv', 33334, 33333);
+const thirdLimitFile = reportRows('limit-c.csv', 66667, 33333);
+const atEntryLimit = buildReportModel([firstLimitFile, secondLimitFile, thirdLimitFile]);
+assert.equal(atEntryLimit.complete, true, 'exactly 100,000 records remain complete');
+assert.equal(atEntryLimit.included.length, 100000);
+assert.equal(atEntryLimit.sources.length, 100000);
+
+const overLimitFile = {
+  ...thirdLimitFile,
+  totalRows: thirdLimitFile.totalRows + 1,
+  records: [...thirdLimitFile.records, {
+    source: { filename: thirdLimitFile.filename, row: thirdLimitFile.records.length + 2 },
+    id: 'LIMIT-100000',
+    amountCents: 100,
+    currency: 'USD',
+    kind: 'charge',
+    valid: true,
+  }],
+};
+const overEntryLimit = buildReportModel([firstLimitFile, secondLimitFile, overLimitFile]);
+assert.equal(overEntryLimit.complete, false);
+assert.deepEqual(overEntryLimit.entries, []);
+assert.deepEqual(overEntryLimit.included, []);
+assert.deepEqual(overEntryLimit.sources, []);
+assert.deepEqual(overEntryLimit.coverage, []);
+assert.deepEqual(overEntryLimit.totals, []);
+assert.match(overEntryLimit.issues.find((issue) => issue.code === 'report-incomplete').message, /100001.*100000/u);
+assert.throws(() => assertReportComplete(overEntryLimit), /No partial report was produced/u);
+await assert.rejects(generateReportWorkbook(overEntryLimit), /No partial report was produced/u);
+await assert.rejects(verifyReportWorkbook(new Uint8Array(), overEntryLimit), /No partial report was produced/u);
+
+const overRowLimitCsv = `ID,Amount\n${Array.from({ length: 50001 }, (_, index) => `ROW-${index},1.00`).join('\n')}`;
+const truncatedInput = importCsv(overRowLimitCsv, 'over-row-limit.csv');
+assert.ok(truncatedInput.issues.some((issue) => issue.code === 'too-many-rows'));
+const truncatedModel = buildReportModel([truncatedInput]);
+assert.equal(truncatedModel.complete, false);
+assert.deepEqual(truncatedModel.included, []);
+await assert.rejects(createCsvReport(overRowLimitCsv, 'over-row-limit.csv'), /50001 rows, above the 50000 row limit/i);
+
+const panelSource = await readFile(new URL('./src/reports/ReportPanel.tsx', import.meta.url), 'utf8');
+const prepareSaveSource = panelSource.slice(
+  panelSource.indexOf('const prepareSave = async'),
+  panelSource.indexOf('const confirmSave = async'),
+);
+assert.ok(prepareSaveSource.indexOf('reportCompletenessError(model)') < prepareSaveSource.indexOf('if (kind === "xlsx")'));
+assert.match(panelSource, /data-testid="report-save-xlsx"\s+disabled=\{saving \|\| reportBlocked\}/u);
+assert.match(panelSource, /data-testid="report-save-docx"\s+disabled=\{saving \|\| reportBlocked\}/u);
+const runScanSource = panelSource.slice(
+  panelSource.indexOf('const runScan = useCallback'),
+  panelSource.indexOf('const prepareSave = async'),
+);
+const scanRequestIndex = runScanSource.indexOf('reportApi.scan(');
+assert.ok(scanRequestIndex >= 0, 'rescan must call the local scan API');
+for (const reset of ['setPending(null)', 'setScan(null)', 'setModel(null)', 'setFileStatus([])']) {
+  assert.ok(runScanSource.indexOf(reset) >= 0 && runScanSource.indexOf(reset) < scanRequestIndex,
+    `${reset} must clear stale review state before a rescan can fail`);
+}
 
 /* ------------------------------------------------------- workbook output */
 
