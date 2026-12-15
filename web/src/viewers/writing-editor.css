@@ -465,6 +465,37 @@
   text-decoration-color: color-mix(in srgb, var(--accent, #52634f) 42%, transparent);
 }
 
+.writing-editor-codemirror .cm-markdown-table-widget {
+  max-width: 100%;
+  margin: .35em 0 .8em;
+  overflow-x: auto;
+}
+
+.writing-editor-codemirror .cm-markdown-table {
+  border-collapse: collapse;
+  color: var(--writing-ink);
+  font: inherit;
+}
+
+.writing-editor-codemirror .cm-markdown-table th,
+.writing-editor-codemirror .cm-markdown-table td {
+  min-width: 4em;
+  padding: .35em .65em;
+  border: 1px solid var(--writing-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.writing-editor-codemirror .cm-markdown-table th {
+  background: var(--accent-soft, #edf1e9);
+  font-weight: 650;
+}
+
+.writing-editor-codemirror .cm-markdown-table-cell:focus-visible {
+  outline: 2px solid var(--accent, #52634f);
+  outline-offset: -2px;
+}
+
 @media (max-width: 720px) {
   .writing-editor-codemirror .cm-content { padding: 22px 19px; }
   .writing-editor-codemirror .cm-editor { font-size: 14px; }

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { defaultKeymap, history as markdownHistory, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
+import { Table } from '@lezer/markdown';
 import { Annotation, Compartment, EditorSelection, EditorState, StateField, Transaction } from '@codemirror/state';
-import { Decoration, EditorView, keymap, type DecorationSet } from '@codemirror/view';
+import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { Suggest } from './Suggest';
@@ -74,6 +75,70 @@ function minimalChange(current: string, next: string) {
   return { from, to: currentTo, insert: next.slice(from, nextTo) };
 }
 
+type MarkdownTableCell = { from: number; to: number; text: string };
+type MarkdownTableRow = { header: boolean; cells: MarkdownTableCell[] };
+
+class MarkdownTableWidget extends WidgetType {
+  constructor(readonly from: number, readonly to: number, readonly rows: MarkdownTableRow[]) {
+    super();
+  }
+
+  eq(other: WidgetType) {
+    if (!(other instanceof MarkdownTableWidget) || this.from !== other.from || this.to !== other.to || this.rows.length !== other.rows.length) return false;
+    return this.rows.every((row, rowIndex) => {
+      const otherRow = other.rows[rowIndex];
+      return row.header === otherRow.header && row.cells.length === otherRow.cells.length && row.cells.every((cell, cellIndex) => {
+        const otherCell = otherRow.cells[cellIndex];
+        return cell.from === otherCell.from && cell.to === otherCell.to && cell.text === otherCell.text;
+      });
+    });
+  }
+
+  toDOM(view: EditorView) {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'cm-markdown-table-widget';
+    const table = document.createElement('table');
+    table.className = 'cm-markdown-table';
+    table.setAttribute('aria-label', 'Markdown table');
+    const head = document.createElement('thead');
+    const body = document.createElement('tbody');
+
+    for (const row of this.rows) {
+      const tr = document.createElement('tr');
+      row.cells.forEach((sourceCell, index) => {
+        const cell = document.createElement(row.header ? 'th' : 'td');
+        cell.className = 'cm-markdown-table-cell';
+        cell.dataset.markdownTableCell = 'true';
+        cell.tabIndex = 0;
+        cell.textContent = sourceCell.text;
+        cell.setAttribute('aria-label', `${row.header ? 'Header' : 'Table'} cell ${index + 1}: ${sourceCell.text || 'empty'}`);
+        const activate = (event: Event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          view.dispatch({ selection: EditorSelection.cursor(sourceCell.from), scrollIntoView: true });
+          view.focus();
+        };
+        cell.addEventListener('click', activate);
+        cell.addEventListener('keydown', event => {
+          const key = (event as KeyboardEvent).key;
+          if (key === 'Enter' || key === ' ') activate(event);
+        });
+        tr.append(cell);
+      });
+      (row.header ? head : body).append(tr);
+    }
+
+    if (head.childElementCount) table.append(head);
+    table.append(body);
+    wrapper.append(table);
+    return wrapper;
+  }
+
+  ignoreEvent(event: Event) {
+    return event.target instanceof Element && event.target.closest('[data-markdown-table-cell]') !== null;
+  }
+}
+
 function markdownDecorations(state: EditorState): DecorationSet {
   const ranges: { from: number; to: number; value: Decoration }[] = [];
   const lineClasses = new Map<number, Set<string>>();
@@ -95,6 +160,30 @@ function markdownDecorations(state: EditorState): DecorationSet {
 
   syntaxTree(state).iterate({
     enter(node) {
+      if (node.name === 'Table') {
+        const tableNode = node.node;
+        const rows: MarkdownTableRow[] = [];
+        for (let row = tableNode.firstChild; row; row = row.nextSibling) {
+          if (row.name !== 'TableHeader' && row.name !== 'TableRow') continue;
+          const cells: MarkdownTableCell[] = [];
+          for (let cell = row.firstChild; cell; cell = cell.nextSibling) {
+            if (cell.name === 'TableCell') cells.push({ from: cell.from, to: cell.to, text: state.sliceDoc(cell.from, cell.to) });
+          }
+          rows.push({ header: row.name === 'TableHeader', cells });
+        }
+        const columnCount = rows[0]?.cells.length || 0;
+        const completeRows = rows.length > 0 && rows[0].header && columnCount > 0 && rows.every(row => row.cells.length === columnCount);
+        const selectionIntersects = state.selection.ranges.some(range => range.from <= node.to && range.to >= node.from);
+        if (completeRows && !selectionIntersects) {
+          ranges.push({
+            from: node.from,
+            to: node.to,
+            value: Decoration.replace({ widget: new MarkdownTableWidget(node.from, node.to, rows), block: true }),
+          });
+          return false;
+        }
+      }
+
       const heading = /^(?:ATX|Setext)Heading([1-6])$/u.exec(node.name);
       if (heading) addLineClass(state.doc.lineAt(node.from).number, `cm-markdown-heading-${heading[1]}`);
       if (node.name === 'ListItem') addLineClass(state.doc.lineAt(node.from).number, 'cm-markdown-list-item');
@@ -324,7 +413,7 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
   const createMarkdownEditorState = useCallback((text: string, rawSource: boolean) => EditorState.create({
     doc: text,
     extensions: [
-      markdown(),
+      markdown({ extensions: [Table] }),
       EditorView.lineWrapping,
       EditorState.tabSize.of(2),
       markdownHistory(),
