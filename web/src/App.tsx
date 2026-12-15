@@ -44,7 +44,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { ProviderSettings, type SettingsStatus } from "./ProviderSettings";
 import {
   defaultProviderConfig,
@@ -52,6 +52,7 @@ import {
   enginesForProvider,
   normalizeProviderConfig,
   submittedConfig,
+  STANDARD_OPENROUTER_BASE,
   type ProviderConfig,
 } from "./provider";
 import "./start.css";
@@ -69,6 +70,7 @@ const BrainPanel = lazy(() =>
 import { ReportPanel } from "./reports/ReportPanel";
 import { TaskEntry } from "./reports/TaskEntry";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
+type SettingsSection = "general" | "ai" | "workspace";
 type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
@@ -132,6 +134,17 @@ const copy = {
     noFiles: "此项目还没有文件",
     loading: "正在载入…",
     settingsTitle: "工作区设置",
+    settingsGeneral: "常规",
+    settingsAI: "AI 服务",
+    settingsWorkspace: "工作区",
+    settingsSections: "设置分类",
+    settingsGeneralDescription: "语言、外观和代理偏好",
+    settingsAIDescription: "服务提供方、模型和凭据",
+    settingsWorkspaceDescription: "工作区工具和访问权限",
+    agentEngine: "代理引擎",
+    workspaceTools: "工作区工具",
+    keyVerified: "API 密钥已验证；未调用模型。",
+    modelCheckOk: "模型测试成功；服务使用可能产生费用。",
     credentials: "AI 服务设置",
     configured: "已配置",
     savedSettings: "设置已保存。",
@@ -236,6 +249,17 @@ const copy = {
     noFiles: "No files in this project yet",
     loading: "Loading…",
     settingsTitle: "Workspace settings",
+    settingsGeneral: "General",
+    settingsAI: "AI services",
+    settingsWorkspace: "Workspace",
+    settingsSections: "Settings sections",
+    settingsGeneralDescription: "Language, appearance, and agent preference",
+    settingsAIDescription: "Provider, model, and credentials",
+    settingsWorkspaceDescription: "Workspace tools and access controls",
+    agentEngine: "Agent engine",
+    workspaceTools: "Workspace tools",
+    keyVerified: "API key verified; no model was called.",
+    modelCheckOk: "Model responded; usage may be billed.",
     credentials: "AI service settings",
     configured: "Configured",
     savedSettings: "Settings saved.",
@@ -335,6 +359,7 @@ function App() {
   const serviceText = (message: string) => message.replace(/openrouter(?:\s*[·/]?\s*@preset\/auto)?|@preset\/auto|badlands/gi, lang === "zh" ? "AI 服务" : "AI service");
   const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? serviceText(message) : serviceText(message);
   const [modal, setModal] = useState<Modal>(null);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("ai");
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
   const [accessLoaded, setAccessLoaded] = useState(false);
@@ -659,25 +684,46 @@ function App() {
       );
     });
   };
-  const connectionMessage = (message: string) => {
+  const connectionMessage = (error: unknown) => {
     const zh = lang === "zh";
-    return /401|403/.test(message)
-      ? zh
-        ? "凭据无效。请更换 API 密钥。"
-        : "Credential invalid. Replace the API key."
-      : /402/.test(message)
-        ? zh
-          ? "余额不足。"
-          : "Insufficient credits."
-        : /429|HTTP 5/.test(message)
-          ? zh
-            ? "服务暂时不可用，请稍后重试。"
-            : "Temporarily unavailable. Try again later."
-          : /connection failed|failed to fetch/i.test(message)
-            ? zh
-              ? "离线。请检查网络连接。"
-              : "Offline. Check your connection."
-            : c.checkFailed;
+    const code = error instanceof ApiError ? error.code : undefined;
+    const messages: Record<string, string> = zh
+      ? {
+          missing_key: "尚未保存 OpenRouter API 密钥。请先输入并保存。",
+          unauthorized: "API 密钥无效。请检查或更换密钥。",
+          forbidden: "此 API 密钥无权验证该服务。请检查密钥权限。",
+          credits: "OpenRouter 账户余额或额度不足。",
+          rate_limit: "请求过于频繁。请稍后重试。",
+          timeout: "验证超时。请检查网络后重试。",
+          network: "无法连接 OpenRouter。请检查网络后重试。",
+          model: "模型测试失败。请检查模型和服务设置；请求仍可能产生费用。",
+          provider: "服务暂时无法完成验证。请稍后重试。",
+          invalid_response: "服务返回了无法识别的响应。请稍后重试。",
+          unsupported: "密钥验证仅支持标准 OpenRouter 服务。",
+        }
+      : {
+          missing_key: "No OpenRouter API key is saved. Enter and save a key first.",
+          unauthorized: "The API key was rejected. Check it or replace it.",
+          forbidden: "This API key cannot verify the service. Check its permissions.",
+          credits: "The OpenRouter account has insufficient credits or quota.",
+          rate_limit: "Too many requests. Try again shortly.",
+          timeout: "Verification timed out. Check your network and try again.",
+          network: "Could not reach OpenRouter. Check your network and try again.",
+          model: "The model test failed. Check the model and service settings; usage may still be billed.",
+          provider: "The service could not complete verification. Try again later.",
+          invalid_response: "The service returned an unexpected response. Try again later.",
+          unsupported: "Key verification is supported only for the standard OpenRouter service.",
+        };
+    if (code && messages[code]) return messages[code];
+    const message = error instanceof Error ? error.message : "";
+    if (/401/.test(message)) return messages.unauthorized;
+    if (/403/.test(message)) return messages.forbidden;
+    if (/402/.test(message)) return messages.credits;
+    if (/429/.test(message)) return messages.rate_limit;
+    if (/timeout|deadline/i.test(message)) return messages.timeout;
+    if (/connection failed|failed to fetch|network/i.test(message)) return messages.network;
+    if (/HTTP 5/.test(message)) return messages.provider;
+    return c.checkFailed;
   };
   const saveProviderSettings = async (key: string) => {
     setSettingsBusy(true);
@@ -703,23 +749,51 @@ function App() {
   const testProviderSettings = async (key: string) => {
     setSettingsBusy(true);
     setSettingsStatus(null);
+    let saved = false;
     try {
       // The connection check runs against the saved settings, so save first.
       await api.settings({
         ...submittedConfig(providerConfig),
         ...(key ? { key } : {}),
       });
-      await api.check();
+      saved = true;
       setSettingsEpoch((value) => value + 1);
-      setSettingsStatus({ tone: "ok", text: c.checkOk });
-      const next = await loadState(true);
-      syncProviderConfig(next);
+      await api.check();
+      setSettingsStatus({ tone: "ok", text: c.modelCheckOk });
     } catch (e) {
+      setSettingsStatus({ tone: "error", text: connectionMessage(e) });
+    } finally {
+      if (saved) syncProviderConfig(await loadState(true));
+      setSettingsBusy(false);
+    }
+  };
+  const verifyOpenRouterKey = async (key: string) => {
+    if (
+      providerConfig.provider !== "openrouter" ||
+      providerConfig.baseUrl !== STANDARD_OPENROUTER_BASE
+    ) {
       setSettingsStatus({
         tone: "error",
-        text: connectionMessage(e instanceof Error ? e.message : ""),
+        text: connectionMessage(new ApiError("unsupported", "unsupported")),
       });
+      return;
+    }
+    setSettingsBusy(true);
+    setSettingsStatus(null);
+    let saved = false;
+    try {
+      await api.settings({
+        ...submittedConfig(providerConfig),
+        ...(key ? { key } : {}),
+      });
+      saved = true;
+      setSettingsEpoch((value) => value + 1);
+      await api.verifyOpenRouterKey();
+      setSettingsStatus({ tone: "ok", text: c.keyVerified });
+    } catch (e) {
+      setSettingsStatus({ tone: "error", text: connectionMessage(e) });
     } finally {
+      if (saved) syncProviderConfig(await loadState(true));
       setSettingsBusy(false);
     }
   };
@@ -742,6 +816,7 @@ function App() {
     }
   };
   const openSettings = async () => {
+    setSettingsSection("ai");
     setModal("settings");
     setSettingsStatus(null);
     try {
@@ -1565,101 +1640,170 @@ function App() {
       )}
       {modal === "settings" && (
         <ModalShell title={c.settingsTitle} close={() => setModal(null)}>
-          <div className="settings-group language-group">
-            <h3>{c.general}</h3>
-            <div className="settings-label">
-              <span id="language-label">{c.language}</span>
-              <small>{c.languageHint}</small>
-            </div>
-            <div className="segmented" role="group" aria-labelledby="language-label">
-              {(["en", "zh"] as const).map((value) => (
-                <button key={value} data-testid={`language-${value}`}
-                  lang={value === "zh" ? "zh-CN" : "en"}
-                  aria-pressed={lang === value}
-                  className={lang === value ? "selected" : ""}
-                  onClick={() => setLang(value)}>
-                  {value === "zh" ? "简体中文" : "English"}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="settings-group">
-            <div className="settings-label">
-              <span>{c.appearance}</span>
-            </div>
-            <div className="segmented">
+          <div className="settings-layout" data-testid="settings-layout">
+            <nav className="settings-nav" aria-label={c.settingsSections}>
               <button
-                className={theme === "light" ? "selected" : ""}
-                onClick={() => setTheme("light")}
+                type="button"
+                data-testid="settings-section-general"
+                aria-current={settingsSection === "general" ? "page" : undefined}
+                className={settingsSection === "general" ? "selected" : ""}
+                onClick={() => setSettingsSection("general")}
               >
-                <Sun size={15} />
-                {c.light}
+                <Settings2 size={17} />
+                <span>{c.settingsGeneral}</span>
               </button>
               <button
-                className={theme === "dark" ? "selected" : ""}
-                onClick={() => setTheme("dark")}
+                type="button"
+                data-testid="settings-section-ai"
+                aria-current={settingsSection === "ai" ? "page" : undefined}
+                className={settingsSection === "ai" ? "selected" : ""}
+                onClick={() => setSettingsSection("ai")}
               >
-                <Moon size={15} />
-                {c.dark}
+                <Sparkles size={17} />
+                <span>{c.settingsAI}</span>
               </button>
-            </div>
-          </div>
-          <div className="settings-group">
-            <div className="settings-label"><span>{lang === "zh" ? "代理引擎" : "Agent engine"}</span></div>
-            <div className="segmented" role="group" aria-label={lang === "zh" ? "代理引擎" : "Agent engine"}>
-              {allowedEngines.includes("claude") && <button data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>}
-              {allowedEngines.includes("codex") && <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>}
-            </div>
-          </div>
-          <div className="settings-group settings-tools">
-            <div className="settings-label"><span>{lang === "zh" ? "工作区工具" : "Workspace tools"}</span></div>
-            <button className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
-              <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
-            </button>
-            <button className="secondary-button" data-testid="manage-memory" onClick={() => { setModal(null); setActivePanel("brain"); }}>
-              <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
-            </button>
-          </div>
-          <div className="settings-group access-mode-group">
-            <div className="settings-label">
-              <span>{c.accessMode}</span>
-              {accessSaving && <small>{c.loading}</small>}
-            </div>
-            <select
-              className="access-mode-select"
-              aria-label={c.accessMode}
-              value={accessMode}
-              disabled={accessSaving || !accessLoaded}
-              onChange={(event) =>
-                void changeAccessMode(event.target.value as AccessMode)
-              }
-            >
-              <option value="ask">{c.askMode}</option>
-              <option value="auto">{c.autoMode}</option>
-              <option value="full">{c.fullMode}</option>
-            </select>
-            <p className={`access-mode-description ${accessMode}`}>
-              {c[`${accessMode}Description`]}
-            </p>
-          </div>
-          <div className="settings-group provider-settings-group">
-            <ProviderSettings
-              key={settingsEpoch}
-              lang={lang}
-              config={providerConfig}
-              savedConfig={savedProviderConfig}
-              legacyKey={legacyKey}
-              ready={state.settings?.ready ?? state.ready}
-              busy={settingsBusy}
-              status={settingsStatus}
-              onConfig={(next) => {
-                setProviderConfig(next);
-                setSettingsStatus(null);
-              }}
-              onSave={saveProviderSettings}
-              onTest={testProviderSettings}
-              onClear={clearProviderSettings}
-            />
+              <button
+                type="button"
+                data-testid="settings-section-workspace"
+                aria-current={settingsSection === "workspace" ? "page" : undefined}
+                className={settingsSection === "workspace" ? "selected" : ""}
+                onClick={() => setSettingsSection("workspace")}
+              >
+                <Folder size={17} />
+                <span>{c.settingsWorkspace}</span>
+              </button>
+            </nav>
+            <main className="settings-content">
+              <header className="settings-page-head">
+                <span className="settings-eyebrow">{c.settingsTitle}</span>
+                <h3 id="settings-page-title">
+                  {settingsSection === "general"
+                    ? c.settingsGeneral
+                    : settingsSection === "ai"
+                      ? c.settingsAI
+                      : c.settingsWorkspace}
+                </h3>
+                <p>
+                  {settingsSection === "general"
+                    ? c.settingsGeneralDescription
+                    : settingsSection === "ai"
+                      ? c.settingsAIDescription
+                      : c.settingsWorkspaceDescription}
+                </p>
+              </header>
+              {settingsSection === "general" && (
+                <section
+                  className="settings-content-body"
+                  data-testid="settings-panel-general"
+                  aria-labelledby="settings-page-title"
+                >
+                  <div className="settings-group language-group">
+                    <div className="settings-label">
+                      <span id="language-label">{c.language}</span>
+                      <small>{c.languageHint}</small>
+                    </div>
+                    <div className="segmented" role="group" aria-labelledby="language-label">
+                      {(["en", "zh"] as const).map((value) => (
+                        <button key={value} type="button" data-testid={`language-${value}`}
+                          lang={value === "zh" ? "zh-CN" : "en"}
+                          aria-pressed={lang === value}
+                          className={lang === value ? "selected" : ""}
+                          onClick={() => setLang(value)}>
+                          {value === "zh" ? "简体中文" : "English"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="settings-group">
+                    <div className="settings-label"><span>{c.appearance}</span></div>
+                    <div className="segmented" role="group" aria-label={c.appearance}>
+                      <button type="button" aria-pressed={theme === "light"}
+                        className={theme === "light" ? "selected" : ""}
+                        onClick={() => setTheme("light")}>
+                        <Sun size={15} />{c.light}
+                      </button>
+                      <button type="button" aria-pressed={theme === "dark"}
+                        className={theme === "dark" ? "selected" : ""}
+                        onClick={() => setTheme("dark")}>
+                        <Moon size={15} />{c.dark}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="settings-group">
+                    <div className="settings-label"><span>{c.agentEngine}</span></div>
+                    <div className="segmented" role="group" aria-label={c.agentEngine}>
+                      {allowedEngines.includes("claude") && <button type="button" data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>}
+                      {allowedEngines.includes("codex") && <button type="button" data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>}
+                    </div>
+                  </div>
+                </section>
+              )}
+              {settingsSection === "workspace" && (
+                <section
+                  className="settings-content-body"
+                  data-testid="settings-panel-workspace"
+                  aria-labelledby="settings-page-title"
+                >
+                  <div className="settings-group settings-tools">
+                    <div className="settings-label"><span>{c.workspaceTools}</span></div>
+                    <button type="button" className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
+                      <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
+                    </button>
+                    <button type="button" className="secondary-button" data-testid="manage-memory" onClick={() => { setModal(null); setActivePanel("brain"); }}>
+                      <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
+                    </button>
+                  </div>
+                  <div className="settings-group access-mode-group">
+                    <div className="settings-label">
+                      <span>{c.accessMode}</span>
+                      {accessSaving && <small>{c.loading}</small>}
+                    </div>
+                    <select
+                      className="access-mode-select"
+                      aria-label={c.accessMode}
+                      value={accessMode}
+                      disabled={accessSaving || !accessLoaded}
+                      onChange={(event) => void changeAccessMode(event.target.value as AccessMode)}
+                    >
+                      <option value="ask">{c.askMode}</option>
+                      <option value="auto">{c.autoMode}</option>
+                      <option value="full">{c.fullMode}</option>
+                    </select>
+                    <p className={`access-mode-description ${accessMode}`}>
+                      {c[`${accessMode}Description`]}
+                    </p>
+                  </div>
+                </section>
+              )}
+              {settingsSection === "ai" && (
+                <section
+                  className="settings-content-body"
+                  data-testid="settings-panel-ai"
+                  aria-labelledby="settings-page-title"
+                >
+                  <div className="settings-group provider-settings-group">
+                    <ProviderSettings
+                      key={settingsEpoch}
+                      lang={lang}
+                      config={providerConfig}
+                      savedConfig={savedProviderConfig}
+                      legacyKey={legacyKey}
+                      ready={state.settings?.ready ?? state.ready}
+                      busy={settingsBusy}
+                      status={settingsStatus}
+                      onConfig={(next) => {
+                        setProviderConfig(next);
+                        setSettingsStatus(null);
+                      }}
+                      onSave={saveProviderSettings}
+                      onVerify={verifyOpenRouterKey}
+                      onTest={testProviderSettings}
+                      onClear={clearProviderSettings}
+                    />
+                  </div>
+                </section>
+              )}
+            </main>
           </div>
           <div className="settings-footer">
             <ShieldCheck size={15} />
