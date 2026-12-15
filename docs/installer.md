@@ -8,6 +8,35 @@ For a first check, open a copy of a local text or Markdown file. Create an untit
 
 AI is optional and may require an internet connection and configured service. Read any consent prompt before sending document content. When repeating a task, Lite Cowork should use current file content and show the resulting proposal for review before saving. Do not treat prior output as fresh evidence.
 
+### Configure the service
+
+You configure the AI service yourself in **Settings**. There is no administrator-encrypted credential, no recovery file and no separate provisioning step.
+
+| Setting | What to enter |
+|---|---|
+| Service | `openrouter`, `openai` or `anthropic`. |
+| Base URL | OpenRouter uses a fixed address that is not editable. OpenAI and Anthropic need one. A non-loopback address must use `https`. |
+| Protocol | `responses` or `chat` for OpenAI, `messages` for Anthropic. For OpenAI both protocols serve Codex tasks: `responses` natively and `chat` through the built-in adapter. Anthropic uses `messages` for Claude tasks. A base URL that already names an endpoint, such as one ending in `/responses` or `/chat/completions`, fixes the protocol by itself. |
+| Model | The model id to use. OpenRouter at its fixed address defaults to `@preset/auto`, the preset named `auto` in your workspace; that path needs a preset configured in the workspace, so enter a specific model if there is none. Enter `openrouter/auto` to use OpenRouter's own general-purpose router instead, or any other model id. A custom base URL always requires an explicit model. |
+| Authentication | `bearer` or `x-api-key`. Anthropic uses `x-api-key` by default; OpenAI and OpenRouter use `bearer`. |
+| No authentication | Only for a service on this computer, and only at a loopback address such as `http://127.0.0.1:1234`. |
+| API key | Your own key, pasted directly. |
+| Remember this key | Off still saves the service settings to `provider.json` in the Lite Cowork application data folder, but the key stays in the running app only. On also writes the key to that file as plain text. Saving with it off removes any key already stored there. |
+
+**Test connection** saves the current settings first and then checks the saved settings against the service. The check issues a small real request and can cost the provider a small amount. **Remove saved key** deletes the stored key and the remembered settings.
+
+The service and its protocol determine which agent engine can be used. Anthropic serves Claude tasks over Claude Messages. OpenAI serves Codex tasks over its native Responses endpoint, and a Chat Completions address serves the same Codex tasks through the built-in adapter. OpenRouter serves both. A key belongs to one destination only. Change the service or the base URL and you must enter the key again for the new destination.
+
+Settings from an earlier version are not migrated automatically. An encrypted key from an earlier release cannot be reused, so enter the key again once. The old credential cache is inert and is never read as the active key.
+
+### Where the key is kept
+
+With **Remember this key** turned off, the service settings are still saved to `provider.json` in the Lite Cowork application data folder, but without the key. The key then lives only in the running app and is gone when it closes, and no secret is written to disk.
+
+With it turned on, the key is written to the same file as plain text, alongside the settings, the local database and the local token. The file is readable only by your Windows account, the local administrators and SYSTEM, but plain text means that anyone who can read that file can read the key. Use a separate key with a spending limit. Turning the option off and saving again removes the stored key from the file, and **Remove saved key** deletes the stored key and the remembered settings.
+
+The key is never sent to a service other than the one you configured, never written to a request URL, a log or an error message, and never returned by the local API.
+
 ## Lite Cowork Apps
 
 Business workflows such as Sales and Ordering belong to the separate Lite Cowork Apps suite. If it is installed, use the optional Apps menu item to launch it. The suite has its own launcher and local service on port 17842. Its installer, application data, and requirements are documented in that repository.

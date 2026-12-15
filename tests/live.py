@@ -1,5 +1,5 @@
 """Opt-in paid acceptance. Run with --exe PATH --live using a provisioned Windows profile.
-Only the existing OS-protected credential is copied into a temporary test profile.
+Only the saved OpenRouter provider settings are copied into a temporary test profile.
 """
 import argparse
 import hashlib
@@ -15,9 +15,43 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# The host keeps the destination and its credential in this file. It is the
+# only file that is ever copied from a profile.
+SETTINGS_FILE = "provider.json"
+
+# The only destination this acceptance uses.
+INTENDED_PROVIDER = "openrouter"
+
 
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def saved_settings(profile: Path) -> Path:
+    """Return the saved settings of the profile when they hold a credential.
+
+    Only the intended OpenRouter destination is accepted. The credential
+    itself is never reported.
+    """
+    path = profile / SETTINGS_FILE
+    if not path.is_file():
+        raise RuntimeError(f"the test profile has no saved {SETTINGS_FILE}")
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise RuntimeError(f"the saved {SETTINGS_FILE} of the test profile is not readable")
+    if not isinstance(saved, dict):
+        raise RuntimeError(f"the saved {SETTINGS_FILE} of the test profile is not readable")
+    config = saved.get("config")
+    config = config if isinstance(config, dict) else {}
+    key = saved.get("key")
+    if not isinstance(key, str) or not key.strip():
+        raise RuntimeError(f"the test profile holds no credential in {SETTINGS_FILE}")
+    if config.get("provider") != INTENDED_PROVIDER:
+        raise RuntimeError("the test profile does not hold the intended OpenRouter destination")
+    if config.get("noAuth"):
+        raise RuntimeError("the test profile holds no credential to use")
+    return path
 
 
 def main():
@@ -30,7 +64,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lile-live-") as tmp:
         data = Path(tmp) / "profile"
         data.mkdir()
-        shutil.copyfile(profile / "openrouter.dpapi", data / "openrouter.dpapi")
+        # Only the saved provider settings are copied. No other file of the
+        # profile is read or copied.
+        settings = saved_settings(profile)
+        shutil.copyfile(settings, data / SETTINGS_FILE)
         env = {**os.environ, "LILE_DATA_DIR": str(data)}
         env.pop("OPENROUTER_API_KEY", None)
         with socket.socket() as sock:
@@ -44,6 +81,16 @@ def main():
             if result.returncode:
                 raise RuntimeError(f"{argv[0]} failed: {result.stdout[:600]}")
             return result.stdout
+
+        doctor = json.loads(call("doctor", "--json"))
+        if not doctor.get("key"):
+            raise RuntimeError("the copied profile has no usable credential")
+        # Only the safe fields are reported, so no credential can reach the
+        # output of this check.
+        summary = {field: doctor.get(field) for field in
+                   ("provider", "model", "baseUrl", "key", "configured",
+                    "persisted", "session", "legacyKey")}
+        print(json.dumps(dict(doctor=summary)), flush=True)
 
         for engine in ("claude", "codex"):
             workspace = Path(tmp) / engine

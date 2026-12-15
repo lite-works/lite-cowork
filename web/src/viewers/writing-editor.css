@@ -381,3 +381,6 @@
     transition: none;
   }
 }
+
+/* Suggestion assist */
+.writing-editor-suggest { padding: 10px clamp(18px, 5vw, 56px); border-top: 1px solid var(--writing-line); }

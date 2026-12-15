@@ -284,6 +284,8 @@ func (a *App) documentsHTTP(w http.ResponseWriter, r *http.Request) error {
 		rec, err := a.rememberDocument(selected, time.Now().UTC())
 		respond(w, object{"documentId": rec.ID, "name": rec.Name}, err)
 		return nil
+	case r.Method == http.MethodPost && path == "suggest":
+		return a.suggestDocumentHTTP(w, r)
 	case r.Method == http.MethodGet && path == "recent":
 		documents, err := a.recentDocuments()
 		respond(w, object{"documents": documents}, err)

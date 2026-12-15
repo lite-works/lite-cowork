@@ -8,6 +8,21 @@ A small Windows desktop for opening and editing local files. Open a file directl
 
 The intended repeat flow keeps the current file context visible, rereads fresh input, and shows the proposed result for review before saving. Verify that behavior with changed input before relying on it. AI is optional; file open, new, editing, and Save As work without it. Settings stay out of the main editing flow and expose only choices needed when a feature is used.
 
+## Configure an AI service
+
+AI is optional. Edit and save local files without it. When you want help, open **Settings** and configure the service yourself:
+
+1. Choose the service: **OpenRouter**, **OpenAI** or **Anthropic**.
+2. Enter the base URL. OpenRouter uses a fixed address that is not editable; OpenAI and Anthropic need one.
+3. Choose the protocol and the authentication style the service expects, and enter the model to use.
+4. Paste your own API key and select **Save settings**. Use **Test connection** to check the saved settings; the check may cost the provider a small amount.
+
+The key is yours and is entered directly. There is no administrator-encrypted credential, no recovery file and no separate provisioning step. Leaving **Remember this key on this computer** off still saves the service settings to `provider.json` in the Lite Cowork application data folder, but the key then stays in the running app only and is gone when the app closes. Turning it on also writes the key to that same file as plain text, so only do that on a machine you trust; turning it off again and saving removes the stored key from the file. A saved key belongs to one destination; change the service or base URL and you enter the key again for the new destination. Settings from an earlier version are not migrated automatically, and an old encrypted key cannot be reused, so type the key again once.
+
+The service and its protocol decide which agent engine can be used. Anthropic serves Claude tasks over Claude Messages. OpenAI serves Codex tasks over its native Responses endpoint, and a Chat Completions address serves the same Codex tasks through the built-in adapter. OpenRouter serves both. Anthropic sends the key in the `x-api-key` header by default and can also use a bearer token; OpenAI and OpenRouter use bearer tokens. A service running on this computer may run with authentication turned off, but only at a loopback address such as `http://127.0.0.1:1234`.
+
+For OpenRouter the address is fixed and the model defaults to `@preset/auto`, the preset named `auto` in your workspace. That path needs a preset configured in the workspace; if there is none, enter a specific model instead. To use OpenRouter's own general-purpose router, enter `openrouter/auto`. Any other model id works as well. A custom base URL always needs an explicit model.
+
 ## Optional Lite Cowork Apps
 
 If the separate **Lite Cowork Apps** suite is installed, the menu can launch it. The suite owns business workflows such as Sales and Ordering, its own launcher, and its own local service on port `17842`. Those workflows and their data are maintained separately from this editor.

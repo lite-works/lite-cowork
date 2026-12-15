@@ -99,14 +99,20 @@ export const api = {
       body: JSON.stringify({ path }),
     }),
   settings: (patch: {
+    provider?: string;
+    baseUrl?: string;
+    protocol?: string;
+    model?: string;
+    auth?: string;
+    remember?: boolean;
+    noAuth?: boolean;
     key?: string;
-    recovery?: Record<string, unknown>;
-    password?: string;
   }) =>
     request<void>("/api/settings", {
       method: "POST",
       body: JSON.stringify(patch),
     }),
+  clearKey: () => request<void>("/api/settings", { method: "DELETE" }),
   check: () =>
     request<{ ok: boolean }>("/api/check", { method: "POST", body: "{}" }),
   openBrowser: (url: string) =>

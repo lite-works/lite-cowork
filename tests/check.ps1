@@ -15,7 +15,6 @@ try {
     node web/test-word.mjs
     go test -count=1 -timeout=3m ./...
     go vet ./...
-    python -B -m unittest discover -s admin -p "test_*.py"
     node --check runtime/relay.cjs
     git diff --check
     git diff --cached --check
@@ -32,6 +31,9 @@ try {
         if ($Desktop) {
             python -B tests/desktop.py --exe build/lile-test.exe --output-dir build/desktop-qa
             python -B tests/file_first.py --exe build/lile-test.exe --output-dir build/file-first
+            python -B tests/credential_ui.py --exe build/lile-test.exe --output-dir build/credential-ui
+            python -B tests/settings_ui.py --exe build/lile-test.exe --output-dir build/settings-ui
+            python -B tests/suggest_ui.py --exe build/lile-test.exe --output-dir build/suggest-ui
             python -B tests/repeat_ui.py --exe build/lile-test.exe --output-dir build/repeat-ui
         }
         if ($Live) { python -B tests/live.py --exe build/lile-test.exe --live }

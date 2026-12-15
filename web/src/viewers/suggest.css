@@ -1,0 +1,33 @@
+.selection-assist {
+  display: grid;
+  justify-items: start;
+  gap: 9px;
+  min-width: 0;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--side);
+  font-size: 13px;
+  border-block: 1px solid var(--line);
+}
+.selection-assist :is(button, input) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 11px;
+  font: inherit;
+  background: var(--paper);
+  color: inherit;
+}
+.selection-assist button:hover { background: var(--hover); }
+.selection-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.selection-actions button:first-child { background: #205caf; color: white; }
+.selection-actions button:disabled { opacity: .6; cursor: default; }
+.selection-assist label, .selection-assist input { display: block; width: 100%; }
+.selection-assist input { margin-top: 5px; }
+.selection-compare { display: flex; width: 100%; gap: 12px; flex-wrap: wrap; }
+.selection-compare > div { flex: 1 1 230px; min-width: 0; }
+.selection-compare p { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9em; overflow: auto; margin: 4px 0; }
+.selection-compare [role=status] { background: var(--office-accent-soft); }
+.selection-assist small { font-size: 12px; color: var(--muted); }

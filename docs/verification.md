@@ -2,7 +2,6 @@
 
 Use the tools in [the build guide](build.md), Python 3.10+, and Microsoft Edge. Run these commands at the repository root with synthetic inputs.
 
-    python -m pip install -r admin/requirements.txt
     python -m pip install playwright python-docx python-pptx reportlab pypdf pillow
     pwsh -NoProfile -File tests/check.ps1 -Desktop
     pwsh -NoProfile -File installer/build.ps1 -UseExistingWebDist
@@ -22,7 +21,7 @@ The optional Docker test runs with the local Linux container engine and a test c
 python -B tests/live.py --live --exe build/lile.exe
 ```
 
-This opt-in check requires a locally provisioned account with the configured AI service. The account pays for two real tasks. It copies the current Windows user's protected credential into a temporary test profile, runs the real Claude Code and Codex executables on separate copies of the CSV, checks the script verification marker and reads the staged report through the CLI. It checks both IDs, the total, unchanged input, exact applied bytes and repeated apply. Temporary directories are deleted on normal exit.
+This opt-in check requires a locally provisioned account with the configured AI service. The account pays for two real tasks. It copies the saved provider settings into a temporary test profile, runs the real Claude Code and Codex executables on separate copies of the CSV, checks the script verification marker and reads the staged report through the CLI. It checks both IDs, the total, unchanged input, exact applied bytes and repeated apply. Temporary directories are deleted on normal exit.
 
 ## Limits
 

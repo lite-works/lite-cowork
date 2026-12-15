@@ -21,6 +21,7 @@ import (
 
 	"lile/internal/agent"
 	"lile/internal/gateway"
+	"lile/internal/provider"
 	"lile/internal/workspace"
 	assets "lile/runtime"
 )
@@ -73,11 +74,24 @@ func tail(b []byte) string {
 
 type Task struct {
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
+	Provider                                       provider.Config
 	Emit                                           func(string, string)
 }
 
+// settings resolves the destination, the credential and the model of a task.
+// The provider settings win over the legacy key and model fields.
+func (t Task) settings() (provider.Config, error) {
+	return gateway.Effective(t.Provider, t.Key, t.Model)
+}
+
 func (t Task) Run(ctx context.Context) error {
-	if t.Key == "" {
+	// The destination, the credential and the model come from the provider
+	// settings. The legacy key and model fields stay supported.
+	cfg, err := t.settings()
+	if err != nil {
+		return fmt.Errorf("the configured AI service cannot be used: %w", err)
+	}
+	if cfg.Key == "" && !cfg.NoAuth {
 		return errors.New("configure the AI service in Settings")
 	}
 	if err := Prepare(ctx, t.Emit); err != nil {
@@ -97,7 +111,7 @@ func (t Task) Run(ctx context.Context) error {
 		return err
 	}
 	t.Emit("tool", "Starting "+t.Engine)
-	p := &gateway.Proxy{Engine: t.Engine, Model: t.Model, Key: t.Key}
+	p := &gateway.Proxy{Engine: t.Engine, Model: cfg.Model, Key: cfg.Key, Provider: cfg}
 	err = t.stream(ctx, id, p)
 	t.Emit("tool", p.Summary())
 	if err != nil {
@@ -183,7 +197,7 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	enc := json.NewEncoder(in)
 	var mu sync.Mutex
 	send := func(v gateway.Response) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(v) }
-	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": t.Model, "prompt": t.Prompt}); err != nil {
+	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": p.Model, "prompt": t.Prompt}); err != nil {
 		cancel()
 	}
 	reader := bufio.NewScanner(out)

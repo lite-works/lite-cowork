@@ -2968,3 +2968,167 @@ kbd {
   .home-quick-actions button { min-height: 34px; padding: 0 9px; font-size: 11px; }
   .start-recents { margin-top: 20px; }
 }
+
+/* Provider and credential settings */
+.provider-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.provider-settings .settings-label {
+  margin-bottom: 0;
+}
+.provider-settings .credential-status {
+  flex-wrap: wrap;
+}
+.provider-settings .credential-status small {
+  font-size: 8px;
+  color: var(--soft);
+}
+.provider-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.provider-field-label {
+  font-size: 9px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.provider-note {
+  font-size: 8px;
+  line-height: 1.5;
+  color: var(--soft);
+}
+.provider-warning {
+  font-size: 8px;
+  line-height: 1.5;
+  color: #b07a3c;
+}
+.provider-checkbox label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 9px;
+  color: var(--text);
+}
+.provider-checkbox input {
+  accent-color: #343731;
+}
+.provider-key-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 7px;
+  background: var(--bg);
+  color: var(--muted);
+}
+.provider-key-row:focus-within {
+  border-color: #a4b09a;
+}
+.provider-key-row .settings-input {
+  border: 0;
+  background: transparent;
+  height: 32px;
+  padding: 0;
+}
+.provider-key-row .settings-input:focus {
+  border-color: transparent;
+}
+.provider-key-action {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  display: flex;
+  padding: 2px;
+  cursor: pointer;
+}
+.provider-key-action:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.provider-select {
+  height: 34px;
+  font-family: inherit;
+}
+.provider-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+.provider-notice svg {
+  flex: none;
+  margin-top: 1px;
+}
+.provider-problems {
+  margin: 0;
+  padding-left: 15px;
+  color: #b07a3c;
+  font-size: 9px;
+  line-height: 1.6;
+}
+.provider-status {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.5;
+}
+.provider-status.ok {
+  color: var(--accent);
+}
+.provider-status.error {
+  color: #b05a4a;
+}
+.provider-status.info {
+  color: var(--muted);
+}
+.provider-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.provider-actions .primary-button {
+  width: auto;
+  flex: 1;
+  min-width: 120px;
+  height: 33px;
+  margin-top: 0;
+  font-size: 10px;
+}
+.provider-actions .secondary-button {
+  width: auto;
+}
+.provider-actions .connection-check {
+  margin-top: 0;
+}
+.provider-confirm {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+.provider-confirm span {
+  flex: 1;
+  min-width: 140px;
+}
+.provider-confirm .secondary-button {
+  width: auto;
+  height: 27px;
+  font-size: 9px;
+}

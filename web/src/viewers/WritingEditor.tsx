@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+import { Suggest } from './Suggest';
 import { useEditorText } from './language';
 import {
   Bold, Code2, Eye, Heading2, Italic, Link2, List, ListOrdered,
@@ -12,6 +13,7 @@ type WritingEditorProps = {
   value: string;
   path: string;
   onChange: (value: string) => void;
+  documentId?: string;
 };
 
 type History = { values: string[]; index: number };
@@ -28,13 +30,14 @@ function extensionOf(path: string) {
   return path.split('.').pop()?.toLowerCase() || '';
 }
 
-export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
+export function WritingEditor({ value, path, onChange, documentId }: WritingEditorProps) {
   const t = useEditorText();
   const input = useRef<HTMLTextAreaElement>(null);
   const selection = useRef({ start: 0, end: 0 });
   const history = useRef<History>({ values: [value], index: 0 });
   const [, setHistoryVersion] = useState(0);
   const [preview, setPreview] = useState(false);
+  const [selectedText, setSelectedText] = useState('');
   const isMarkdown = ['md', 'markdown'].includes(extensionOf(path));
   const counts = useMemo(() => countsOf(value), [value]);
   const safePreview = useMemo(() => {
@@ -152,6 +155,7 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
       start: event.currentTarget.selectionStart,
       end: event.currentTarget.selectionEnd,
     };
+    setSelectedText(value.slice(selection.current.start, selection.current.end));
   };
 
   const canUndo = history.current.index > 0;
@@ -222,6 +226,12 @@ export function WritingEditor({ value, path, onChange }: WritingEditorProps) {
           />
         : <article className="writing-editor-preview markdown-body" aria-label={t('Formatted preview', '格式化预览')} dangerouslySetInnerHTML={{ __html: safePreview }} />}
     </div>
+    {documentId && selectedText.trim() && <div className="writing-editor-suggest"><Suggest key={`${documentId}:${selection.current.start}:${selection.current.end}:${selectedText}`} documentId={documentId} selection={selectedText} kind="text" onAccept={replacement => {
+      const { start, end } = selection.current;
+      if (value.slice(start, end) !== selectedText) return;
+      replaceRange(value.slice(0, start) + replacement + value.slice(end), start, start + replacement.length);
+      setSelectedText(replacement);
+    }}/></div>}
     <div className="writing-editor-footer">
       <span>{isMarkdown ? 'Markdown' : extensionOf(path).toUpperCase() || t('Plain text', '纯文本')} · {t('Editing a copy', '编辑副本')}</span>
       <span>⌘/Ctrl Z {t('Undo', '撤销')} <span className="writing-editor-separator">·</span> ⌘/Ctrl Shift P {t('Preview', '预览')}</span>
