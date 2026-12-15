@@ -1155,7 +1155,7 @@ function App() {
             </button>
           </div>
         )}
-        <section className="workspace-content" onDragOver={(event) => event.preventDefault()} onDrop={(event) => void dropLocalFile(event)}>
+        <section className={`workspace-content ${file ? "document-open" : ""}`} onDragOver={(event) => event.preventDefault()} onDrop={(event) => void dropLocalFile(event)}>
           {nativeDocument ? (
             <Suspense fallback={<div className="viewer-loading">{c.loading}</div>}>
               <FileViewer workspace="" path={nativeDocument.name} nativeDocument={nativeDocument}
@@ -1163,6 +1163,41 @@ function App() {
                 onDirtyChange={setNativeDirty}
                 onClose={() => {setNativeDirty(false); setNativeDocument(null);}} />
             </Suspense>
+          ) : file ? (
+            <div className="viewer-shell">
+              <Suspense
+                fallback={<div className="viewer-loading">{c.loading}</div>}
+              >
+                <FileViewer
+                  workspace={workspace}
+                  path={file}
+                  task={
+                    !workspaceFile &&
+                    current &&
+                    (current.status === "done" || current.status === "applied" || current.status === "rejected")
+                      ? current.id
+                      : undefined
+                  }
+                  onClose={() => {
+                    setFile("");
+                    setWorkspaceFile(false);
+                  }}
+                  onSaved={(path, useWorkspaceFile = false) => {
+                    setFile(path);
+                    setWorkspaceFile(useWorkspaceFile);
+                    setFiles((old) =>
+                      old.includes(path) ? old : [...old, path],
+                    );
+                    if (useWorkspaceFile) {
+                      void api
+                        .files(workspace)
+                        .then((result) => setFiles(result.files || []))
+                        .catch(() => {});
+                    }
+                  }}
+                />
+              </Suspense>
+            </div>
           ) : activePanel === "brain" ? (
             <Suspense
               fallback={<div className="viewer-loading">{c.loading}</div>}
@@ -1433,7 +1468,7 @@ function App() {
       )}
       {drawer && (
         <aside
-          className={`artifact-drawer ${file ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
+          className={`artifact-drawer ${workspaceFile && file ? "workspace-file-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
         >
           <div className="drawer-head">
             <div>
@@ -1446,7 +1481,7 @@ function App() {
               </b>
             </div>
             <button
-              className="icon-button drawer-expand"
+              className="drawer-expand"
               title={drawerExpanded ? c.collapsePreview : c.expandPreview}
               aria-label={drawerExpanded ? c.collapsePreview : c.expandPreview}
               onClick={() => setDrawerExpanded((value) => !value)}
@@ -1458,7 +1493,7 @@ function App() {
               )}
             </button>
             <button
-              className="icon-button"
+              className="drawer-collapse"
               aria-label={c.close}
               onClick={() => {
                 setDrawer(false);
@@ -1539,42 +1574,6 @@ function App() {
             </div>
           )}
           </div>
-          {file && (
-            <div className="viewer-shell">
-              <Suspense
-                fallback={<div className="viewer-loading">{c.loading}</div>}
-              >
-                <FileViewer
-                  workspace={workspace}
-                  path={file}
-                  task={
-                    !workspaceFile &&
-                    current &&
-                    (current.status === "done" || current.status === "applied" || current.status === "rejected")
-                      ? current.id
-                      : undefined
-                  }
-                  onClose={() => {
-                    setFile("");
-                    setWorkspaceFile(false);
-                  }}
-                  onSaved={(path, useWorkspaceFile = false) => {
-                    setFile(path);
-                    setWorkspaceFile(useWorkspaceFile);
-                    setFiles((old) =>
-                      old.includes(path) ? old : [...old, path],
-                    );
-                    if (useWorkspaceFile) {
-                      void api
-                        .files(workspace)
-                        .then((result) => setFiles(result.files || []))
-                        .catch(() => {});
-                    }
-                  }}
-                />
-              </Suspense>
-            </div>
-          )}
           <input
             ref={fileInput}
             hidden
