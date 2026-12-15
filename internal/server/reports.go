@@ -30,6 +30,7 @@ const (
 	reportMaxBytes      = 16 << 20
 	reportMaxTotalBytes = 64 << 20
 	reportMaxFiles      = 1000
+	reportMaxSnapshots  = 32
 	reportDirName       = "Lite Reports"
 	reportSnapshotTTL   = 30 * time.Minute
 )
@@ -48,11 +49,14 @@ type reportFile struct {
 	Issue string `json:"issue,omitempty"`
 }
 
+// reportSnapshot binds one scan result to one workspace. It lives in memory
+// only, so a restart cannot reuse an earlier authorisation, and the retained
+// set is bounded.
 type reportSnapshot struct {
-	ID          string    `json:"id"`
-	Workspace   string    `json:"workspace"`
-	Fingerprint string    `json:"fingerprint"`
-	Created     time.Time `json:"created"`
+	ID        string
+	Workspace string
+	Digest    string
+	Created   time.Time
 }
 
 type reportReceipt struct {
@@ -70,18 +74,13 @@ func jsonDecode(r *http.Request, w http.ResponseWriter, limit int64, v any) erro
 }
 
 func (a *App) ensureReportTables() error {
-	_, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS report_snapshots(
+	_, err := a.db.Exec(`CREATE TABLE IF NOT EXISTS report_receipts(
 		id TEXT PRIMARY KEY,
-		workspace TEXT NOT NULL,
-		fingerprint TEXT NOT NULL,
-		created TEXT NOT NULL);
- CREATE TABLE IF NOT EXISTS report_receipts(
-		id TEXT PRIMARY KEY,
-		workspace TEXT NOT NULL,
-		path TEXT NOT NULL,
-		name TEXT NOT NULL,
-		hash TEXT NOT NULL,
-		created TEXT NOT NULL);
+	workspace TEXT NOT NULL,
+	path TEXT NOT NULL,
+	name TEXT NOT NULL,
+	hash TEXT NOT NULL,
+	created TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS report_receipt_path ON report_receipts(path);`)
 	return err
 }
@@ -95,8 +94,7 @@ func (a *App) reportWorkspace(ref string) (string, error) {
 		return "", errors.New("choose a workspace")
 	}
 	var root string
-	err := a.db.QueryRow("SELECT root FROM projects WHERE id=?", ref).Scan(&root)
-	if err != nil {
+	if err := a.db.QueryRow("SELECT root FROM projects WHERE id=?", ref).Scan(&root); err != nil {
 		root = ""
 	}
 	if root == "" {
@@ -104,8 +102,7 @@ func (a *App) reportWorkspace(ref string) (string, error) {
 		if cerr != nil {
 			return "", errors.New("choose a registered workspace")
 		}
-		err = a.db.QueryRow("SELECT root FROM projects WHERE root=? COLLATE NOCASE", candidate).Scan(&root)
-		if err != nil {
+		if err := a.db.QueryRow("SELECT root FROM projects WHERE root=? COLLATE NOCASE", candidate).Scan(&root); err != nil {
 			return "", errors.New("choose a registered workspace")
 		}
 	}
@@ -132,6 +129,43 @@ func reportCanonical(path string) (string, error) {
 		return filepath.Clean(resolved), nil
 	}
 	return abs, nil
+}
+
+// reportIsLink reports whether a path is a link or a reparse point, which on
+// Windows includes a directory junction.
+func reportIsLink(path string) bool {
+	if _, err := os.Readlink(path); err == nil {
+		return true
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeSymlink != 0 || info.Mode()&os.ModeIrregular != 0
+}
+
+// reportSafeParent checks that every folder between root and dir is a real
+// directory, so a link swapped in underneath cannot be followed.
+func reportSafeParent(root, dir string) error {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return errors.New("unsafe parent directory")
+	}
+	if rel == "." {
+		return nil
+	}
+	current := root
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			return err
+		}
+		if reportIsLink(current) || !info.IsDir() {
+			return errors.New("unsafe parent directory")
+		}
+	}
+	return nil
 }
 
 // reportSkipDir reports whether a directory is hidden, secret, generated or
@@ -185,20 +219,6 @@ func reportWalk(root string, visit func(rel string, info fs.FileInfo) error) err
 		}
 		return visit(rel, info)
 	})
-}
-
-// reportFingerprint summarises the tree so a snapshot can be revalidated
-// before a publish. Any new, changed or removed file changes the digest.
-func reportFingerprint(root string) (string, error) {
-	digest := sha256.New()
-	err := reportWalk(root, func(rel string, info fs.FileInfo) error {
-		fmt.Fprintf(digest, "%s\x00%d\x00%d\n", rel, info.Size(), info.ModTime().UnixNano())
-		return nil
-	})
-	if err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
 // reportReadBounded reads at most the report size limit.
@@ -264,29 +284,49 @@ func reportValidateOOXML(ext string, data []byte) error {
 }
 
 // reportScan walks the workspace and reports every file with either its
-// content or the reason it cannot be used.
+// content or the reason it cannot be used. The digest covers the bytes that
+// were actually returned and the issues that were captured, so the same scan
+// can be rechecked before a publish.
 func (a *App) reportScan(root string) ([]reportFile, string, error) {
 	files := []reportFile{}
+	digest := sha256.New()
 	total := int64(0)
+	record := func(rel, kind, value string) {
+		fmt.Fprintf(digest, "%s\x00%s\x00%s\n", rel, kind, value)
+	}
 	err := reportWalk(root, func(rel string, info fs.FileInfo) error {
 		if len(files) >= reportMaxFiles {
 			return errReportStop
 		}
 		ext := strings.ToLower(filepath.Ext(rel))
 		if !reportExtensions[ext] {
-			files = append(files, reportFile{Path: rel, Issue: "unsupported file type: " + ext})
+			issue := "unsupported file type: " + ext
+			record(rel, "issue", issue)
+			files = append(files, reportFile{Path: rel, Issue: issue})
 			return nil
 		}
 		if info.Size() > reportMaxBytes {
-			files = append(files, reportFile{Path: rel, Issue: fmt.Sprintf("file exceeds %d MiB", reportMaxBytes>>20)})
+			issue := fmt.Sprintf("file exceeds %d MiB", reportMaxBytes>>20)
+			record(rel, "issue", issue)
+			files = append(files, reportFile{Path: rel, Issue: issue})
 			return nil
 		}
-		data, err := reportReadBounded(filepath.Join(root, filepath.FromSlash(rel)))
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := reportSafeParent(root, filepath.Dir(full)); err != nil {
+			issue := "unsafe parent directory"
+			record(rel, "issue", issue)
+			files = append(files, reportFile{Path: rel, Issue: issue})
+			return nil
+		}
+		data, err := reportReadBounded(full)
 		if err != nil {
-			files = append(files, reportFile{Path: rel, Issue: "unreadable: " + err.Error()})
+			issue := "unreadable: " + err.Error()
+			record(rel, "issue", issue)
+			files = append(files, reportFile{Path: rel, Issue: issue})
 			return nil
 		}
 		if err = reportValidate(ext, data); err != nil {
+			record(rel, "issue", err.Error())
 			files = append(files, reportFile{Path: rel, Issue: err.Error()})
 			return nil
 		}
@@ -294,6 +334,8 @@ func (a *App) reportScan(root string) ([]reportFile, string, error) {
 		if total > reportMaxTotalBytes {
 			return errReportStop
 		}
+		sum := sha256.Sum256(data)
+		record(rel, "data", hex.EncodeToString(sum[:]))
 		files = append(files, reportFile{Path: rel, Data: base64.StdEncoding.EncodeToString(data)})
 		return nil
 	})
@@ -301,37 +343,56 @@ func (a *App) reportScan(root string) ([]reportFile, string, error) {
 		return nil, "", err
 	}
 	if errors.Is(err, errReportStop) {
-		files = append(files, reportFile{Path: "", Issue: fmt.Sprintf("scan limit reached: only the first %d files were reported", reportMaxFiles)})
+		notice := fmt.Sprintf("scan limit reached: only the first %d files were reported", reportMaxFiles)
+		record("", "limit", notice)
+		files = append(files, reportFile{Path: "", Issue: notice})
 	}
-	fingerprint, err := reportFingerprint(root)
-	if err != nil {
-		return nil, "", err
-	}
-	return files, fingerprint, nil
+	return files, hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func (a *App) saveReportSnapshot(snap reportSnapshot) error {
-	if err := a.ensureReportTables(); err != nil {
-		return err
+// storeReportSnapshot keeps a bounded set of live scans. Expired and oldest
+// snapshots are dropped, and nothing survives a restart.
+func (a *App) storeReportSnapshot(snap reportSnapshot) {
+	a.reportMu.Lock()
+	defer a.reportMu.Unlock()
+	if a.reportSnapshots == nil {
+		a.reportSnapshots = map[string]reportSnapshot{}
 	}
-	_, err := a.db.Exec("INSERT INTO report_snapshots(id,workspace,fingerprint,created) VALUES(?,?,?,?)",
-		snap.ID, snap.Workspace, snap.Fingerprint, snap.Created.UTC().Format(time.RFC3339Nano))
-	return err
+	now := time.Now()
+	for id, held := range a.reportSnapshots {
+		if now.Sub(held.Created) > reportSnapshotTTL {
+			delete(a.reportSnapshots, id)
+		}
+	}
+	for len(a.reportSnapshots) >= reportMaxSnapshots {
+		oldest := ""
+		for id, held := range a.reportSnapshots {
+			if oldest == "" || held.Created.Before(a.reportSnapshots[oldest].Created) {
+				oldest = id
+			}
+		}
+		delete(a.reportSnapshots, oldest)
+	}
+	a.reportSnapshots[snap.ID] = snap
 }
 
+// reportSnapshotByID returns a live scan issued by this running host.
 func (a *App) reportSnapshotByID(id string) (reportSnapshot, error) {
-	var snap reportSnapshot
-	var created string
-	err := a.db.QueryRow("SELECT id,workspace,fingerprint,created FROM report_snapshots WHERE id=?", id).Scan(&snap.ID, &snap.Workspace, &snap.Fingerprint, &created)
-	if err != nil {
+	a.reportMu.Lock()
+	defer a.reportMu.Unlock()
+	snap, ok := a.reportSnapshots[id]
+	if !ok {
 		return snap, errors.New("the scan snapshot is unknown or expired")
 	}
-	snap.Created, _ = time.Parse(time.RFC3339Nano, created)
+	if time.Since(snap.Created) > reportSnapshotTTL {
+		delete(a.reportSnapshots, id)
+		return snap, errors.New("the scan snapshot expired, scan the workspace again")
+	}
 	return snap, nil
 }
 
 // reportSave publishes a reviewed document into the reserved workspace folder
-// without overwriting anything and only while the scanned tree still stands.
+// without overwriting anything and only while the scanned files still stand.
 func (a *App) reportSave(root, snapshot, name string, data []byte) (object, error) {
 	if err := a.ensureReportTables(); err != nil {
 		return nil, err
@@ -343,14 +404,14 @@ func (a *App) reportSave(root, snapshot, name string, data []byte) (object, erro
 	if !strings.EqualFold(snap.Workspace, root) {
 		return nil, errors.New("the scan snapshot belongs to another workspace")
 	}
-	if time.Since(snap.Created) > reportSnapshotTTL {
-		return nil, errors.New("the scan snapshot expired, scan the workspace again")
-	}
-	current, err := reportFingerprint(root)
+	// The workspace is read again and the content digest compared, so an edit
+	// of the same length, a new file, a removed file or a changed issue all
+	// refuse the publish.
+	_, digest, err := a.reportScan(root)
 	if err != nil {
 		return nil, err
 	}
-	if current != snap.Fingerprint {
+	if digest != snap.Digest {
 		return nil, errors.New("the workspace changed since the scan, scan the workspace again")
 	}
 	if err = reportCheckName(name); err != nil {
@@ -373,26 +434,7 @@ func (a *App) reportSave(root, snapshot, name string, data []byte) (object, erro
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	file, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		if errors.Is(err, os.ErrExist) {
-			return nil, errors.New("a file with that name already exists, choose another name")
-		}
-		return nil, err
-	}
-	written, err := file.Write(data)
-	if err == nil && written != len(data) {
-		err = io.ErrShortWrite
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(target)
+	if err = reportPublish(target, data); err != nil {
 		return nil, err
 	}
 	sum := sha256.Sum256(data)
@@ -435,23 +477,82 @@ func reportCheckName(name string) error {
 // follow a link in its place.
 func reportOutputDir(root string) (string, error) {
 	dir := filepath.Join(root, reportDirName)
+	if err := reportSafeParent(root, dir); err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", errors.New("the report folder is not available")
+		}
+		if mkErr := os.Mkdir(dir, 0700); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
+			return "", mkErr
+		}
+		if err = reportSafeParent(root, dir); err != nil {
+			return "", errors.New("the report folder is not available")
+		}
+	}
+	if reportIsLink(dir) {
+		return "", errors.New("the report folder is not available")
+	}
 	info, err := os.Lstat(dir)
-	if err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return "", errors.New("the report folder is not available")
-		}
-		if !info.IsDir() {
-			return "", errors.New("the report folder is not available")
-		}
-		return dir, nil
-	}
-	if !errors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", err
+	if err != nil || !info.IsDir() {
+		return "", errors.New("the report folder is not available")
 	}
 	return dir, nil
+}
+
+// reportPublish writes the document to a synced temporary file in the output
+// folder and then links it into place, so a reader never sees a partial file
+// and an existing file is never replaced. The temporary file is always removed.
+func reportPublish(target string, data []byte) error {
+	dir := filepath.Dir(target)
+	temp, err := os.CreateTemp(dir, ".lile-report-*.tmp")
+	if err != nil {
+		return err
+	}
+	tempPath := temp.Name()
+	cleanup := func() { _ = os.Remove(tempPath) }
+	if _, err = temp.Write(data); err != nil {
+		_ = temp.Close()
+		cleanup()
+		return err
+	}
+	if err = temp.Sync(); err != nil {
+		_ = temp.Close()
+		cleanup()
+		return err
+	}
+	if err = temp.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err = os.Link(tempPath, target); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			cleanup()
+			return errors.New("a file with that name already exists, choose another name")
+		}
+		// A folder without links still gets an exclusive copy.
+		file, cerr := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if cerr != nil {
+			cleanup()
+			if errors.Is(cerr, os.ErrExist) {
+				return errors.New("a file with that name already exists, choose another name")
+			}
+			return cerr
+		}
+		_, werr := file.Write(data)
+		if werr == nil {
+			werr = file.Sync()
+		}
+		cerr = file.Close()
+		if werr == nil {
+			werr = cerr
+		}
+		if werr != nil {
+			_ = os.Remove(target)
+			cleanup()
+			return werr
+		}
+	}
+	cleanup()
+	return nil
 }
 
 // reportUndo withdraws a published report that nothing else has changed.
@@ -483,6 +584,10 @@ func (a *App) reportUndo(root, path string) error {
 	if !strings.EqualFold(filepath.Dir(receipt.Path), dir) {
 		return errors.New("that file was not published by this workspace")
 	}
+	// The output folder and its parents must still be real folders.
+	if err = reportSafeParent(root, dir); err != nil || reportIsLink(dir) {
+		return errors.New("the report folder is not available")
+	}
 	info, err := os.Lstat(receipt.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		_, _ = a.db.Exec("DELETE FROM report_receipts WHERE id=?", receipt.ID)
@@ -491,14 +596,17 @@ func (a *App) reportUndo(root, path string) error {
 	if err != nil {
 		return err
 	}
-	if info.Mode()&os.ModeSymlink != 0 {
+	if reportIsLink(receipt.Path) {
 		return errors.New("the published file was replaced by a link, it was not withdrawn")
 	}
+	if !info.Mode().IsRegular() {
+		return errors.New("the published file is not a regular file, it was not withdrawn")
+	}
+	digest := sha256.New()
 	file, err := os.Open(receipt.Path)
 	if err != nil {
 		return err
 	}
-	digest := sha256.New()
 	if _, err = io.Copy(digest, io.LimitReader(file, reportMaxBytes+1)); err != nil {
 		_ = file.Close()
 		return err
@@ -506,8 +614,7 @@ func (a *App) reportUndo(root, path string) error {
 	if err = file.Close(); err != nil {
 		return err
 	}
-	sum := digest.Sum(nil)
-	if hex.EncodeToString(sum) != receipt.Hash {
+	if hex.EncodeToString(digest.Sum(nil)) != receipt.Hash {
 		return errors.New("the file changed after it was published, it was not withdrawn")
 	}
 	if err = os.Remove(receipt.Path); err != nil {
@@ -535,14 +642,12 @@ func (a *App) reportsHTTP(w http.ResponseWriter, r *http.Request, action string)
 		if err != nil {
 			return err
 		}
-		files, fingerprint, err := a.reportScan(root)
+		files, digest, err := a.reportScan(root)
 		if err != nil {
 			return err
 		}
-		snap := reportSnapshot{ID: uuid.NewString(), Workspace: root, Fingerprint: fingerprint, Created: time.Now().UTC()}
-		if err = a.saveReportSnapshot(snap); err != nil {
-			return err
-		}
+		snap := reportSnapshot{ID: uuid.NewString(), Workspace: root, Digest: digest, Created: time.Now().UTC()}
+		a.storeReportSnapshot(snap)
 		respond(w, object{"snapshot": snap.ID, "files": files}, nil)
 		return nil
 	case "save":
