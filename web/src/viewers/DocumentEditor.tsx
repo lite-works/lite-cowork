@@ -87,6 +87,7 @@ export function DocumentEditor({
   onSaved,
   onInPlaceSaved,
   onDirtyChange,
+  documentId,
 }: {
   draft?: boolean;
   saveAs?: (content: Uint8Array) => Promise<void>;
@@ -99,6 +100,7 @@ export function DocumentEditor({
   onSaved: (path: string, useWorkspaceFile: boolean) => void;
   onInPlaceSaved: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  documentId?: string;
 }) {
   const t = useEditorText();
   const [editing, setEditing] = useState(draft);
@@ -237,9 +239,9 @@ export function DocumentEditor({
 
   const editorContent = () => {
     const update = (next: EditorValue) => setValue(next);
-    if (textKind(kind)) return <WritingEditor value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
+    if (textKind(kind)) return <WritingEditor documentId={documentId} value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
     if (kind === 'pdf') return <PdfEditor bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
-    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} onChange={bytes => update(bytes)}/>;
+    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} onChange={bytes => update(bytes)} documentId={documentId}/>;
   };
 
   return <div className={`document-editor${saving ? ' is-saving' : ''}`}>

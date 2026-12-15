@@ -129,6 +129,15 @@ try {
     if ([IO.Path]::GetFullPath([string]$report.data).TrimEnd('\') -ne [IO.Path]::GetFullPath($data).TrimEnd('\') -or $report.key -ne $false) {
         throw 'Doctor did not use isolated session data or report the expected empty credential state.'
     }
+    foreach ($field in 'configured','persisted','session') {
+        if ($report.PSObject.Properties.Name -notcontains $field -or $report.$field -ne $false) {
+            throw "Doctor did not report the expected provider state for '$field'."
+        }
+    }
+    if ($report.PSObject.Properties.Name -notcontains 'legacyKey' -or $report.legacyKey -ne $false) {
+        throw 'Doctor did not report the expected legacy key state.'
+    }
+    if (-not [string]$report.model) { throw 'Doctor did not report a model.' }
     Write-Output "PASS: installed files match staged build, shortcut targets isolated launcher, and doctor used $data."
     Write-Output "Retained for installed tests. When finished, run: pwsh -NoProfile -File `"$($MyInvocation.MyCommand.Path)`" -SessionDir `"$session`" -Cleanup"
 } finally {

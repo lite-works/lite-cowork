@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +19,6 @@ import (
 
 	"lile/internal/pairing"
 	"lile/internal/sandbox"
-	"lile/internal/vault"
 	"lile/internal/workspace"
 	"lile/skills"
 )
@@ -119,12 +117,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
-		ready, docker := false, false
+		docker := false
 		if q.Get("diagnostics") == "1" {
-			_, err = vault.Load(a.dir)
-			ready, docker = err == nil, dockerReady()
+			docker = dockerReady()
 		}
-		respond(w, object{"local": local, "appsAvailable": local && appsLauncher() != "", "ready": ready, "docker": docker, "models": object{"claude": Model, "codex": Model}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
+		// The published configuration never carries the credential.
+		cfg, cfgErr := a.provider.Snapshot()
+		// The engines report the model of the selected destination.
+		model := Model
+		if strings.TrimSpace(cfg.Model) != "" {
+			model = cfg.Model
+		}
+		respond(w, object{"local": local, "appsAvailable": local && appsLauncher() != "", "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
 	case "POST /api/tasks":
 		var t Task
 		if err := decode(&t); err != nil {
@@ -240,25 +244,29 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			p, e := a.add(req.Path)
 			respond(w, p, e)
 		case "POST /api/settings":
-			var req struct {
-				Key, Password string
-				Recovery      json.RawMessage
-			}
+			var req settingsRequest
 			if err := decode(&req); err != nil {
 				return err
 			}
 			a.files.Lock()
 			defer a.files.Unlock()
-			if err := vault.Import(a.dir, req.Key, req.Password, req.Recovery); err != nil {
+			if err := a.saveSettings(req); err != nil {
+				return err
+			}
+			ok()
+		case "DELETE /api/settings":
+			a.files.Lock()
+			defer a.files.Unlock()
+			if err := a.provider.Clear(); err != nil {
 				return err
 			}
 			ok()
 		case "POST /api/check":
-			key, err := vault.Load(a.dir)
+			cfg, err := a.provider.Active()
 			if err != nil {
 				return errors.New("AI service is not configured")
 			}
-			if err = check(key); err != nil {
+			if err = checkProvider(cfg); err != nil {
 				return err
 			}
 			ok()
@@ -343,23 +351,6 @@ func (a *App) stream(w http.ResponseWriter, r *http.Request, id string) error {
 		case <-tick.C:
 		}
 	}
-}
-func check(key string) error {
-	b, _ := json.Marshal(object{"model": Model, "messages": []object{{"role": "user", "content": "Hello! How are you today?"}}, "max_tokens": 64})
-	req, _ := http.NewRequest("POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(b))
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	c := http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := c.Do(req)
-	if err != nil {
-		return errors.New("AI service connection failed")
-	}
-	defer resp.Body.Close()
-	var body struct{ Choices []json.RawMessage }
-	if resp.StatusCode != 200 || json.NewDecoder(resp.Body).Decode(&body) != nil || len(body.Choices) == 0 {
-		return fmt.Errorf("AI service check failed (HTTP %d)", resp.StatusCode)
-	}
-	return nil
 }
 
 var dockerStatus struct {

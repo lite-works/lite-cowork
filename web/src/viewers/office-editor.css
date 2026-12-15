@@ -247,3 +247,48 @@
   .office-sheet-grid th, .office-sheet-grid td { width: 96px; min-width: 96px; }
   .office-sheet-tabs button { min-width: 55px; padding: 0 8px; }
 }
+
+/* Suggestion assist */
+.office-text-run .selection-assist { grid-column: 2; }
+.office-cell-suggest { border-bottom: 1px solid var(--line); }
+.office-formula-explain { border-bottom: 1px solid var(--line); }
+
+.office-sheet-search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+}
+.office-sheet-search input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 28px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--text);
+  font: 10px var(--mono);
+}
+.office-sheet-search span { min-width: 48px; color: var(--muted); font-size: 9px; text-align: center; }
+.office-sheet-search button {
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 9px;
+}
+.office-sheet-search button:disabled { opacity: .45; }
+.office-sheet-status button {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 3px 6px;
+  background: var(--paper);
+  color: var(--muted);
+  font: inherit;
+}
+.office-sheet-status button:disabled { opacity: .45; }

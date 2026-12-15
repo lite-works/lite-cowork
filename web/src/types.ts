@@ -1,3 +1,5 @@
+import type { ProviderConfig } from "./provider";
+
 export type Workspace = { id: string; name: string };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type Change = { path: string; kind: "added" | "modified" | "deleted" };
@@ -24,6 +26,13 @@ export type AppState = {
   workspaces: Workspace[];
   skills: Skill[];
   tasks: Task[];
+  // Saved service settings. The credential is never part of the state.
+  settings?: {
+    config?: Partial<ProviderConfig>;
+    ready?: boolean;
+    legacyKey?: boolean;
+  } & Partial<ProviderConfig>;
+  legacyKey?: boolean;
 };
 export type EventItem = {
   seq: number;

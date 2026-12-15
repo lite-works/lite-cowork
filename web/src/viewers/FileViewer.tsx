@@ -147,11 +147,11 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
       : <div className="viewer-scroll">
         {baselineState === 'error' && <div className="viewer-error" role="status">{t('The original version could not be loaded. Showing the staged file without a diff.', '无法加载原始版本。当前显示暂存文件，不提供差异对比。')}</div>}
         <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div>}>
-          {editableKind ? <DocumentEditor draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
+          {editableKind ? <DocumentEditor documentId={nativeDocument?.documentId} draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
             isCSV ? <div className="file-preview-stack"><CSVViewer content={text}/>{task && <TextViewer content={text} baseline={baseline} path={path}/>}</div>
               : ext === 'pdf' ? <PDFViewer bytes={bytes}/>
               : ext === 'docx' || ext === 'pptx' ? <OfficeViewer bytes={bytes} kind={ext}/>
-              : ext === 'xlsx' ? <OfficeDocumentEditor kind="xlsx" bytes={bytes} readOnly onChange={() => {}}/>
+              : ext === 'xlsx' ? <OfficeDocumentEditor documentId={nativeDocument?.documentId} kind="xlsx" bytes={bytes} readOnly onChange={() => {}}/>
               : isMarkdown ? <MarkdownViewer content={text} path={path} baseline={baseline} workspace={workspace} task={task}/>
               : isImage ? <ImageViewer bytes={bytes} path={path} kind={ext}/>
               : <TextViewer content={text} baseline={baseline} path={path}/>

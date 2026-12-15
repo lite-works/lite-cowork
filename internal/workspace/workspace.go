@@ -96,6 +96,14 @@ func excludedSegment(s string) bool {
 	case "local.token", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials", "credentials.json", "auth.json", ".git-credentials", ".docker", ".kube", ".gnupg", ".gcloud":
 		return true
 	}
+	// The provider credential file and its atomic-write temporaries live in the
+	// data directory, which a user may select as their workspace root.
+	if lower == "provider.json" {
+		return true
+	}
+	if strings.HasPrefix(lower, ".provider-") {
+		return true
+	}
 	if lower == ".git" || lower == ".svn" || lower == ".hg" || lower == ".bzr" {
 		return true
 	}

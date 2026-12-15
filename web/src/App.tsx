@@ -44,6 +44,15 @@ import {
   X,
 } from "lucide-react";
 import { api } from "./api";
+import { ProviderSettings, type SettingsStatus } from "./ProviderSettings";
+import {
+  defaultProviderConfig,
+  engineForProvider,
+  enginesForProvider,
+  normalizeProviderConfig,
+  submittedConfig,
+  type ProviderConfig,
+} from "./provider";
 import "./start.css";
 import type { AppState, EventItem, Task } from "./types";
 import { standalone, type NativeDocument, type RecentDocument } from "./standalone";
@@ -122,18 +131,11 @@ const copy = {
     settingsTitle: "工作区设置",
     credentials: "AI 服务设置",
     configured: "已配置",
-    askAdmin: "请联系管理员配置 AI 服务。",
+    savedSettings: "设置已保存。",
+    removedKey: "已删除本机保存的密钥。",
     checkConnection: "检查连接",
     checkOk: "连接正常",
     checkFailed: "连接检查失败",
-    importEncrypted: "导入加密凭据",
-    encryptedKey: "加密密钥",
-    recoveryFile: "恢复文件 (.json)",
-    password: "恢复密码（可选）",
-    passwordHint: "留空使用较弱的默认密码；真实密钥请使用唯一密码。",
-    saveKey: "导入密钥",
-    keyImported: "凭据已导入",
-    keyFormat: "格式：sk-bar-v1- 加 64 位小写十六进制字符。",
     appearance: "外观",
     language: "系统语言",
     light: "浅色",
@@ -233,20 +235,11 @@ const copy = {
     settingsTitle: "Workspace settings",
     credentials: "AI service settings",
     configured: "Configured",
-    askAdmin: "Ask your administrator to configure the AI service.",
+    savedSettings: "Settings saved.",
+    removedKey: "The saved key was removed.",
     checkConnection: "Check connection",
     checkOk: "Connection is healthy",
     checkFailed: "Connection check failed",
-    importEncrypted: "Import encrypted credentials",
-    encryptedKey: "Encrypted key",
-    recoveryFile: "Recovery file (.json)",
-    password: "Recovery password (optional)",
-    passwordHint:
-      "Leave blank for the weak default • use a unique password for real keys.",
-    saveKey: "Import key",
-    keyImported: "Credentials imported",
-    keyFormat:
-      "Format: sk-bar-v1- followed by 64 lowercase hexadecimal characters.",
     appearance: "Appearance",
     language: "System Language",
     light: "Light",
@@ -292,6 +285,13 @@ function taskLabel(task: Task) {
     (task.engine === "claude" ? "Claude thread" : "Codex thread")
   );
 }
+// The saved service settings never carry the credential itself.
+const readSettings = (state: AppState | null) => {
+  const settings = state?.settings;
+  const raw = settings?.config ?? settings;
+  const legacy = state?.legacyKey === true || settings?.legacyKey === true;
+  return { config: normalizeProviderConfig(raw), legacyKey: legacy };
+};
 const errorMessages = new Map<string, string>([
   ["Unable to connect", "无法连接。"],
   ["Failed to fetch", "连接失败，请检查网络或本地服务。"],
@@ -338,7 +338,6 @@ function App() {
   const [drawer, setDrawer] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [keyImportOpen, setKeyImportOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -359,18 +358,18 @@ function App() {
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const recoveryInput = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const [encryptedKey, setEncryptedKey] = useState("");
-  const [recovery, setRecovery] = useState<Record<string, unknown> | null>(
+  const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
+    defaultProviderConfig,
+  );
+  const [savedProviderConfig, setSavedProviderConfig] =
+    useState<ProviderConfig | null>(null);
+  const [legacyKey, setLegacyKey] = useState(false);
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsStatus, setSettingsStatus] = useState<SettingsStatus | null>(
     null,
   );
-  const [recoveryName, setRecoveryName] = useState("");
-  const [password, setPassword] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [connectionState, setConnectionState] = useState<
-    "idle" | "checking" | "ok" | "error"
-  >("idle");
+  const [settingsEpoch, setSettingsEpoch] = useState(0);
   const current = state?.tasks.find((t) => t.id === selected);
   const currentEvents = selected ? events[selected] || [] : [];
   const tools = currentEvents.filter((e) => e.type === "tool");
@@ -379,6 +378,13 @@ function App() {
     .map((e) => e.text)
     .join("");
 
+  const syncProviderConfig = useCallback((next: AppState | null) => {
+    if (!next) return;
+    const { config, legacyKey: legacy } = readSettings(next);
+    setSavedProviderConfig(config);
+    setProviderConfig((old) => ({ ...old, ...config }));
+    setLegacyKey(legacy);
+  }, []);
   const loadState = useCallback(async (diagnostics = false) => {
     try {
       const next = await api.state(diagnostics);
@@ -389,9 +395,11 @@ function App() {
           ? old
           : next.workspaces[0]?.id || "",
       );
+      return next;
     } catch (e) {
       setAuthError(e instanceof Error ? e.message : "Unable to connect");
       setState(null);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -460,15 +468,26 @@ function App() {
           `${location.pathname}${location.search}`,
         );
       }
-      await loadState();
+      const next = await loadState();
+      syncProviderConfig(next);
     };
     void bootstrap();
-  }, [loadState]);
+  }, [loadState, syncProviderConfig]);
+  const running = state?.tasks.some(task => task.status === "queued" || task.status === "running");
   useEffect(() => {
     if (!state) return;
-    const id = window.setInterval(() => void loadState(showAIComposer || modal === "settings"), 5000);
-    return () => clearInterval(id);
-  }, [state, loadState, showAIComposer, modal]);
+    const refresh = () => {
+      if (!document.hidden) void loadState(showAIComposer || modal === "settings");
+    };
+    // The selected task has an event stream. Poll only while work is active,
+    // to catch background tasks and missed terminal events.
+    const id = running ? window.setInterval(refresh, 5000) : undefined;
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [Boolean(state), running, loadState, showAIComposer, modal]);
   useEffect(() => {
     if (!state?.local) return;
     let active = true;
@@ -546,13 +565,22 @@ function App() {
   useEffect(() => {
     localStorage.setItem("lile-engine", engine);
   }, [engine]);
+  // The saved service decides which agent can run.
+  const allowedEngines = enginesForProvider(providerConfig.provider);
+  const allowedEngineKey = allowedEngines.join(",");
+  useEffect(() => {
+    setEngine((current) =>
+      allowedEngines.includes(current) ? current : allowedEngines[0],
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowedEngineKey]);
   const submit = async () => {
     if (!prompt.trim() || !workspace || busy) return;
     if (!state?.ready) {
       try {
         const diagnostic = await api.state(true);
         setState(diagnostic);
-        if (!diagnostic.ready) { void openSettings(); setKeyImportOpen(true); return; }
+        if (!diagnostic.ready) { void openSettings(); return; }
       } catch { void openSettings(); return; }
     }
     setBusy(true);
@@ -627,20 +655,97 @@ function App() {
       );
     });
   };
-  const checkConnection = async () => {
-    setConnectionState("checking");
+  const connectionMessage = (message: string) => {
+    const zh = lang === "zh";
+    return /401|403/.test(message)
+      ? zh
+        ? "凭据无效。请更换 API 密钥。"
+        : "Credential invalid. Replace the API key."
+      : /402/.test(message)
+        ? zh
+          ? "余额不足。"
+          : "Insufficient credits."
+        : /429|HTTP 5/.test(message)
+          ? zh
+            ? "服务暂时不可用，请稍后重试。"
+            : "Temporarily unavailable. Try again later."
+          : /connection failed|failed to fetch/i.test(message)
+            ? zh
+              ? "离线。请检查网络连接。"
+              : "Offline. Check your connection."
+            : c.checkFailed;
+  };
+  const saveProviderSettings = async (key: string) => {
+    setSettingsBusy(true);
+    setSettingsStatus(null);
     try {
-      await api.check();
-      setConnectionState("ok");
-      await loadState();
+      await api.settings({
+        ...submittedConfig(providerConfig),
+        ...(key ? { key } : {}),
+      });
+      setSettingsEpoch((value) => value + 1);
+      setSettingsStatus({ tone: "ok", text: c.savedSettings });
+      const next = await loadState(true);
+      syncProviderConfig(next);
     } catch (e) {
-      setConnectionState("error");
-      setError(e instanceof Error ? e.message : c.checkFailed);
+      setSettingsStatus({
+        tone: "error",
+        text: localizeError(e instanceof Error ? e.message : c.checkFailed),
+      });
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+  const testProviderSettings = async (key: string) => {
+    setSettingsBusy(true);
+    setSettingsStatus(null);
+    try {
+      // The connection check runs against the saved settings, so save first.
+      await api.settings({
+        ...submittedConfig(providerConfig),
+        ...(key ? { key } : {}),
+      });
+      await api.check();
+      setSettingsEpoch((value) => value + 1);
+      setSettingsStatus({ tone: "ok", text: c.checkOk });
+      const next = await loadState(true);
+      syncProviderConfig(next);
+    } catch (e) {
+      setSettingsStatus({
+        tone: "error",
+        text: connectionMessage(e instanceof Error ? e.message : ""),
+      });
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+  const clearProviderSettings = async () => {
+    setSettingsBusy(true);
+    setSettingsStatus(null);
+    try {
+      await api.clearKey();
+      setSettingsEpoch((value) => value + 1);
+      setSettingsStatus({ tone: "info", text: c.removedKey });
+      const next = await loadState(true);
+      syncProviderConfig(next);
+    } catch (e) {
+      setSettingsStatus({
+        tone: "error",
+        text: localizeError(e instanceof Error ? e.message : c.checkFailed),
+      });
+    } finally {
+      setSettingsBusy(false);
     }
   };
   const openSettings = async () => {
     setModal("settings");
-    try { await loadState(true); } catch { /* Keep the local settings shell available. */ }
+    setSettingsStatus(null);
+    try {
+      const next = await loadState(true);
+      syncProviderConfig(next);
+    } catch {
+      /* Keep the local settings shell available. */
+    }
   };
   const revealAI = async () => {
     const next = !showAIComposer;
@@ -659,54 +764,6 @@ function App() {
       setError(e instanceof Error ? e.message : c.checkFailed);
     } finally {
       setAccessSaving(false);
-    }
-  };
-  const importEncryptedKey = async () => {
-    if (!/^sk-bar-v1-[0-9a-f]{64}$/.test(encryptedKey)) {
-      setError(c.keyFormat);
-      return;
-    }
-    if (!recovery) {
-      setError(
-        lang === "zh"
-          ? "请选择恢复 JSON 文件。"
-          : "Choose a recovery JSON file.",
-      );
-      return;
-    }
-    setImporting(true);
-    try {
-      await api.settings({ key: encryptedKey, recovery, password });
-      setEncryptedKey("");
-      setRecovery(null);
-      setRecoveryName("");
-      setPassword("");
-      setKeyImportOpen(false);
-      if (recoveryInput.current) recoveryInput.current.value = "";
-      await loadState();
-      setError(c.keyImported);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not import credentials");
-    } finally {
-      setImporting(false);
-    }
-  };
-  const readRecovery = async (picked?: File) => {
-    if (!picked) return;
-    try {
-      const data: unknown = JSON.parse(await picked.text());
-      if (!data || typeof data !== "object" || Array.isArray(data))
-        throw new Error(
-          lang === "zh"
-            ? "恢复文件必须是 JSON 对象。"
-            : "Recovery file must contain a JSON object.",
-        );
-      setRecovery(data as Record<string, unknown>);
-      setRecoveryName(picked.name);
-    } catch (e) {
-      setRecovery(null);
-      setRecoveryName("");
-      setError(e instanceof Error ? e.message : "Invalid recovery JSON");
     }
   };
   const showFile = (path: string, staged = false) => {
@@ -768,7 +825,13 @@ function App() {
     setActivePanel("workspace");
     setSelected(task.id);
     setWorkspace(task.workspace);
-    if (task.engine !== "local") setEngine(task.engine);
+    if (task.engine !== "local")
+      setEngine(
+        engineForProvider(
+          providerConfig.provider,
+          task.engine === "codex" ? "codex" : "claude",
+        ),
+      );
     setFile("");
     setWorkspaceFile(false);
     setDrawer(false);
@@ -1054,7 +1117,7 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(current.engine === "codex" ? "codex" : "claude"); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
@@ -1491,8 +1554,8 @@ function App() {
           <div className="settings-group">
             <div className="settings-label"><span>{lang === "zh" ? "代理引擎" : "Agent engine"}</span></div>
             <div className="segmented" role="group" aria-label={lang === "zh" ? "代理引擎" : "Agent engine"}>
-              <button data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>
-              <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>
+              {allowedEngines.includes("claude") && <button data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>}
+              {allowedEngines.includes("codex") && <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>}
             </div>
           </div>
           <div className="settings-group settings-tools">
@@ -1526,92 +1589,25 @@ function App() {
               {c[`${accessMode}Description`]}
             </p>
           </div>
-          <div className="settings-group">
-            <div className="settings-label">
-              <span>{c.credentials}</span>
-
-            </div>
-            <div className="credential-status">
-              <span
-                className={`credential-dot ${state.ready ? "configured" : ""}`}
-              />
-              <b>{state.ready ? c.configured : c.askAdmin}</b>
-            </div>
-            <button
-              className="secondary-button connection-check"
-              disabled={connectionState === "checking"}
-              onClick={checkConnection}
-            >
-              {connectionState === "checking" ? (
-                <LoaderCircle className="spin" size={14} />
-              ) : (
-                <Activity size={14} />
-              )}
-              {connectionState === "ok" ? c.checkOk : c.checkConnection}
-            </button>
+          <div className="settings-group provider-settings-group">
+            <ProviderSettings
+              key={settingsEpoch}
+              lang={lang}
+              config={providerConfig}
+              savedConfig={savedProviderConfig}
+              legacyKey={legacyKey}
+              ready={state.settings?.ready ?? state.ready}
+              busy={settingsBusy}
+              status={settingsStatus}
+              onConfig={(next) => {
+                setProviderConfig(next);
+                setSettingsStatus(null);
+              }}
+              onSave={saveProviderSettings}
+              onTest={testProviderSettings}
+              onClear={clearProviderSettings}
+            />
           </div>
-          <details
-            className="key-import"
-            open={keyImportOpen}
-            onToggle={(e) => setKeyImportOpen(e.currentTarget.open)}
-          >
-            <summary>
-              <span>{c.importEncrypted}</span>
-              <ChevronDown size={14} />
-            </summary>
-            <div className="key-import-body">
-              <label>
-                {c.encryptedKey}
-                <input
-                  className="settings-input"
-                  spellCheck={false}
-                  autoComplete="off"
-                  value={encryptedKey}
-                  onChange={(e) => setEncryptedKey(e.target.value)}
-                  placeholder="sk-bar-v1-…"
-                />
-              </label>
-              <small>{c.keyFormat}</small>
-              <label>
-                {c.recoveryFile}
-                <input
-                  ref={recoveryInput}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={(e) => void readRecovery(e.target.files?.[0])}
-                />
-                {recoveryName && (
-                  <span className="recovery-name">
-                    <Check size={12} />
-                    {recoveryName}
-                  </span>
-                )}
-              </label>
-              <label>
-                {c.password}
-                <input
-                  className="settings-input"
-                  type="password"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </label>
-              <small>{c.passwordHint}</small>
-              <button
-                className="secondary-button import-key-button"
-                disabled={importing}
-                onClick={importEncryptedKey}
-              >
-                {importing ? (
-                  <LoaderCircle className="spin" size={14} />
-                ) : (
-                  <ShieldCheck size={14} />
-                )}
-                {c.saveKey}
-              </button>
-            </div>
-          </details>
           <div className="settings-footer">
             <ShieldCheck size={15} />
             {c.localOnly}

@@ -21,6 +21,47 @@ func TestAllowedRejectsUnsafeAndExcludedPaths(t *testing.T) {
 	}
 }
 
+func TestSnapshotExcludesProviderCredentialFiles(t *testing.T) {
+	// A user may select the whole application data folder as the workspace,
+	// which holds the provider credential file and its write temporary.
+	root := t.TempDir()
+	put(t, root, "provider.json", `{"config":{"provider":"openai"},"key":"secret"}`)
+	put(t, root, ".provider-123456.tmp", `{"key":"secret"}`)
+	put(t, root, "nested/Provider.JSON", "case")
+	put(t, root, "notes.md", "hello")
+
+	for _, p := range []string{"provider.json", ".provider-123456.tmp", "nested/Provider.JSON", "NESTED/PROVIDER.JSON", "notes/.Provider-9.tmp"} {
+		if Allowed(p) {
+			t.Errorf("Allowed(%q) = true", p)
+		}
+	}
+
+	base := filepath.Join(t.TempDir(), "base")
+	if err := Snapshot(root, base); err != nil {
+		t.Fatal(err)
+	}
+	paths, err := List(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"notes.md"}
+	if !reflect.DeepEqual(paths, want) {
+		t.Fatalf("List()=%v, want %v", paths, want)
+	}
+	if _, err := Read(base, "provider.json"); err == nil {
+		t.Fatal("Read exposed the provider credential file")
+	}
+	if _, err := Read(base, ".provider-123456.tmp"); err == nil {
+		t.Fatal("Read exposed the provider credential temporary")
+	}
+	if _, err := os.Stat(filepath.Join(base, "provider.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot kept the provider credential file: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, ".provider-123456.tmp")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("snapshot kept the provider credential temporary: %v", err)
+	}
+}
+
 func TestSnapshotListReadAndAdd(t *testing.T) {
 	root := t.TempDir()
 	put(t, root, "src/main.go", "package main")
