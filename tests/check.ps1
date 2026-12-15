@@ -5,6 +5,18 @@ $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
+    $setup = Get-Content -LiteralPath (Join-Path $root 'installer/lile.iss') -Raw
+    $setupSection = [regex]::Match($setup, '(?ms)^\[Setup\]\s*(.*?)(?=^\[|\z)').Groups[1].Value
+    foreach ($setting in @(
+        'AppId={{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}',
+        'DefaultDirName={localappdata}\Programs\Lite Cowork',
+        'UsePreviousAppDir=yes',
+        'PrivilegesRequired=lowest'
+    )) {
+        if ($setupSection -notmatch ('(?m)^' + [regex]::Escape($setting) + '\s*$')) {
+            throw "Installer setup contract is missing: $setting"
+        }
+    }
     if (-not $SkipWebBuild) {
         Push-Location web
         try {
