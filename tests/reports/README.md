@@ -43,25 +43,21 @@ across 7 figures.
 
 The tests check summary totals, detail inclusion/exclusion, issues, sources
 and row references; no silent row loss; byte-preserved originals; explicit
-save confirmation; same-name collision rejection and save under a fresh name;
-rescan after changed input; safe undo of untouched output; and refusal to undo
-an externally edited output. The workbook is opened with openpyxl and the
-brief with python-docx.
+save confirmation; same-name collision rejection and fresh-name save; rescan
+after changed input; safe undo of untouched output; refusal to undo an
+externally edited output; and template save/reload/re-scan. The workbook is
+opened with openpyxl and the brief with python-docx.
 
-## Current integrated blockers
+## Verified integrated status
 
-A passing test is not inferred from a missing feature. At the first integrated
-run, the app reported concrete failures that this test suite keeps as failing
-checks rather than pending or passing:
+On the integrated local app, `python -B tests/reports/check.py --output-dir
+"$env:TEMP\\lite-abcf-verified"` passes the web build, baseline oracle, real
+API contract and headless UI run. The initial mixed scan contains 11 parseable
+rows; the repeat adds one CSV row and verifies 12 source records and the USD
+total changes from 12.60 to 13.60. The UI run saves and inspects both XLSX and
+DOCX, verifies original hashes, tests name collision, normal undo and external
+edit protection, and reloads a saved template before rescanning. The complete
+`pwsh -NoProfile -File tests/check.ps1` suite also passes.
 
-- A valid openpyxl-produced XLSX is rejected as “contains no readable sheet.”
-  The workbook opens with openpyxl and contains `Ledger`; the browser adapter's
-  workbook relationship parser does not accept the attribute ordering emitted
-  by this valid package.
-- The text PDF fixture is valid and pypdf extracts its expected row, but the
-  browser PDF adapter fails with `No "GlobalWorkerOptions.workerSrc" specified.`
-- The unreadable-file issue appears in the review, but the UI counts its
-  zero-row coverage as read and does not increment the failed-file count.
-
-These checks belong to the integration owner to repair in production code.
-This worktree intentionally changes only files under `tests/reports/`.
+The suite intentionally changes only files under `tests/reports/`; it does
+not modify or release application code.

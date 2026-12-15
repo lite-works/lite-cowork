@@ -70,7 +70,7 @@ def totals_in_workbook(path: Path) -> dict[str, tuple[int, int]]:
     raise AssertionError("Summary sheet has no currency totals table")
 
 
-def verify_workbook(path: Path, qa: QA, prefix: str, expected_usd: int = 1260, expected_included: set[str] | None = None) -> None:
+def verify_workbook(path: Path, qa: QA, prefix: str, expected_usd: int = 1260, expected_included: set[str] | None = None, expected_source_records: int = 11) -> None:
     from openpyxl import load_workbook
 
     expected_included = expected_included or {"001", "002", "004", "101", "201", "301", "401"}
@@ -109,7 +109,7 @@ def verify_workbook(path: Path, qa: QA, prefix: str, expected_usd: int = 1260, e
 
     sources = workbook["Sources"]
     source_records = [row for row in sources.iter_rows(min_row=5, values_only=True) if row and row[0]]
-    qa.expect(f"{prefix}: every parseable source row is retained", len(source_records) == 11, f"{len(source_records)} source records", blocker=True)
+    qa.expect(f"{prefix}: every parseable source row is retained", len(source_records) == expected_source_records, f"{len(source_records)} source records, expected {expected_source_records}", blocker=True)
     source_map: dict[str, set[str]] = {}
     for row in source_records:
         source_map.setdefault(str(row[1]), set()).add(str(row[6]))
@@ -268,6 +268,34 @@ def run(output: Path) -> dict[str, object]:
                 page.get_by_test_id("report-inspect-ledger.csv").click()
                 qa.expect("all original fixture hashes unchanged after scan", file_hashes(workspace) == initial_hashes)
 
+                # Save a named report task, reload the app, then repeat it. The
+                # repeat must call a fresh scan through the UI.
+                template_name = "QA mixed ledger"
+                page.get_by_test_id("report-template-name").fill(template_name)
+                page.get_by_test_id("report-template-instructions").fill("Use the current local files only")
+                page.get_by_test_id("report-template-rules").fill("Keep currencies separate")
+                page.get_by_test_id("report-template-save").click()
+                template_item = page.get_by_test_id("report-template-list").locator("li").filter(has_text=template_name).first
+                template_item.wait_for(state="visible", timeout=10_000)
+                template_testid = template_item.get_attribute("data-testid") or ""
+                template_id = template_testid.removeprefix("report-template-")
+                qa.expect("template saved with stable id", bool(template_id and template_id != template_testid), template_testid)
+                page.screenshot(path=str(output / "report-template-saved.png"), full_page=True)
+
+                page.reload(wait_until="networkidle", timeout=30_000)
+                page.locator(".app-shell").wait_for(state="visible", timeout=20_000)
+                page.get_by_test_id("open-report").click()
+                page.get_by_test_id("report-panel").wait_for(state="visible", timeout=15_000)
+                page.get_by_test_id("report-folder-select").select_option(workspace_id)
+                restored_template = page.get_by_test_id("report-template-list").locator("li").filter(has_text=template_name).first
+                restored_template.wait_for(state="visible", timeout=10_000)
+                page.get_by_test_id(f"report-template-repeat-{template_id}").click()
+                wait_idle(page)
+                template_totals = page.get_by_test_id("report-totals").inner_text()
+                qa.expect("reloaded template triggers a fresh scan", "12.60" in template_totals and "USD" in template_totals, template_totals)
+                qa.expect("template repeat cites current source rows", int(page.get_by_test_id("report-count-cited").inner_text()) == 11)
+                page.screenshot(path=str(output / "report-template-repeat.png"), full_page=True)
+
                 first_workbook = save_from_panel(page, workspace, "xlsx", "qa-first.xlsx", qa)
                 if first_workbook.is_file():
                     verify_workbook(first_workbook, qa, "first workbook")
@@ -333,7 +361,7 @@ def run(output: Path) -> dict[str, object]:
 
                 repeated_workbook = save_from_panel(page, workspace, "xlsx", "qa-repeat.xlsx", qa)
                 if repeated_workbook.is_file():
-                    verify_workbook(repeated_workbook, qa, "changed-input workbook", expected_usd=1360, expected_included={"001", "002", "004", "005", "101", "201", "301", "401"})
+                    verify_workbook(repeated_workbook, qa, "changed-input workbook", expected_usd=1360, expected_included={"001", "002", "004", "005", "101", "201", "301", "401"}, expected_source_records=12)
                     page.get_by_test_id("report-undo-qa-repeat.xlsx").click()
                     page.get_by_test_id("report-output-qa-repeat.xlsx").wait_for(state="detached", timeout=20_000)
                     qa.expect("changed-input output can be undone", not repeated_workbook.exists())
