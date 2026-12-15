@@ -319,7 +319,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
 
   return <section className="pdf-editor" data-testid="pdf-editor" aria-label={t('PDF text annotation', 'PDF 文字标注')}>
     <div className="pdf-editor-toolbar">
-      <div className="pdf-editor-title"><span className="pdf-editor-icon"><PenLine size={15}/></span><div><strong>{t('Add text', '添加文字')}</strong><small>{t('Click the page to place · Save or save a copy', '点击页面放置 · 保存或另存副本')}</small></div></div>
+      <div className="pdf-editor-title"><span className="pdf-editor-icon"><PenLine size={15}/></span><div><strong>{t('Add text overlay', '添加文字叠加层')}</strong><small>{t('Click the page to place · Save or save a copy', '点击页面放置 · 保存或另存副本')}</small></div></div>
       <div className="pdf-editor-pages" aria-label={t('PDF page navigation', 'PDF 页面导航')}>
         <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1 || busy} aria-label={t('Previous page', '上一页')}><ChevronLeft size={16}/></button>
         <label><span className="sr-only">{t('Current page', '当前页')}</span><input aria-label={t('PDF page number', 'PDF 页码')} type="number" min={1} max={Math.max(totalPages, 1)} value={page} disabled={!totalPages || busy} onChange={event => {
