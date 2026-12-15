@@ -109,10 +109,11 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   }, [dirty, onClose, onDirtyChange]);
   const savedInPlace = useCallback(() => {
     setDirty(false);
+    onDirtyChange?.(false);
     setPayload(null);
     setError('');
     setReload(value => value + 1);
-  }, []);
+  }, [onDirtyChange]);
   const savedCopy = useCallback((savedPath: string, useWorkspaceFile: boolean) => {
     setDirty(false);
     onDirtyChange?.(false);
