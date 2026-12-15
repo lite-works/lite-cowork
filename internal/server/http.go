@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"lile/internal/pairing"
+	"lile/internal/provider"
 	"lile/internal/sandbox"
 	"lile/internal/workspace"
 	"lile/skills"
@@ -276,12 +277,32 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			}
 			ok()
 		case "POST /api/check":
+			mode := q.Get("mode")
+			if len(q["mode"]) > 1 || (mode != "" && mode != "key") {
+				respondCheckFailure(w, checkFailure(http.StatusBadRequest, "unsupported", "Unsupported AI service check mode", 0))
+				return nil
+			}
 			cfg, err := a.provider.Active()
 			if err != nil {
+				if mode == "key" {
+					snapshot, _ := a.provider.Snapshot()
+					if snapshot.Provider != "" && snapshot.Provider != provider.ProviderOpenRouter {
+						respondCheckFailure(w, checkFailure(http.StatusBadRequest, "unsupported", "Key verification is only available for native OpenRouter", 0))
+					} else {
+						respondCheckFailure(w, checkFailure(http.StatusBadRequest, "missing_key", "OpenRouter API key is not configured", 0))
+					}
+					return nil
+				}
 				return errors.New("AI service is not configured")
 			}
-			if err = checkProvider(cfg); err != nil {
-				return err
+			if mode == "key" {
+				err = checkOpenRouterKey(cfg)
+			} else {
+				err = checkProvider(cfg)
+			}
+			if err != nil {
+				respondCheckFailure(w, err)
+				return nil
 			}
 			ok()
 		case "POST /api/skills":

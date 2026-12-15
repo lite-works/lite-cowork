@@ -1,5 +1,17 @@
 import type { AppState, Task, Workspace, Skill } from "./types";
 
+export class ApiError extends Error {
+  readonly code?: string;
+  readonly upstreamStatus?: number;
+
+  constructor(message: string, code?: string, upstreamStatus?: number) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.upstreamStatus = upstreamStatus;
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     credentials: "same-origin",
@@ -13,13 +25,23 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`;
+    let code: string | undefined;
+    let upstreamStatus: number | undefined;
     try {
-      const body = await response.json();
-      message = body.error || message;
+      const body = await response.json() as {
+        error?: unknown;
+        code?: unknown;
+        upstreamStatus?: unknown;
+      };
+      if (typeof body.error === "string") message = body.error;
+      if (typeof body.code === "string") code = body.code;
+      if (typeof body.upstreamStatus === "number" && Number.isInteger(body.upstreamStatus)) {
+        upstreamStatus = body.upstreamStatus;
+      }
     } catch {
       /* Keep HTTP message. */
     }
-    throw new Error(message);
+    throw new ApiError(message, code, upstreamStatus);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -115,6 +137,11 @@ export const api = {
   clearKey: () => request<void>("/api/settings", { method: "DELETE" }),
   check: () =>
     request<{ ok: boolean }>("/api/check", { method: "POST", body: "{}" }),
+  verifyOpenRouterKey: () =>
+    request<{ ok: boolean }>("/api/check?mode=key", {
+      method: "POST",
+      body: "{}",
+    }),
   openBrowser: (url: string) =>
     request<{ ok: boolean }>("/api/browser", {
       method: "POST",

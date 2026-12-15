@@ -7,7 +7,10 @@ is ever contacted.
 """
 from __future__ import annotations
 
+import json
+import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -45,18 +48,74 @@ class Host:
         self.process = None
         self.base = ""
         self.port = 0
+        self.stop_mode = "not_started"
+        self.stop_history = []
 
     def start(self) -> str:
         self.port = reserve_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self.process = start_host(self.exe, self.data, self.port, self.log, self.home)
         wait_ready(self.base, self.process, self.data)
+        self.stop_mode = "running"
         return self.base
 
     def stop(self) -> None:
-        if self.process is not None:
-            stop_host(self.process)
+        process = self.process
+        if process is None:
+            return
+        if process.poll() is not None:
+            self.stop_mode = "already_exited"
+            self.stop_history.append({"mode": self.stop_mode, "process_exit_code": process.returncode})
             self.process = None
+            return
+        env = os.environ.copy()
+        env["LILE_DATA_DIR"] = str(self.data)
+        env["LILE_PORT"] = str(self.port)
+        for name in ("OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+            env.pop(name, None)
+        result = None
+        try:
+            result = subprocess.run(
+                [str(self.exe), "stop", "--port", str(self.port)],
+                cwd=self.exe.parent,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                check=False,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"CLI stop returned {result.returncode}: {result.stdout.strip()}")
+            acknowledgment = json.loads(result.stdout)
+            if not isinstance(acknowledgment, dict) or acknowledgment.get("ok") is not True:
+                raise RuntimeError(f"CLI stop did not acknowledge shutdown: {result.stdout.strip()}")
+            process.wait(timeout=10)
+            if process.poll() is None:
+                raise RuntimeError("host process remained alive after CLI stop")
+            if process.returncode != 0:
+                raise RuntimeError(f"host exited with code {process.returncode} after CLI stop")
+        except Exception as error:
+            self.stop_mode = "forced_after_graceful_failure"
+            failure = {"mode": self.stop_mode, "error": str(error)}
+            if result is not None:
+                failure["cli_returncode"] = result.returncode
+            self.stop_history.append(failure)
+            if process.poll() is None:
+                stop_host(process)
+            failure["process_exit_code"] = process.returncode
+            self.process = None
+            raise RuntimeError(f"graceful host shutdown failed: {error}") from error
+        self.stop_mode = "graceful"
+        self.stop_history.append({
+            "mode": self.stop_mode,
+            "cli_returncode": result.returncode,
+            "process_exit_code": process.returncode,
+            "acknowledged": True,
+        })
+        self.process = None
 
     def restart(self) -> str:
         self.stop()

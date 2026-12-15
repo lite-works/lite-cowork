@@ -27,15 +27,17 @@ import type { Lang } from "./viewers/language";
 
 const copy = {
   zh: {
-    service: "AI 服务",
+    service: "服务提供商",
     openrouter: "OpenRouter",
     openai: "OpenAI",
     anthropic: "Anthropic",
     model: "模型",
     modelHint:
-      "留空或使用 @preset/auto 时需要已配置的工作区预设，也可直接填写具体模型。",
+      "@preset/auto 使用工作区预设；openrouter/auto 使用 OpenRouter 公共自动路由。",
     missingPreset:
-      "@preset/auto 需要工作区预设：请在工作区选择预设，或在此填写具体模型。",
+      "@preset/auto 需要工作区预设。请在工作区选择预设，或明确选择 openrouter/auto。",
+    workspacePreset: "工作区预设 · @preset/auto",
+    openRouterAuto: "OpenRouter 自动路由 · openrouter/auto",
     modelRequired: "请填写要使用的模型。",
     baseUrl: "接口地址",
     baseUrlHint: "填写服务接口地址，OpenAI 与 Anthropic 必填。",
@@ -72,8 +74,10 @@ const copy = {
     save: "保存设置",
     saving: "保存中…",
     test: "检查连接",
+    verifyKey: "验证 API 密钥",
+    testModel: "测试模型（可能产生费用）",
     testing: "检查中…",
-    testHint: "连接检查会先保存当前设置，再测试已保存的设置。",
+    testHint: "检查前会先保存设置。密钥验证不会调用模型；模型测试可能产生费用。",
     remove: "删除已保存的密钥",
     removing: "删除中…",
     removeConfirm: "删除本机保存的密钥和服务设置？",
@@ -82,6 +86,7 @@ const copy = {
     saved: "设置已保存。",
     notConfigured: "尚未配置",
     configured: "已配置",
+    configuredHint: "已配置不代表已验证。",
     keyStored: "本机已保存密钥。",
     keySessionOnly: "密钥仅在本次会话中有效。",
     noAuthKey: "此服务不使用密钥。",
@@ -91,15 +96,17 @@ const copy = {
     codexOnly: "当前服务仅支持 Codex。",
   },
   en: {
-    service: "AI service",
+    service: "Provider",
     openrouter: "OpenRouter",
     openai: "OpenAI",
     anthropic: "Anthropic",
     model: "Model",
     modelHint:
-      "Leaving it blank or using @preset/auto needs a configured workspace preset; you can also type a specific model.",
+      "@preset/auto uses a workspace preset; openrouter/auto uses OpenRouter's public automatic routing.",
     missingPreset:
-      "@preset/auto needs a workspace preset: choose a preset in the workspace, or type a specific model here.",
+      "@preset/auto needs a workspace preset. Choose one in the workspace, or explicitly select openrouter/auto.",
+    workspacePreset: "Workspace preset · @preset/auto",
+    openRouterAuto: "OpenRouter automatic routing · openrouter/auto",
     modelRequired: "Enter the model to use.",
     baseUrl: "Base URL",
     baseUrlHint: "Enter the service base URL; required for OpenAI and Anthropic.",
@@ -137,9 +144,11 @@ const copy = {
     save: "Save settings",
     saving: "Saving…",
     test: "Test connection",
+    verifyKey: "Verify API key",
+    testModel: "Test model (may cost)",
     testing: "Testing…",
     testHint:
-      "Testing saves the current settings first, then checks the saved settings.",
+      "Checks save settings first. Key verification does not call a model; model tests may incur usage.",
     remove: "Remove saved key",
     removing: "Removing…",
     removeConfirm:
@@ -149,6 +158,7 @@ const copy = {
     saved: "Settings saved.",
     notConfigured: "Not configured yet",
     configured: "Configured",
+    configuredHint: "Configured does not mean verified.",
     keyStored: "A key is stored on this computer.",
     keySessionOnly: "The key is valid for this session only.",
     noAuthKey: "This service uses no credential.",
@@ -174,6 +184,7 @@ export function ProviderSettings({
   status,
   onConfig,
   onSave,
+  onVerify,
   onTest,
   onClear,
 }: {
@@ -186,6 +197,7 @@ export function ProviderSettings({
   status: SettingsStatus | null;
   onConfig: (next: ProviderConfig) => void;
   onSave: (key: string) => Promise<void>;
+  onVerify: (key: string) => Promise<void>;
   onTest: (key: string) => Promise<void>;
   onClear: () => Promise<void>;
 }) {
@@ -308,10 +320,11 @@ export function ProviderSettings({
 
   return (
     <div className="provider-settings" data-testid="provider-settings">
-      <div className="settings-label">
-        <span>{c.service}</span>
-        {busy && <small>{c.saving}</small>}
-      </div>
+      {busy && (
+        <small className="provider-saving" role="status">
+          {c.saving}
+        </small>
+      )}
       <div className="credential-status">
         <span className={`credential-dot ${ready ? "configured" : ""}`} />
         <b>{ready ? c.configured : c.notConfigured}</b>
@@ -325,10 +338,13 @@ export function ProviderSettings({
                 : c.keySessionOnly}
         </small>
       </div>
+      <small className="provider-note configured-hint">{c.configuredHint}</small>
 
       <div className="provider-field">
-        <span className="provider-field-label">{c.service}</span>
-        <div className="segmented" role="group" aria-label={c.service}>
+        <span className="provider-field-label" id="provider-service-label">
+          {c.service}
+        </span>
+        <div className="segmented" role="group" aria-labelledby="provider-service-label">
           {providerIds.map((id) => (
             <button
               key={id}
@@ -372,6 +388,28 @@ export function ProviderSettings({
               : c.missingPreset
             : c.modelRequired}
         </small>
+        {fixed && (
+          <div className="provider-model-options" role="group" aria-label={c.model}>
+            <button
+              type="button"
+              data-testid="model-preset"
+              aria-pressed={config.model.trim() === "@preset/auto"}
+              className={config.model.trim() === "@preset/auto" ? "selected" : ""}
+              onClick={() => onConfig({ ...config, model: "@preset/auto" })}
+            >
+              {c.workspacePreset}
+            </button>
+            <button
+              type="button"
+              data-testid="model-openrouter-auto"
+              aria-pressed={config.model.trim() === "openrouter/auto"}
+              className={config.model.trim() === "openrouter/auto" ? "selected" : ""}
+              onClick={() => onConfig({ ...config, model: "openrouter/auto" })}
+            >
+              {c.openRouterAuto}
+            </button>
+          </div>
+        )}
       </div>
 
       {!fixed && (
@@ -566,23 +604,44 @@ export function ProviderSettings({
           {busy ? <LoaderCircle size={14} className="spin" /> : <Save size={14} />}
           {c.save}
         </button>
+        {fixed ? (
+          <>
+            <button
+              type="button"
+              className="secondary-button connection-check"
+              data-testid="check-connection"
+              disabled={busy || problems.length > 0}
+              onClick={() => void onVerify(key.trim())}
+            >
+              {busy ? <LoaderCircle size={14} className="spin" /> : <ShieldAlert size={14} />}
+              {c.verifyKey}
+            </button>
+            <button
+              type="button"
+              className="secondary-button model-check"
+              data-testid="test-model"
+              disabled={busy || problems.length > 0}
+              onClick={() => void onTest(key.trim())}
+            >
+              {busy ? <LoaderCircle size={14} className="spin" /> : <Activity size={14} />}
+              {c.testModel}
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="secondary-button connection-check"
+            data-testid="check-connection"
+            disabled={busy || problems.length > 0}
+            onClick={() => void onTest(key.trim())}
+          >
+            {busy ? <LoaderCircle size={14} className="spin" /> : <Activity size={14} />}
+            {c.testModel}
+          </button>
+        )}
         <button
           type="button"
-          className="secondary-button connection-check"
-          data-testid="check-connection"
-          disabled={busy || problems.length > 0}
-          onClick={() => void onTest(key.trim())}
-        >
-          {busy ? (
-            <LoaderCircle size={14} className="spin" />
-          ) : (
-            <Activity size={14} />
-          )}
-          {c.test}
-        </button>
-        <button
-          type="button"
-          className="secondary-button"
+          className="secondary-button provider-remove"
           data-testid="clear-key"
           disabled={busy}
           onClick={() => setConfirmRemove(true)}

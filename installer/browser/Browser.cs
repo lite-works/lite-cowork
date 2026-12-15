@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -34,6 +35,9 @@ namespace LileBrowser
 
     internal sealed class MainForm : Form
     {
+        private const int WmDpiChanged = 0x02E0;
+        private const int LogicalWindowIconSize = 24;
+        private const string DefaultBrowserAddress = "https://lite-works.github.io/";
         private readonly string appAddress;
         private readonly string initialAddress;
         private readonly Uri appOrigin;
@@ -51,7 +55,11 @@ namespace LileBrowser
         private readonly Button newTab = new Button();
         private readonly Button closeTab = new Button();
         private readonly Label status = new Label();
+        private readonly FlowLayoutPanel toolbar = new FlowLayoutPanel();
+        private readonly ToolTip browserHints = new ToolTip();
         private readonly List<BrowserTab> views = new List<BrowserTab>();
+        private readonly Dictionary<int, System.Drawing.Icon> dpiIcons = new Dictionary<int, System.Drawing.Icon>();
+        private readonly List<Stream> dpiIconStreams = new List<Stream>();
         private CoreWebView2Environment appEnvironment;
         private CoreWebView2Environment externalEnvironment;
         private bool settingAddress;
@@ -66,9 +74,12 @@ namespace LileBrowser
 
         public MainForm(bool isApp, string initialAddress, bool allowLoopbackForTest = false)
         {
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new System.Drawing.SizeF(96f, 96f);
+            KeyPreview = true;
             appMode = isApp;
             chineseUi = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
-            Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            Icon = GetDpiIcon(96);
             allowLoopbackForSmoke = allowLoopbackForTest;
             this.initialAddress = initialAddress;
             appAddress = isApp ? initialAddress : "";
@@ -91,15 +102,27 @@ namespace LileBrowser
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new System.Drawing.Size(640, 420);
 
-            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, Padding = new Padding(5, 4, 5, 2), WrapContents = false };
+            toolbar.Dock = DockStyle.Top;
+            toolbar.Height = 38;
+            toolbar.Padding = new Padding(5, 4, 5, 2);
+            toolbar.WrapContents = false;
             back.Text = "←"; back.Width = 38; back.Enabled = false; back.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.GoBack(); };
             forward.Text = "→"; forward.Width = 38; forward.Enabled = false; forward.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.GoForward(); };
             reload.Text = "↻"; reload.Width = 38; reload.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.Reload(); };
             address.Width = 690; address.Anchor = AnchorStyles.Left | AnchorStyles.Right; address.KeyDown += AddressKeyDown;
             go.Text = "Go"; go.Width = 44; go.Click += delegate { NavigateAddress(); };
-            newTab.Text = "+"; newTab.Width = 34; newTab.Click += delegate { OpenExternalTab("https://www.example.com/"); };
+            newTab.Text = "+"; newTab.Width = 34; newTab.Click += delegate { OpenExternalTab(DefaultBrowserAddress); };
             closeTab.Text = "×"; closeTab.Width = 34; closeTab.Click += delegate { CloseCurrentTab(); };
+            back.AccessibleName = "Back"; browserHints.SetToolTip(back, "Back (Alt+Left)");
+            forward.AccessibleName = "Forward"; browserHints.SetToolTip(forward, "Forward (Alt+Right)");
+            reload.AccessibleName = "Reload"; browserHints.SetToolTip(reload, "Reload (Ctrl+R)");
+            address.AccessibleName = "Web address"; browserHints.SetToolTip(address, "Web address (Ctrl+L)");
+            go.AccessibleName = "Go"; browserHints.SetToolTip(go, "Go to address (Enter)");
+            newTab.AccessibleName = "New tab"; browserHints.SetToolTip(newTab, "New tab (Ctrl+T)");
+            closeTab.AccessibleName = "Close tab"; browserHints.SetToolTip(closeTab, "Close tab (Ctrl+W)");
             toolbar.Controls.AddRange(new Control[] { back, forward, reload, address, go, newTab, closeTab });
+            toolbar.SizeChanged += delegate { UpdateAddressWidth(); };
+            UpdateAddressWidth();
             tabs.Dock = DockStyle.Fill;
             tabs.SelectedIndexChanged += delegate { UpdateToolbar(); };
             status.Dock = DockStyle.Bottom;
@@ -109,7 +132,98 @@ namespace LileBrowser
             Controls.Add(tabs);
             Controls.Add(status);
             Controls.Add(toolbar);
+            UpdateAddressWidth();
             FormClosing += delegate { foreach (BrowserTab item in views.ToArray()) item.View.Dispose(); };
+            FormClosed += delegate
+            {
+                foreach (System.Drawing.Icon item in dpiIcons.Values) item.Dispose();
+                foreach (Stream item in dpiIconStreams) item.Dispose();
+                browserHints.Dispose();
+            };
+            UpdateWorkspaceChrome(null);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+        private System.Drawing.Icon GetDpiIcon(int dpi)
+        {
+            int iconSize = Math.Max(16, (int)Math.Round(LogicalWindowIconSize * dpi / 96.0));
+            System.Drawing.Icon icon;
+            if (dpiIcons.TryGetValue(iconSize, out icon)) return icon;
+            Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("LileBrowser.lile.ico");
+            if (stream == null) throw new InvalidOperationException("The DPI-aware Lite Cowork icon resource is missing.");
+            try
+            {
+                icon = new System.Drawing.Icon(stream, new System.Drawing.Size(iconSize, iconSize));
+                dpiIcons.Add(iconSize, icon);
+                dpiIconStreams.Add(stream);
+                return icon;
+            }
+            catch
+            {
+                stream.Dispose();
+                throw;
+            }
+        }
+
+        private void RefreshDpiIcon()
+        {
+            if (!IsHandleCreated) return;
+            int dpi = 96;
+            try { dpi = (int)GetDpiForWindow(Handle); }
+            catch (EntryPointNotFoundException) { }
+            if (dpi <= 0) dpi = 96;
+            Icon = GetDpiIcon(dpi);
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            RefreshDpiIcon();
+            base.OnShown(e);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            bool dpiChanged = m.Msg == WmDpiChanged;
+            base.WndProc(ref m);
+            if (dpiChanged) RefreshDpiIcon();
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            BrowserTab tab = CurrentView();
+            if (keyData == (Keys.Control | Keys.L))
+            {
+                if (tab != null && tab.Kind == ViewKind.External)
+                {
+                    address.Focus();
+                    address.SelectAll();
+                    return true;
+                }
+                if (appMode)
+                {
+                    OpenExternalTab(DefaultBrowserAddress, true);
+                    return true;
+                }
+            }
+            if (keyData == (Keys.Control | Keys.T))
+            {
+                OpenExternalTab(DefaultBrowserAddress, true);
+                return true;
+            }
+            if (keyData == (Keys.Control | Keys.W))
+            {
+                CloseCurrentTab();
+                return true;
+            }
+            if (tab != null && tab.Kind == ViewKind.External && tab.View.CoreWebView2 != null)
+            {
+                if (keyData == (Keys.Control | Keys.R)) { tab.View.CoreWebView2.Reload(); return true; }
+                if (keyData == (Keys.Alt | Keys.Left)) { if (tab.View.CoreWebView2.CanGoBack) tab.View.CoreWebView2.GoBack(); return true; }
+                if (keyData == (Keys.Alt | Keys.Right)) { if (tab.View.CoreWebView2.CanGoForward) tab.View.CoreWebView2.GoForward(); return true; }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         public async Task StartAsync(string initialAddress)
@@ -263,7 +377,7 @@ namespace LileBrowser
             UpdateToolbar();
         }
 
-        private async void OpenExternalTab(string target)
+        private async void OpenExternalTab(string target, bool focusAddress = false)
         {
             Uri uri;
             if (!TryHttpUri(target, out uri) || IsAppOrigin(uri) || (IsLoopback(uri.Host) && !allowLoopbackForSmoke))
@@ -276,6 +390,7 @@ namespace LileBrowser
                 await EnsureEnvironment(ViewKind.External);
                 BrowserTab tab = AddTab(ViewKind.External, "New tab");
                 await InitializeTab(tab, target);
+                if (focusAddress) { address.Focus(); address.SelectAll(); }
             }
             catch (Exception ex) { ShowStartupError(ex); }
         }
@@ -478,6 +593,7 @@ namespace LileBrowser
         private void UpdateToolbar()
         {
             BrowserTab tab = CurrentView();
+            UpdateWorkspaceChrome(tab);
             if (tab == null || tab.View.CoreWebView2 == null)
             {
                 back.Enabled = forward.Enabled = reload.Enabled = false;
@@ -490,6 +606,34 @@ namespace LileBrowser
             reload.Enabled = true;
             if (tab.Kind == ViewKind.App) address.ReadOnly = true;
             UpdateAddress(tab);
+        }
+
+        private void UpdateWorkspaceChrome(BrowserTab selected)
+        {
+            bool showBrowserChrome = selected != null && selected.Kind == ViewKind.External;
+            toolbar.Visible = showBrowserChrome;
+            status.Visible = showBrowserChrome;
+            bool showTabHeaders = !appMode || views.Any(item => item.Kind == ViewKind.External);
+            if (showTabHeaders)
+            {
+                tabs.Appearance = TabAppearance.Normal;
+                tabs.SizeMode = TabSizeMode.Normal;
+            }
+            else
+            {
+                tabs.Appearance = TabAppearance.FlatButtons;
+                tabs.SizeMode = TabSizeMode.Fixed;
+                tabs.ItemSize = new System.Drawing.Size(1, 1);
+            }
+            if (showBrowserChrome && (status.Text == "Ready" || status.Text == "就绪"))
+                status.Text = chineseUi ? "Ctrl+L 地址 · Ctrl+T 新标签 · Ctrl+W 关闭" : "Ctrl+L address · Ctrl+T new tab · Ctrl+W close";
+        }
+
+        private void UpdateAddressWidth()
+        {
+            int fixedWidth = back.Width + forward.Width + reload.Width + go.Width + newTab.Width + closeTab.Width;
+            int controlMargins = toolbar.Controls.Count * 6;
+            address.Width = Math.Max(160, toolbar.ClientSize.Width - toolbar.Padding.Horizontal - fixedWidth - controlMargins);
         }
 
         private void AddressKeyDown(object sender, KeyEventArgs e)
