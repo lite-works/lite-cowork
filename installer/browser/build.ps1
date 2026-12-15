@@ -45,9 +45,12 @@ foreach ($required in @($core, $winforms, $loader)) {
 }
 
 $source = Join-Path $PSScriptRoot 'Browser.cs'
+$manifest = Join-Path $PSScriptRoot 'app.manifest'
 $exe = Join-Path $output 'lile-browser.exe'
 $icon = Join-Path $PSScriptRoot '..\lile.ico'
-& $compiler /nologo /target:winexe /platform:x64 "/win32icon:$icon" "/out:$exe" "/reference:$core" "/reference:$winforms" $source
+if (-not (Test-Path -LiteralPath $manifest -PathType Leaf)) { throw "Browser DPI manifest is missing: $manifest" }
+if (-not (Test-Path -LiteralPath $icon -PathType Leaf)) { throw "Browser icon is missing: $icon" }
+& $compiler /nologo /target:winexe /platform:x64 "/win32icon:$icon" "/win32manifest:$manifest" "/resource:$icon,LileBrowser.lile.ico" "/out:$exe" "/reference:$core" "/reference:$winforms" $source
 if ($LASTEXITCODE -ne 0) { throw "csc.exe failed with exit code $LASTEXITCODE." }
 Copy-Item -LiteralPath $core -Destination $output -Force
 Copy-Item -LiteralPath $winforms -Destination $output -Force

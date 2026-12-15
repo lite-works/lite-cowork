@@ -30,10 +30,27 @@ make subresource requests to the app origin or loopback hosts. App-owned `blob:`
 URLs are allowed for generated previews and downloads. External downloads and
 permissions are denied.
 
+The local workspace opens without browser toolbar, tab-strip, or status-bar
+clutter. External web tabs retain their navigation and tabs. In the browser,
+`Ctrl+L` focuses the address field, `Ctrl+T` opens a new tab, `Ctrl+W` closes a
+tab, `Ctrl+R` reloads, and `Alt+Left` / `Alt+Right` navigate history. Press
+`Ctrl+L` in the workspace to open a web tab and focus its address field.
+
+The host uses Windows Per-Monitor-V2 DPI awareness and WinForms DPI autoscaling.
+Its window icon selects a frame for the current monitor DPI from the embedded
+ICO; `installer/generate-icon.ps1` regenerates the aligned 36px frame and a
+temporary before/after review sheet from the existing icon.
+
 Run the controlled navigation check after building:
 
 ```powershell
 pwsh -NoProfile -File .\installer\browser\smoke.ps1 -BrowserPath C:\absolute\path\browser\lile-browser.exe
+```
+
+For a noninteractive PE and icon-resource check that does not start the host:
+
+```powershell
+pwsh -NoProfile -File .\tests\browser-host-assets.ps1 -BrowserPath C:\absolute\path\browser\lile-browser.exe
 ```
 
 The smoke check uses local fixture servers and a temporary WebView2 profile
