@@ -380,6 +380,8 @@ function App() {
   const [error, setError] = useState("");
   const [events, setEvents] = useState<Record<string, EventItem[]>>({});
   const [files, setFiles] = useState<string[]>([]);
+  const [workspaceFilesById, setWorkspaceFilesById] = useState<Record<string, string[]>>({});
+  const [workspaceSearch, setWorkspaceSearch] = useState("");
   const [file, setFile] = useState("");
   const [workspaceFile, setWorkspaceFile] = useState(false);
   const [search, setSearch] = useState("");
@@ -390,6 +392,7 @@ function App() {
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const workspaceFilesRequest = useRef<Record<string, number>>({});
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
     defaultProviderConfig,
   );
@@ -438,6 +441,22 @@ function App() {
   const loadRecentFiles = useCallback(async () => {
     try { setRecentFiles((await standalone.recent()).documents.slice(0, 5)); }
     catch { setRecentFiles([]); }
+  }, []);
+  const refreshWorkspaceFiles = useCallback((workspaceId: string) => {
+    const requestId = (workspaceFilesRequest.current[workspaceId] || 0) + 1;
+    workspaceFilesRequest.current[workspaceId] = requestId;
+    void api.files(workspaceId)
+      .then((result) => {
+        if (workspaceFilesRequest.current[workspaceId] !== requestId) return;
+        setWorkspaceFilesById((previous) => ({
+          ...previous,
+          [workspaceId]: result.files || [],
+        }));
+      })
+      .catch(() => {
+        if (workspaceFilesRequest.current[workspaceId] !== requestId) return;
+        setWorkspaceFilesById((previous) => ({ ...previous, [workspaceId]: [] }));
+      });
   }, []);
   useEffect(() => { if (state?.local) void loadRecentFiles(); }, [state?.local, loadRecentFiles]);
   const openNativeFile = async () => {
@@ -553,6 +572,9 @@ function App() {
     };
   }, [workspace, current?.id, current?.status]);
   useEffect(() => {
+    if (explorerOpen && workspace) refreshWorkspaceFiles(workspace);
+  }, [explorerOpen, workspace, refreshWorkspaceFiles]);
+  useEffect(() => {
     if (!selected || !current) return;
     const source = new EventSource(
       `/api/tasks/${encodeURIComponent(selected)}/events`,
@@ -656,10 +678,12 @@ function App() {
   const addFile = async (picked?: File) => {
     if (!picked || !workspace) return;
     try {
-      const result = await api.upload(workspace, picked);
+      const targetWorkspace = workspace;
+      const result = await api.upload(targetWorkspace, picked);
       setFiles((old) =>
         old.includes(result.path) ? old : [...old, result.path],
       );
+      refreshWorkspaceFiles(targetWorkspace);
     } catch (e) {
       setError(e instanceof Error ? e.message : "File could not be added");
     }
@@ -940,8 +964,8 @@ function App() {
   };
   const tasks = state?.tasks || [];
   const drawerQuery = search.trim().toLowerCase();
-  const drawerFiles = files.filter((path) =>
-    path.toLowerCase().includes(drawerQuery),
+  const workspaceDrawerFiles = (workspaceFilesById[workspace] || []).filter((path) =>
+    path.toLowerCase().includes(workspaceSearch.toLowerCase()),
   );
   const drawerChanges = (current?.changes || []).filter((change) =>
     change.path.toLowerCase().includes(drawerQuery),
@@ -1059,10 +1083,10 @@ function App() {
         </button>
         <button className="nav-row" onClick={async () => {
           const added = await addWorkspace();
-          if (added) { setSidebarOpen(false); setDrawer(false); setExplorerOpen(true); }
+          if (added) { setSidebarOpen(false); setDrawer(false); setActivePanel("workspace"); setExplorerOpen(true); }
         }}><Plus size={16}/>{c.addFolder}</button>
         {workspace && <button className="nav-row" data-testid="open-documents"
-          onClick={() => { setSidebarOpen(false); setExplorerOpen(true); }}>
+          onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
         </button>}
         {state.workspaces.length > 0 && <div className="side-label"><span>{c.projects}</span></div>}
@@ -1199,12 +1223,7 @@ function App() {
                     setFiles((old) =>
                       old.includes(path) ? old : [...old, path],
                     );
-                    if (useWorkspaceFile) {
-                      void api
-                        .files(workspace)
-                        .then((result) => setFiles(result.files || []))
-                        .catch(() => {});
-                    }
+                    if (useWorkspaceFile) refreshWorkspaceFiles(workspace);
                   }}
                 />
               </Suspense>
@@ -1482,17 +1501,17 @@ function App() {
           lang={lang}
           title={c.files}
           workspaceName={state.workspaces.find((item) => item.id === workspace)?.name || c.workspace}
-          files={drawerFiles}
-          selectedPath={file}
-          searchQuery={drawerQuery}
+          files={workspaceDrawerFiles}
+          selectedPath={workspaceFile ? file : ""}
+          searchQuery={workspaceSearch}
           searchPlaceholder={c.searchPlaceholder}
           emptyMessage={c.noFiles}
           emptySearchMessage={lang === "zh" ? "没有匹配的文件" : "No matching files"}
           clearSearchLabel={lang === "zh" ? "清除搜索" : "Clear search"}
           uploadLabel={c.attach}
           closeLabel={c.close}
-          onSearchChange={setSearch}
-          onClearSearch={() => setSearch("")}
+          onSearchChange={setWorkspaceSearch}
+          onClearSearch={() => setWorkspaceSearch("")}
           onUpload={() => fileInput.current?.click()}
           onClose={() => setExplorerOpen(false)}
           onSelect={(path) => showFile(path)}
