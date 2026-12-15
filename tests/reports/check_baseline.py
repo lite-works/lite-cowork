@@ -61,12 +61,12 @@ def check_fixtures(fixtures_set: fixtures.FixtureSet) -> list[str]:
     book = load_workbook(fixtures_set.file("xlsx"))
     sheet = book["Ledger"]
     identifier = sheet.cell(row=2, column=1)
-    if identifier.value != "001" or not isinstance(identifier.value, str):
-        failures.append(f"xlsx identifier is {identifier.value!r}, expected the text '001'")
-    if sheet.cell(row=2, column=5).value != fixtures.FORMULA_LIKE_TEXT:
-        failures.append("xlsx lost the formula-like literal description")
-    if sheet.max_row != len(fixtures.CANONICAL_ROWS) + 1:
-        failures.append(f"xlsx holds {sheet.max_row - 1} data rows")
+    if identifier.value != fixtures.FORMAT_ROWS["xlsx"][0] or not isinstance(identifier.value, str):
+        failures.append(f"xlsx identifier is {identifier.value!r}, expected text {fixtures.FORMAT_ROWS['xlsx'][0]!r}")
+    if sheet.cell(row=2, column=5).value != fixtures.FORMULA_LIKE_TEXT or sheet.cell(row=2, column=5).data_type == "f":
+        failures.append("xlsx lost or executed the formula-like literal description")
+    if sheet.max_row != 2:
+        failures.append(f"xlsx holds {sheet.max_row - 1} data rows, expected 1")
 
     from docx import Document
 
@@ -74,19 +74,27 @@ def check_fixtures(fixtures_set: fixtures.FixtureSet) -> list[str]:
     table = document.tables[0]
     if [cell.text for cell in table.rows[0].cells] != list(fixtures.CANONICAL_HEADER):
         failures.append("docx table header does not match")
-    if len(table.rows) - 1 != len(fixtures.CANONICAL_ROWS):
-        failures.append(f"docx table holds {len(table.rows) - 1} data rows")
+    if len(table.rows) - 1 != 1 or table.rows[1].cells[0].text != fixtures.FORMAT_ROWS["docx"][0]:
+        failures.append("docx table does not contain its one expected row")
 
     text = fixtures_set.file("txt").read_text(encoding="utf-8")
     text_lines = [line for line in text.splitlines() if line.strip()]
-    if len(text_lines) - 1 != len(fixtures.CANONICAL_ROWS):
-        failures.append(f"txt holds {len(text_lines) - 1} data lines")
-    if "001" not in text_lines[1]:
-        failures.append("txt lost the identifier column")
+    if len(text_lines) - 1 != 1 or fixtures.FORMAT_ROWS["txt"][0] not in text_lines[1]:
+        failures.append("txt does not contain its one expected row")
 
-    pdf_bytes = fixtures_set.file("pdf").read_bytes()
-    if b"001,1.05" not in pdf_bytes:
-        failures.append("pdf does not hold the drawn id,amount rows")
+    pdf_path = fixtures_set.file("pdf")
+    pdf_bytes = pdf_path.read_bytes()
+    expected_pdf_row = ",".join(fixtures.FORMAT_ROWS["pdf"])
+    if expected_pdf_row.encode("ascii") not in pdf_bytes:
+        failures.append("pdf does not hold the drawn id,amount,kind,currency row")
+    from pypdf import PdfReader
+    extracted_pdf = "\n".join(page.extract_text() or "" for page in PdfReader(pdf_path).pages)
+    if expected_pdf_row not in extracted_pdf:
+        failures.append(f"PDF text readback is missing {expected_pdf_row!r}: {extracted_pdf!r}")
+
+    duplicate_rows = fixtures.read_csv_rows(fixtures_set.file("duplicate_csv"))
+    if duplicate_rows[1] != list(fixtures.CANONICAL_ROWS[0]):
+        failures.append("cross-file duplicate differs from the original figure")
 
     broken = fixtures_set.file("unreadable").read_bytes()
     try:

@@ -1,67 +1,67 @@
 # Report QA suite
 
-Independent checks for the local report feature. Everything here is test
-code only: no application, UI or production file is touched.
+Independent, deterministic QA for the local report scan/review/save/undo
+flow. The Python oracle calculates expected results from the fixture rows;
+the browser and API tests exercise the real local app, never mocked routes.
+Everything is synthetic and runs locally without an AI service, network
+service or paid call. The app process is hidden and Playwright is headless.
 
-## Run it
+## Run
 
-    python -B tests/reports/check.py                # every check, one summary
-    python -B tests/reports/check.py --strict       # pending gates also fail
-    python -B tests/reports/check_baseline.py       # oracle against the 35bcf7f engine
-    python -B tests/reports/test_report_contract.py # real API: scan, save, undo
-    python -B tests/reports/test_report_ui.py       # headless browser over the real app
+From the repository root in PowerShell:
 
-Exit codes: 0 no failure, 1 a gate failed, 2 only pending gates remain.
+    python -B tests/reports/check.py --output-dir "$env:TEMP\lite-reports-qa"
 
-Needs Python 3.10+ with `playwright`, `openpyxl`, `reportlab` and
-`python-docx`, Go for the local build, and a browser: the Playwright
-chromium build or a local Edge or Chrome. The server runs hidden, the
-browser runs headless, no AI service and no paid service is used.
+This builds the current web bundle, runs the independent 35bcf7f baseline
+check, starts the real app for the API lifecycle check, then starts it again
+for the headless browser flow. It exits 0 only when all required checks pass,
+1 on any failure, and stores `report-qa.json`, fixtures, saved outputs,
+server logs and screenshots under the selected temporary directory.
 
-## What each file is
+Useful focused checks:
 
-| File | Purpose |
-| --- | --- |
-| `ledger_fixtures.py` | Deterministic synthetic ledger fixtures: CSV, XLSX, DOCX table, txt, text PDF, a cross-file duplicate, a signed refund, an unreadable file and a formula-like literal. |
-| `ledger_oracle.py` | The independent expectations. It re-implements the documented review rules in Python, so no expectation comes from application output, and it keeps the list of expectations that are still pending. |
-| `app_harness.py` | Boots the real local host with an isolated data directory, registers a workspace by explicit path so no native dialog appears, and reads the local token. |
-| `baseline_model.mjs` | Dumps the shipped baseline report model for one CSV as JSON. |
-| `check_baseline.py` | Proves the oracle matches the 35bcf7f CSV baseline and reports any rule the baseline adds. |
-| `test_report_contract.py` | Drives `POST /api/reports/scan`, `/save` and `/undo` over loopback against the running app. Nothing is mocked. |
-| `test_report_ui.py` | Opens the app in a headless browser through the real bootstrap token. |
-| `check.py` | Runs everything and prints one summary. |
+    python -B tests/reports/check_baseline.py --output-dir "$env:TEMP\lite-reports-baseline"
+    python -B tests/reports/test_report_contract.py --output-dir "$env:TEMP\lite-reports-contract"
+    python -B tests/reports/test_report_ui.py --output-dir "$env:TEMP\lite-reports-ui"
 
-## How the checks report
+The app-backed checks build `build/lile-test.exe` from the current Go source
+and use the integrated `web/dist`. The UI check needs Playwright with a
+Chromium build installed, or local Edge/Chrome. The suite uses openpyxl,
+python-docx, reportlab and pypdf to create/read fixtures and independently
+inspect the output files. No WPS is installed and Excel/Word COM classes are
+not registered, so there is no Office automation on this machine.
 
-A gate is `pass`, `fail` or `pending`. A gate is pending when the feature
-it needs is not merged yet, and a pending gate is never counted as a pass:
-the summary prints it and the strict mode turns it into a failure. A 404
-from a report route means the route is absent, not that the contract holds.
+## Assertions
 
-## Pending expectations
+The mixed fixture contains a tiny English `id,amount,kind,currency` table in
+CSV, XLSX, DOCX, plain text and text PDF; a duplicate in another file; two
+identical CSV rows; a signed refund; a conflicting ID; a second currency; a
+formula-like literal string; and a binary unreadable `.csv`. Its independent
+expected totals are USD 12.60 across 6 included figures and EUR 4.00 across 1.
+The second run adds one USD 1.00 row, so the expected USD total becomes 13.60
+across 7 figures.
 
-These rules are owned by other lanes and are not asserted yet:
+The tests check summary totals, detail inclusion/exclusion, issues, sources
+and row references; no silent row loss; byte-preserved originals; explicit
+save confirmation; same-name collision rejection and save under a fresh name;
+rescan after changed input; safe undo of untouched output; and refusal to undo
+an externally edited output. The workbook is opened with openpyxl and the
+brief with python-docx.
 
-- rows with the same identifier in two different files are counted once
-  (`web/src/reports/inputs.ts` owner);
-- an unreadable file yields one issue and does not stop the other files
-  (`internal/server` reports owner);
-- the XLSX, DOCX, txt and PDF adapters map their rows onto the same
-  `id, amount, kind, currency` schema (`web/src/reports/inputs.ts` owner);
-- undo removes the file the save call returned and leaves every original
-  input untouched (`internal/server` reports owner);
-- the saved workbook writes text as inert literals, so a cell such as
-  `=SUM(1,2)` cannot act as a formula (report UI owner).
+## Current integrated blockers
 
-The oracle lists the same items in `ledger_oracle.PENDING_EXPECTATIONS`.
+A passing test is not inferred from a missing feature. At the first integrated
+run, the app reported concrete failures that this test suite keeps as failing
+checks rather than pending or passing:
 
-## Known gaps
+- A valid openpyxl-produced XLSX is rejected as “contains no readable sheet.”
+  The workbook opens with openpyxl and contains `Ledger`; the browser adapter's
+  workbook relationship parser does not accept the attribute ordering emitted
+  by this valid package.
+- The text PDF fixture is valid and pypdf extracts its expected row, but the
+  browser PDF adapter fails with `No "GlobalWorkerOptions.workerSrc" specified.`
+- The unreadable-file issue appears in the review, but the UI counts its
+  zero-row coverage as read and does not increment the failed-file count.
 
-- The report suite is not part of `tests/check.ps1` yet.
-- There is no local Office on this machine: no WPS, and the Excel and Word
-  COM classes are not registered, so nothing here automates Office. The
-  fixtures are written and read with `openpyxl`, `python-docx` and
-  `reportlab`, and the PDF is read from its own bytes.
-- The Playwright package can carry a browser build other than the one it
-  expects; the UI check falls back to a local Edge or Chrome, and to any
-  Playwright browser build that is present.
+These checks belong to the integration owner to repair in production code.
+This worktree intentionally changes only files under `tests/reports/`.

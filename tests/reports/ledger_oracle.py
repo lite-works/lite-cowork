@@ -26,35 +26,8 @@ REFUND_PATTERN = re.compile(r"refund|reimburse|credit note|\u9000\u6b3e|\u9000\u
 CHARGE_PATTERN = re.compile(r"charge|payment|paid|debit|\u6536\u8d39|\u4ed8\u6b3e|\u652f\u51fa", re.IGNORECASE)
 _MONEY_NOISE = re.compile(r"[^0-9.,()\-]")
 
-# Expectations the application owners still have to confirm. They are never
-# asserted as a pass or a failure.
-PENDING_EXPECTATIONS: tuple[dict[str, str], ...] = (
-    {
-        "rule": "Rows that carry the same identifier in two different files are counted once and reported as duplicate-identical.",
-        "why": "The baseline only documents de-duplication inside one review; cross-file behaviour belongs to the input adapters.",
-        "owner": "web/src/reports/inputs.ts owner (web/src/reports/inputs.ts, brief.ts lane)",
-    },
-    {
-        "rule": "An unreadable file produces one issue for that file and does not stop the other files from being read.",
-        "why": "The scan contract exposes a per file issue field, but the issue code and wording are still being chosen.",
-        "owner": "internal/server reports routes owner (recovery lane)",
-    },
-    {
-        "rule": "The XLSX, DOCX, txt and PDF adapters map their columns and rows onto the same id, amount, kind and currency schema.",
-        "why": "Each adapter is new and its supported layouts are not fixed yet.",
-        "owner": "web/src/reports/inputs.ts owner (office lane)",
-    },
-    {
-        "rule": "Undo removes the file the save call returned and leaves every original input untouched.",
-        "why": "The shared contract fixes the request and the ok:true answer, not the exact file system postcondition.",
-        "owner": "internal/server reports routes owner (recovery lane)",
-    },
-    {
-        "rule": "The saved workbook writes text as inert literals, so a cell such as =SUM(1,2) cannot act as a formula.",
-        "why": "The workbook shape is produced by the browser side report flow, which is not merged yet.",
-        "owner": "web/src/App.tsx report UI owner (ui lane)",
-    },
-)
+# The integrated implementation is asserted directly by tests in this suite.
+PENDING_EXPECTATIONS: tuple[dict[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -105,6 +78,9 @@ class Record:
     row: int
     reference: str
     source_id: str
+    sheet: str = ""
+    page: int | None = None
+    paragraph: int | None = None
     status: str = "rejected"
     cents: int = 0
     effective_cents: int = 0
@@ -239,9 +215,17 @@ def effective_cents(amount_cents: int, kind: str) -> int:
     return -abs(amount_cents) if kind == "refund" else amount_cents
 
 
-def reference_for(filename: str, row: int) -> str:
-    """The source reference shape the report keeps for every figure."""
-    return f"{filename} {MIDDLE_DOT} row {row}"
+def reference_for(filename: str, row: int, sheet: str = "", page: int | None = None, paragraph: int | None = None) -> str:
+    """The source-reference parts used by the report core."""
+    parts = [filename]
+    if sheet:
+        parts.append(f"sheet {sheet}")
+    parts.append(f"row {row}")
+    if page is not None:
+        parts.append(f"page {page}")
+    if paragraph is not None:
+        parts.append(f"paragraph {paragraph}")
+    return f" {MIDDLE_DOT} ".join(parts)
 
 
 def review_rows(rows: Sequence[object]) -> Review:
@@ -261,6 +245,9 @@ def review_rows(rows: Sequence[object]) -> Review:
         kind_text = str(getattr(row, "kind", "") or "")
         currency = str(getattr(row, "currency", "") or "").strip()
         amount_text = str(getattr(row, "amount", "") or "")
+        sheet = str(getattr(row, "sheet", "") or "")
+        page = getattr(row, "page", None)
+        paragraph = getattr(row, "paragraph", None)
         record = Record(
             identifier=identifier,
             amount=amount_text,
@@ -269,8 +256,11 @@ def review_rows(rows: Sequence[object]) -> Review:
             description=str(getattr(row, "description", "") or ""),
             file=filename,
             row=row_number,
-            reference=reference_for(filename, row_number),
+            reference=reference_for(filename, row_number, sheet, page, paragraph),
             source_id=f"S{index}",
+            sheet=sheet,
+            page=page,
+            paragraph=paragraph,
         )
         review.sources.append({"id": record.source_id, "file": filename, "reference": record.reference})
         cents, failure = money_cents(amount_text)
