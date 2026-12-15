@@ -137,7 +137,6 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 expect(recent.get_by_test_id("recent-file-open")).to_have_count(1)
                 assert "saved-draft.md" in recent.inner_text()
                 recent.get_by_test_id("recent-file-open").click()
-                page.get_by_test_id("edit-document").click()
                 reopened_editor = page.locator(markdown_editor_selector)
                 reopened_editor.wait_for(state="visible", timeout=15_000)
                 page.wait_for_function(
@@ -159,12 +158,36 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 open_cancel = False
                 page.get_by_test_id("open-native-file").first.click()
                 page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
+                opened_editor = page.locator(markdown_editor_selector)
+                opened_editor.wait_for(state="visible", timeout=15_000)
+                page.wait_for_function(
+                    """({selector, expected}) => {
+                        const editor = document.querySelector(selector);
+                        if (!editor) return false;
+                        const lines = Array.from(editor.querySelectorAll(".cm-line"), line => line.textContent ?? "");
+                        return JSON.stringify(lines) === JSON.stringify(expected);
+                    }""",
+                    arg={"selector": markdown_editor_selector, "expected": OPEN_TEXT.split("\n")},
+                    timeout=15_000,
+                )
                 assert "Native open fixture" in page.locator(".file-viewer").inner_text()
                 page.screenshot(path=str(output / "opened-offline-file.png"), full_page=True)
                 page.get_by_role("button", name="Close preview", exact=True).click()
                 expect(page.get_by_test_id("recent-files").get_by_test_id("recent-file-open")).to_have_count(2)
                 page.get_by_test_id("recent-files").get_by_test_id("recent-file-open").filter(has_text="opened.md").click()
                 page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
+                reopened_editor = page.locator(markdown_editor_selector)
+                reopened_editor.wait_for(state="visible", timeout=15_000)
+                page.wait_for_function(
+                    """({selector, expected}) => {
+                        const editor = document.querySelector(selector);
+                        if (!editor) return false;
+                        const lines = Array.from(editor.querySelectorAll(".cm-line"), line => line.textContent ?? "");
+                        return JSON.stringify(lines) === JSON.stringify(expected);
+                    }""",
+                    arg={"selector": markdown_editor_selector, "expected": OPEN_TEXT.split("\n")},
+                    timeout=15_000,
+                )
                 assert "Native open fixture" in page.locator(".file-viewer").inner_text()
                 report["open_cancel_reopen"] = "cancel left the home intact; opened file could be reopened from recents"
                 page.get_by_role("button", name="Close preview", exact=True).click()

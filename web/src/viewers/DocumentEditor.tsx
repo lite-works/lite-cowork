@@ -25,7 +25,7 @@ function textKind(kind: string) {
 }
 
 function opensInEditor(draft: boolean, readOnly: boolean, kind: string) {
-  return draft || (!readOnly && ['md', 'markdown', 'mkd'].includes(kind.toLowerCase()));
+  return draft || (!readOnly && ['md', 'markdown'].includes(kind.toLowerCase()));
 }
 
 function initialValue(source: Uint8Array, kind: string): EditorValue {
