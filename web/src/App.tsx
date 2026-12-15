@@ -391,6 +391,7 @@ function App() {
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const previousWorkspace = useRef("");
   const endRef = useRef<HTMLDivElement>(null);
   const workspaceFilesRequest = useRef<Record<string, number>>({});
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
@@ -424,10 +425,13 @@ function App() {
       const next = await api.state(diagnostics);
       setState(next);
       setAuthError("");
+      const savedWorkspace = localStorage.getItem("lile-workspace");
       setWorkspace((old) =>
         old && next.workspaces.some((w) => w.id === old)
           ? old
-          : next.workspaces[0]?.id || "",
+          : savedWorkspace && next.workspaces.some((w) => w.id === savedWorkspace)
+            ? savedWorkspace
+            : next.workspaces[0]?.id || "",
       );
       return next;
     } catch (e) {
@@ -438,6 +442,19 @@ function App() {
       setLoading(false);
     }
   }, []);
+  const clearWorkspaceContext = (nextWorkspace: string) => {
+    if (workspace === nextWorkspace) return;
+    setFiles([]);
+    setSuggestions((current) => current === "files" ? null : current);
+    if (workspaceFile) {
+      setFile("");
+      setWorkspaceFile(false);
+    }
+    if (workspaceFile || prompt.includes("@"))
+      setError(lang === "zh"
+        ? "工作区已更改。请重新选择引用的文件；草稿文字已保留。"
+        : "Workspace changed. Re-select any referenced files; draft text was kept.");
+  };
   const loadRecentFiles = useCallback(async () => {
     try { setRecentFiles((await standalone.recent()).documents.slice(0, 5)); }
     catch { setRecentFiles([]); }
@@ -575,6 +592,21 @@ function App() {
     if (explorerOpen && workspace) refreshWorkspaceFiles(workspace);
   }, [explorerOpen, workspace, refreshWorkspaceFiles]);
   useEffect(() => {
+    const previous = previousWorkspace.current;
+    previousWorkspace.current = workspace;
+    if (!previous || previous === workspace) return;
+    setFiles([]);
+    setSuggestions((old) => old === "files" ? null : old);
+    if (workspaceFile) {
+      setFile("");
+      setWorkspaceFile(false);
+    }
+    if (workspaceFile || prompt.includes("@"))
+      setError(lang === "zh"
+        ? "工作区已更改。请重新选择引用的文件；草稿文字已保留。"
+        : "Workspace changed. Re-select any referenced files; draft text was kept.");
+  }, [workspace, workspaceFile, prompt, lang]);
+  useEffect(() => {
     if (!selected || !current) return;
     const source = new EventSource(
       `/api/tasks/${encodeURIComponent(selected)}/events`,
@@ -666,9 +698,16 @@ function App() {
       const added = await api.addWorkspace();
       if ("cancelled" in added) return;
       if (added.id) {
-        await loadState();
-        setWorkspace(added.id);
-        return added.id;
+        const next = await loadState();
+        if (next?.workspaces.some((item) => item.id === added.id)) {
+          clearWorkspaceContext(added.id);
+          setWorkspace(added.id);
+          localStorage.setItem("lile-workspace", added.id);
+          return added.id;
+        }
+        setError(lang === "zh"
+          ? "文件夹已添加，但尚未出现在工作区列表中。请刷新后重试。"
+          : "The folder was added but is not available in the workspace list yet. Refresh and try again.");
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : "Folder could not be added";
@@ -891,12 +930,13 @@ function App() {
     setSidebarOpen(false);
   };
   const changeWorkspace = (id: string) => {
+    if (!state?.workspaces.some((item) => item.id === id)) return;
+    clearWorkspaceContext(id);
     setWorkspace(id);
+    localStorage.setItem("lile-workspace", id);
     setActivePanel("workspace");
     if (workspace !== id) {
       setSelected(null);
-      setFile("");
-      setWorkspaceFile(false);
       setDrawer(false);
       setExplorerOpen(true);
     }
@@ -948,6 +988,7 @@ function App() {
     setSkill("");
     setActivePanel("workspace");
     setSelected(task.id);
+    clearWorkspaceContext(task.workspace);
     setWorkspace(task.workspace);
     if (task.engine !== "local")
       setEngine(
@@ -1098,13 +1139,10 @@ function App() {
                 className={`project-row ${workspace === w.id ? "selected" : ""}`}
                 onClick={() => {
                   if (!leaveDocument()) return;
+                  changeWorkspace(w.id);
                   setDrawer(false);
                   setExplorerOpen(true);
-                  setWorkspace(w.id);
-                  setActivePanel("workspace");
                   setSelected(null);
-                  setFile("");
-                  setWorkspaceFile(false);
                   setSidebarOpen(false);
                 }}
               >
@@ -1294,7 +1332,7 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); clearWorkspaceContext(current.workspace); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
