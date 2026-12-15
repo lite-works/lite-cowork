@@ -98,11 +98,13 @@ def launch_browser(playwright) -> tuple[Browser, str]:
 
 
 def open_file(page: Page, filename: str) -> None:
-    if not page.locator(".artifact-drawer").count():
+    explorer = page.locator(".workspace-explorer")
+    if not explorer.is_visible():
         browse_files(page)
-    row = page.locator(".artifact-drawer .file-row").filter(has_text=filename).first
-    row.wait_for(state="visible", timeout=10_000)
-    row.click()
+    explorer.wait_for(state="visible", timeout=10_000)
+    leaf = explorer.get_by_label(filename, exact=True)
+    leaf.wait_for(state="visible", timeout=10_000)
+    leaf.click()
     page.locator(".file-viewer-header .file-name span").filter(has_text=filename).wait_for(timeout=10_000)
 
 
@@ -249,7 +251,8 @@ def run_case(
     if kind == "pdf":
         original_canvas = page.locator(".pdf-page canvas")
         original_pdf_canvas_hash = hashlib.sha256(canvas_data_url(original_canvas).encode("ascii")).hexdigest()
-    page.get_by_test_id("edit-document").click()
+    if kind != "md":
+        page.get_by_test_id("edit-document").click()
 
     if kind == "docx":
         page.locator('[data-testid="office-document-editor"][data-office-kind="docx"]').wait_for(state="visible")
@@ -275,9 +278,11 @@ def run_case(
         page.screenshot(path=str(output / "edit-xlsx.png"), full_page=True)
     elif kind == "md":
         page.locator(".writing-editor").wait_for(state="visible")
-        editor = page.locator(".writing-editor-input")
-        editor.fill(editor.input_value().rstrip() + f"\n\n{marker}\n")
-        assert marker in editor.input_value()
+        editor = page.locator(".writing-editor-codemirror .cm-content[contenteditable]")
+        editor.wait_for(state="visible", timeout=10_000)
+        editor.press("Control+End")
+        page.keyboard.insert_text(f"\n\n{marker}\n")
+        assert marker in editor.inner_text()
         page.screenshot(path=str(output / "edit-markdown.png"), full_page=True)
     elif kind == "pdf":
         page.get_by_test_id("pdf-editor").wait_for(state="visible")
@@ -325,9 +330,9 @@ def run_case(
         cell = page.get_by_test_id("office-cell-A1")
         assert marker in locator_text(cell)
     elif kind == "md":
-        preview = page.locator(".markdown-body")
-        preview.wait_for(state="visible", timeout=10_000)
-        assert marker in preview.inner_text(), "reopened Markdown preview omitted saved text"
+        editor = page.locator(".writing-editor-codemirror .cm-content[contenteditable]")
+        editor.wait_for(state="visible", timeout=10_000)
+        assert marker in editor.inner_text(), "reopened Markdown editor omitted saved text"
     elif kind == "pdf":
         reopened_canvas = page.locator(".pdf-page canvas")
         reopened_hash = hashlib.sha256(canvas_data_url(reopened_canvas).encode("ascii")).hexdigest()
@@ -403,7 +408,9 @@ def run_editing(exe: Path, output: Path) -> dict[str, object]:
                     page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
                     ensure_english(page)
                     browse_files(page)
-                    page.locator(".artifact-drawer .file-row").first.wait_for(state="visible", timeout=10_000)
+                    explorer = page.locator(".workspace-explorer")
+                    explorer.wait_for(state="visible", timeout=10_000)
+                    explorer.get_by_label(SOURCE_FILES["docx"], exact=True).wait_for(state="visible", timeout=10_000)
 
                     for kind in ("docx", "pptx", "xlsx", "md", "pdf"):
                         try:
