@@ -944,7 +944,7 @@ function App() {
   if (loading)
     return (
       <div className="boot-screen">
-        <img className="brand-mark" src="/favicon.svg?v=2" alt="Lite Cowork" />
+        <img className="brand-mark" src="/lite-cowork-icon.png" alt="Lite Cowork" />
         <span>{c.loading}</span>
       </div>
     );
@@ -952,7 +952,7 @@ function App() {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <img className="brand-mark" src="/favicon.svg?v=2" alt="Lite Cowork" />
+          <img className="brand-mark" src="/lite-cowork-icon.png" alt="Lite Cowork" />
           <h1>{c.signIn}</h1>
           <p>{localizeError(authError) || c.tokenHint}</p>
           <form
@@ -1009,7 +1009,7 @@ function App() {
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
-            <img className="brand-mark" src="/favicon.svg?v=2" alt="" />
+            <img className="brand-mark" src="/lite-cowork-icon.png" alt="" />
             <span>Lite Cowork</span>
           </div>
           <button
@@ -1167,7 +1167,7 @@ function App() {
           ) : !current ? (
             <div className="home-view file-first-home">
               <div className="hero">
-                <div className="hero-mark"><img className="brand-mark" src="/favicon.svg?v=2" alt="" /></div>
+                <div className="hero-mark"><img className="brand-mark" src="/lite-cowork-icon.png" alt="" /></div>
                 <h1>{lang === "zh" ? "从一个文件开始" : "Start with a file"}</h1>
                 <p>{lang === "zh" ? "把文件拖到这里，或新建一份文档。" : "Drop a file here or start a new document."}</p>
               </div>

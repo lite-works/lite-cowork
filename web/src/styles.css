@@ -137,9 +137,7 @@ button:disabled {
   display: block;
 }
 [data-theme="dark"] .brand-mark {
-  background: white;
   border-radius: 24%;
-  padding: 2px;
 }
 .new-task-button,
 .nav-row {

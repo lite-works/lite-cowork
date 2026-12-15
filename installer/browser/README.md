@@ -38,8 +38,11 @@ tab, `Ctrl+R` reloads, and `Alt+Left` / `Alt+Right` navigate history. Press
 
 The host uses Windows Per-Monitor-V2 DPI awareness and WinForms DPI autoscaling.
 Its window icon selects a frame for the current monitor DPI from the embedded
-ICO; `installer/generate-icon.ps1` regenerates the aligned 36px frame and a
-temporary before/after review sheet from the existing icon.
+ICO. `installer/generate-icon.ps1` derives the fixed Windows frame set and the
+512px web icon from the byte-preserved `installer/lite-cowork-icon-source.png`;
+the swifts retain their existing scale on a white tile with antialiased 21%-radius
+corners and transparent exterior pixels. Pass `-PreviewPath <path>` to create a
+local actual-size before/after light/dark comparison sheet.
 
 Run the controlled navigation check after building:
 

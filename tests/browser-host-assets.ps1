@@ -9,6 +9,8 @@ Add-Type -AssemblyName System.Drawing
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $browser = (Resolve-Path -LiteralPath $BrowserPath).Path
 $iconPath = Join-Path $root 'installer\lile.ico'
+$sourcePngPath = Join-Path $root 'installer\lite-cowork-icon-source.png'
+$webPngPath = Join-Path $root 'web\public\lite-cowork-icon.png'
 $sourcePath = Join-Path $root 'installer\browser\Browser.cs'
 $expectedSizes = @(16, 20, 24, 32, 36, 40, 48, 64, 96, 128, 256)
 
@@ -20,14 +22,62 @@ function Read-IconSizes([byte[]] $Bytes) {
         $width = [int]$Bytes[$entry]; $height = [int]$Bytes[$entry + 1]
         if ($width -eq 0) { $width = 256 }; if ($height -eq 0) { $height = 256 }
         if ($width -ne $height) { throw "Non-square icon frame: $width x $height" }
+        $length = [BitConverter]::ToUInt32($Bytes, $entry + 8); $offset = [BitConverter]::ToUInt32($Bytes, $entry + 12)
+        if ($offset + $length -gt $Bytes.Length -or $length -lt 8) { throw "ICO frame $i is out of bounds." }
+        $frameBytes = New-Object byte[] $length; [Array]::Copy($Bytes, [int]$offset, $frameBytes, 0, [int]$length)
+        if ([BitConverter]::ToString($frameBytes, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "ICO frame $($width)x$($height) is not PNG-backed." }
+        $frameStream = [IO.MemoryStream]::new([byte[]]$frameBytes); $frameImage = [Drawing.Image]::FromStream($frameStream)
+        if ($frameImage.Width -ne $width -or $frameImage.Height -ne $height) { throw "ICO frame directory size mismatch at $($width)x$($height)." }
+        Assert-RoundedTile ([Drawing.Bitmap]$frameImage) "ICO $($width)x$($height)"
+        $frameImage.Dispose(); $frameStream.Dispose()
         $sizes += $width
     }
     return ,$sizes
 }
 
+function Assert-RoundedTile([Drawing.Bitmap] $Image, [string] $Label) {
+    foreach ($point in @(@(0, 0), @($Image.Width - 1, 0), @(0, $Image.Height - 1), @($Image.Width - 1, $Image.Height - 1))) {
+        if ($Image.GetPixel($point[0], $point[1]).A -ne 0) { throw "$Label has a non-transparent rounded corner." }
+    }
+    if ($Image.GetPixel([int]($Image.Width / 2), [int]($Image.Height / 2)).A -ne 255 -or $Image.GetPixel([int]($Image.Width / 2), 0).A -ne 255) {
+        throw "$Label has a transparent tile interior or edge."
+    }
+    if ($Image.Width -ge 64) {
+        $limit = [Math]::Min($Image.Width - 1, [int][Math]::Ceiling($Image.Width * 0.24))
+        $hasAntialiasedEdge = $false
+        for ($y = 0; $y -le $limit -and -not $hasAntialiasedEdge; $y++) {
+            for ($x = 0; $x -le $limit; $x++) {
+                $alpha = $Image.GetPixel($x, $y).A
+                if ($alpha -gt 0 -and $alpha -lt 255) { $hasAntialiasedEdge = $true; break }
+            }
+        }
+        if (-not $hasAntialiasedEdge) { throw "$Label rounded edge has no antialiasing." }
+    }
+}
+
 if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) { throw 'Source ICO is missing.' }
 $iconSizes = Read-IconSizes ([IO.File]::ReadAllBytes($iconPath))
 if ((Compare-Object $expectedSizes $iconSizes).Count -ne 0) { throw "Unexpected ICO frames: $($iconSizes -join ', ')" }
+if (-not (Test-Path -LiteralPath $sourcePngPath -PathType Leaf)) { throw 'Canonical two-swift PNG source is missing.' }
+$sourceHash = (Get-FileHash -LiteralPath $sourcePngPath -Algorithm SHA256).Hash
+if ($sourceHash -ne '9C419B9F21649CE25A1A9739F3E3F1CF911BED336ECAB93327E84ACD51A0B7C1') { throw "Canonical source PNG changed: $sourceHash" }
+if (-not (Test-Path -LiteralPath $webPngPath -PathType Leaf)) { throw 'Generated web/PWA icon is missing.' }
+$webImage = [Drawing.Image]::FromFile($webPngPath)
+if ($webImage.Width -ne 512 -or $webImage.Height -ne 512) { throw "Generated web icon must be 512x512, got $($webImage.Width)x$($webImage.Height)." }
+Assert-RoundedTile ([Drawing.Bitmap]$webImage) '512px web icon'
+$webImage.Dispose()
+if (Test-Path -LiteralPath (Join-Path $root 'web\public\favicon.svg')) { throw 'The old cat favicon.svg remains in shipped assets.' }
+$index = Get-Content -LiteralPath (Join-Path $root 'web\index.html') -Raw
+$vite = Get-Content -LiteralPath (Join-Path $root 'web\vite.config.ts') -Raw
+$app = Get-Content -LiteralPath (Join-Path $root 'web\src\App.tsx') -Raw
+$setup = Get-Content -LiteralPath (Join-Path $root 'installer\lile.iss') -Raw
+$launcherBuild = Get-Content -LiteralPath (Join-Path $root 'installer\build.ps1') -Raw
+$browserBuild = Get-Content -LiteralPath (Join-Path $root 'installer\browser\build.ps1') -Raw
+if ($index -notmatch '<link rel="icon" type="image/png" href="/lite-cowork-icon\.png"') { throw 'HTML favicon is not wired to the swift PNG.' }
+if ($vite -notmatch "includeAssets: \['lite-cowork-icon\.png'\]" -or $vite -notmatch "src: '/lite-cowork-icon\.png'.*type: 'image/png'") { throw 'PWA manifest does not include the swift PNG icon.' }
+if ([regex]::Matches($app, '/lite-cowork-icon\.png').Count -ne 4) { throw 'Workspace brand marks do not all use the swift PNG.' }
+if ($setup -notmatch 'SetupIconFile=\{#RepoRoot\}\\installer\\lile\.ico' -or $launcherBuild -notmatch '-ico \(Join-Path \$PSScriptRoot ''lile\.ico''\)') { throw 'Inno Setup or launcher build is not wired to the generated swift ICO.' }
+if ($browserBuild -notmatch '"/win32icon:\$icon"' -or $browserBuild -notmatch '"/resource:\$icon,LileBrowser\.lile\.ico"') { throw 'WebView2 host window/taskbar icon is not wired to the generated swift ICO.' }
 
 $source = Get-Content -LiteralPath $sourcePath -Raw
 foreach ($required in @('AutoScaleMode = AutoScaleMode.Dpi', 'AutoScaleDimensions = new System.Drawing.SizeF(96f, 96f)', 'GetDpiForWindow', 'WmDpiChanged', 'ProcessCmdKey', 'UpdateWorkspaceChrome', 'toolbar.Visible = showBrowserChrome', 'status.Visible = showBrowserChrome', 'View = new WebView2 { Dock = DockStyle.Fill', 'AreDevToolsEnabled = false', 'e.State = CoreWebView2PermissionState.Deny')) {
@@ -95,4 +145,4 @@ try {
 }
 finally { $resource.Dispose() }
 
-Write-Output 'PASS: compiled PE manifest is PerMonitorV2; host scales at 96-DPI baseline and responds to DPI changes; workspace chrome and browser shortcuts are present; 11 ICO frames are embedded and 24/36/48px selection is exact.'
+Write-Output 'PASS: source PNG hash, 512px web/PWA icon, workspace references, launcher/Setup/browser ICO wiring and old-favicon removal; compiled PE manifest, DPI path, security checks and all 11 decoded ICO frames including 24/36/48px selection.'
