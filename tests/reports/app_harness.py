@@ -148,8 +148,9 @@ class LocalApp:
     def request(self, path: str, payload: Any = None, method: str | None = None) -> Response:
         """Call the local API with the app's own auth and request shape."""
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        target = path if path.startswith("/") else "/api/" + path
         request = urllib.request.Request(
-            self.base_url + path,
+            self.base_url + target,
             data=data,
             headers={"Authorization": f"Bearer {self._token}", "Content-Type": "application/json"},
             method=method or ("POST" if data is not None else "GET"),
