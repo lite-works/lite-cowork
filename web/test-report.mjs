@@ -18,6 +18,7 @@ import {
 } from './src/reports/core.ts';
 
 const run = promisify(execFile);
+import { outcomesFor } from "./src/reports/file-outcomes.ts";
 const FIXTURES = new URL('./test-fixtures/', import.meta.url);
 
 async function fixture(name) {
@@ -92,6 +93,43 @@ assert.equal(ledger.coverage[0].includedRows, 2);
 assert.equal(ledger.coverage[0].duplicateRows, 1);
 assert.equal(ledger.coverage[0].rejectedRows, 0);
 assert.equal(ledger.coverage[0].coverage, 2 / 3);
+
+/* -------------------------------------- unreadable source coverage */
+
+const scanFiles = [
+  { path: "empty.csv", data: "base64" },
+  { path: "duplicate.csv", data: "base64" },
+  ...Array.from({ length: 4 }, (_, index) => ({ path: `input-${index + 1}.csv`, data: "base64" })),
+  { path: "broken.csv", issue: "file is not valid UTF-8 text" },
+];
+const scanCoverage = scanFiles.map((file) => ({
+  filename: file.path,
+  totalRows: file.path === "empty.csv" ? 0 : 1,
+  includedRows: 1,
+  duplicateRows: file.path === "duplicate.csv" ? 1 : 0,
+  conflictRows: 0,
+  rejectedRows: 0,
+  coverage: 1,
+}));
+const partialModel = {
+  complete: true,
+  coverage: scanCoverage,
+  issues: [{ severity: "error", code: "file-unreadable", message: "broken.csv could not be read" }],
+  sources: Array.from({ length: 11 }, (_, index) => ({ id: `S${index + 1}` })),
+};
+const coverageOutcomes = outcomesFor(scanFiles, partialModel);
+assert.equal(scanFiles.length, 7, "all discovered files remain in detected count");
+assert.equal(coverageOutcomes.filter((file) => file.state === "read").length, 6);
+assert.equal(coverageOutcomes.filter((file) => file.state === "failed").length, 1);
+assert.equal(partialModel.sources.length, 11, "readable files continue to contribute all cited sources");
+assert.equal(coverageOutcomes.find((file) => file.path === "broken.csv").state, "failed");
+assert.match(coverageOutcomes.find((file) => file.path === "broken.csv").detail, /UTF-8/u);
+assert.equal(coverageOutcomes.find((file) => file.path === "empty.csv").state, "read");
+assert.equal(coverageOutcomes.find((file) => file.path === "duplicate.csv").state, "read");
+
+const partialSource = await readFile(new URL("./src/reports/ReportPanel.tsx", import.meta.url), "utf8");
+assert.match(partialSource, /data-testid="report-partial"/u);
+assert.match(partialSource, /failedPaths\.join\(", "\)/u);
 
 /* ------------------------------------------------- chinese headers parity */
 

@@ -300,6 +300,25 @@
   color: var(--muted);
 }
 
+.report-file-info {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.report-file-info > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.report-file-info small {
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .report-link {
   display: inline-flex;
   align-items: center;

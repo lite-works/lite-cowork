@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, ChevronDown, FileText, FolderOpen, RotateCcw, Save, Undo2, X } from "lucide-react";
 import { reportApi, toBase64, type ReportScanFile } from "./api";
+import { outcomesFor, type FileOutcome } from "./file-outcomes";
 import { readInputs } from "./inputs";
 import { makeBrief } from "./brief";
 import {
@@ -25,41 +26,7 @@ import {
   type ReportTemplate,
 } from "./templates";
 
-/** Per-file outcome shown in the coverage table. */
-type FileOutcome = { path: string; state: "read" | "skipped" | "failed"; detail?: string };
-
 const LAST_OUTPUT_KEY = "lite-cowork-report-last-output";
-
-/**
- * Derive what happened to each detected file from the reviewed model.
- *
- * The core review model is the only source of truth: a file that carries
- * coverage was read, a file with an error was failed, everything else was
- * skipped.
- */
-function outcomesFor(files: ReportScanFile[], model: ReportModel): FileOutcome[] {
-  if (!model.complete) {
-    return files.map((file) => ({
-      path: file.path,
-      state: file.issue ? "failed" : "skipped",
-      detail: "not reviewed because the report is incomplete",
-    }));
-  }
-  return files.map((file) => {
-    const coverage = model.coverage.find((item) => item.filename === file.path);
-    if (coverage) {
-      return { path: file.path, state: "read", detail: `${coverage.totalRows} rows` };
-    }
-    const issues = model.issues.filter((issue) => issue.source?.filename === file.path);
-    if (issues.some((issue) => issue.severity === "error")) {
-      return { path: file.path, state: "failed", detail: issues[0]?.code };
-    }
-    if (issues.length) {
-      return { path: file.path, state: "skipped", detail: issues[0]?.code };
-    }
-    return { path: file.path, state: "skipped", detail: "not reviewed" };
-  });
-}
 
 function loadLastOutput(): SavedOutput | null {
   try {
@@ -134,6 +101,7 @@ const text = {
     read: "已读取",
     cited: "已引用",
     failed: "失败",
+    partialReview: (read: number, total: number, paths: string) => `部分完成：已读取 ${read}/${total} 个检测文件。以下来源读取失败且未计入：${paths}`,
     files: "文件",
     issues: "问题",
     issuesEmpty: "没有发现问题。",
@@ -191,6 +159,7 @@ const text = {
     read: "Read",
     cited: "Cited",
     failed: "Failed",
+    partialReview: (read: number, total: number, paths: string) => `Partial review: ${read} of ${total} detected files were read. Failed sources were excluded: ${paths}`,
     files: "Files",
     issues: "Issues",
     issuesEmpty: "No issues were found.",
@@ -474,6 +443,7 @@ export function ReportPanel({
   const readCount = fileStatus.filter((file) => file.state === "read").length;
   const cited = model?.sources.length ?? 0;
   const failed = fileStatus.filter((file) => file.state === "failed").length;
+  const failedPaths = fileStatus.filter((file) => file.state === "failed").map((file) => file.path);
   const conflicts = useMemo(
     () => (model?.entries ?? []).filter((entry) => entry.status === "conflict"),
     [model],
@@ -570,6 +540,12 @@ export function ReportPanel({
                 <span>{c.failed}</span>
               </div>
             </div>
+            {failed > 0 && (
+              <div className="report-error" role="alert" data-testid="report-partial">
+                <AlertTriangle size={15} />
+                <span>{c.partialReview(readCount, detected, failedPaths.join(", "))}</span>
+              </div>
+            )}
             {reportBlocked && (
               <div className="report-error" role="alert" data-testid="report-incomplete">
                 <AlertTriangle size={15} />
@@ -627,8 +603,13 @@ export function ReportPanel({
                           <tr key={file.path} data-testid={`report-coverage-${file.path}`}>
                             <td>
                               <FileText size={14} />
-                              <span>{file.path}</span>
-                              {file.state !== "read" && <em className={`report-file-state ${file.state}`}>{file.state}</em>}
+                              <div className="report-file-info">
+                                <div>
+                                  <span>{file.path}</span>
+                                  {file.state !== "read" && <em className={`report-file-state ${file.state}`}>{file.state}</em>}
+                                </div>
+                                {file.state === "failed" && file.detail && <small>{file.detail}</small>}
+                              </div>
                             </td>
                             <td>{model.complete ? coverage?.totalRows ?? 0 : "—"}</td>
                             <td>{model.complete ? coverage?.includedRows ?? 0 : "—"}</td>
