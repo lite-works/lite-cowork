@@ -141,7 +141,7 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
     if (!dirty) return;
     const guardFileNavigation = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest('.file-row, .drawer-head .icon-button')) return;
+      if (!target?.closest('.workspace-file-leaf, .artifact-drawer .file-row')) return;
       if (window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) {
         setDirty(false);
         onDirtyChange?.(false);

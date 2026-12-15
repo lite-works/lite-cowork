@@ -476,12 +476,19 @@ function App() {
           ...previous,
           [workspaceId]: result.files || [],
         }));
+        setWorkspaceError("");
       })
-      .catch(() => {
+      .catch((e) => {
         if (workspaceFilesRequest.current[workspaceId] !== requestId) return;
         setWorkspaceFilesById((previous) => ({ ...previous, [workspaceId]: [] }));
+        const detail = e instanceof Error ? e.message : "Unable to list workspace files";
+        setWorkspaceError(state?.local
+          ? lang === "zh"
+            ? `${detail} 如这是默认文件夹，请恢复到显示的路径，或选择有效文件夹。`
+            : `${detail} If this is the default folder, restore it to the displayed path or choose a valid folder with Add folder.`
+          : lang === "zh" ? "无法读取此工作区的文件。" : "Workspace files are unavailable.");
       });
-  }, []);
+  }, [lang, state?.local]);
   useEffect(() => { if (state?.local) void loadRecentFiles(); }, [state?.local, loadRecentFiles]);
   const openNativeFile = async () => {
     if (openingNativeFile) return;
@@ -1020,6 +1027,7 @@ function App() {
       setWorkspace(restored.id);
       localStorage.setItem("lile-workspace", restored.id);
       setWorkspaceError("");
+      refreshWorkspaceFiles(restored.id);
     } catch (e) {
       setWorkspaceError(e instanceof Error ? e.message : "Unable to restore the default workspace");
     } finally {
