@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
-import { ChevronLeft, ChevronRight, MousePointer2, PenLine, RotateCcw } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { ChevronLeft, ChevronRight, MousePointer2, PenLine, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
 import { PDFDocument } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -92,6 +92,13 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [fitWidth, setFitWidth] = useState(0);
+  const [zoom, setZoom] = useState(1);
+  const [searchText, setSearchText] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [matches, setMatches] = useState<number[]>([]);
+  const [matchIndex, setMatchIndex] = useState(0);
+  const [searching, setSearching] = useState(false);
+  const [searchStatus, setSearchStatus] = useState('');
   const [text, setText] = useState('');
   const [placementMode, setPlacementMode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -108,6 +115,11 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     workingBytesRef.current = next;
     setWorkingBytes(next);
     setPage(1);
+    setZoom(1);
+    setSearchText('');
+    setSearchQuery('');
+    setMatches([]);
+    setSearchStatus('');
     setStatus('');
     setError('');
     setPlacementMode(false);
@@ -160,7 +172,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
         const currentPage = await proxy.getPage(Math.min(Math.max(page, 1), totalPages));
         if (!active) return;
         const baseViewport = currentPage.getViewport({ scale: 1 });
-        const scale = Math.min(MAX_PAGE_SCALE, Math.max(0.2, (fitWidth - 28) / baseViewport.width));
+        const scale = Math.min(MAX_PAGE_SCALE * zoom, Math.max(0.2, ((fitWidth - 28) / baseViewport.width) * zoom));
         const viewport = currentPage.getViewport({ scale });
         viewportRef.current = viewport;
         const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
@@ -186,11 +198,57 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       active = false;
       renderTask?.cancel();
     };
-  }, [documentProxy, fitWidth, page, totalPages]);
+  }, [documentProxy, fitWidth, page, totalPages, zoom]);
+
+  useEffect(() => {
+    const proxy = documentProxy;
+    const query = searchQuery.trim().toLocaleLowerCase();
+    if (!proxy || !query) return;
+    let active = true;
+    setSearching(true);
+    setSearchStatus('searching');
+    setMatches([]);
+    (async () => {
+      try {
+        const found: number[] = [];
+        for (let number = 1; number <= proxy.numPages; number++) {
+          const current = await proxy.getPage(number);
+          const content = await current.getTextContent();
+          const text = content.items.map(item => 'str' in item ? item.str : '').join(' ').toLocaleLowerCase();
+          if (text.includes(query)) found.push(number);
+          if (!active) return;
+        }
+        if (!active) return;
+        setMatches(found);
+        setMatchIndex(0);
+        setSearching(false);
+        setSearchStatus(found.length ? `pages:${found.length}` : 'no-matches');
+        if (found.length) goToPage(found[0]);
+      } catch (cause) {
+        if (!active) return;
+        setSearching(false);
+        setSearchStatus(cause instanceof Error ? cause.message : 'PDF search failed');
+      }
+    })();
+    return () => { active = false; };
+  }, [documentProxy, searchQuery]);
 
   const goToPage = (next: number) => {
     setStatus('');
     setPage(Math.min(Math.max(next, 1), Math.max(totalPages, 1)));
+  };
+
+  const submitSearch = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setSearchStatus('');
+    setMatches([]);
+    setSearchQuery(searchText.trim());
+  };
+  const moveMatch = (delta: number) => {
+    if (!matches.length) return;
+    const index = (matchIndex + delta + matches.length) % matches.length;
+    setMatchIndex(index);
+    goToPage(matches[index]);
   };
 
   const armPlacement = () => {
@@ -238,6 +296,11 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       workingBytesRef.current = updatedBytes;
       setWorkingBytes(updatedBytes);
       setPlacementMode(false);
+      setSearchQuery('');
+      setSearchText('');
+      setMatches([]);
+      setSearching(false);
+      setSearchStatus('');
       setStatus(`已添加「${value}」· 第 ${page} 页`);
       onChange(updatedBytes);
     } catch (cause) {
@@ -265,8 +328,21 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
         }}/></label>
         <span className="pdf-editor-page-total">/ {totalPages || '—'}</span>
         <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= totalPages || busy} aria-label={t('Next page', '下一页')}><ChevronRight size={16}/></button>
+        <div className="pdf-editor-zoom" aria-label={t('PDF zoom', 'PDF 缩放')}>
+          <button type="button" onClick={() => setZoom(value => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))} disabled={zoom <= 0.5 || busy} aria-label={t('Zoom out', '缩小')}><ZoomOut size={14}/></button>
+          <span>{Math.round(zoom * 100)}%</span>
+          <button type="button" onClick={() => setZoom(value => Math.min(2, Math.round((value + 0.1) * 10) / 10))} disabled={zoom >= 2 || busy} aria-label={t('Zoom in', '放大')}><ZoomIn size={14}/></button>
+        </div>
       </div>
     </div>
+
+    <form className="pdf-editor-search" onSubmit={submitSearch}>
+      <label><Search size={13}/><input aria-label={t('Search PDF pages', '搜索 PDF 页面')} value={searchText} onChange={event => setSearchText(event.target.value)} placeholder={t('Search PDF pages…', '搜索 PDF 页面…')}/></label>
+      <button type="submit" disabled={busy || searching || !searchText.trim()}>{t('Find', '查找')}</button>
+      <span aria-live="polite">{searching || searchStatus === 'searching' ? t('Searching…', '正在搜索…') : searchStatus === 'no-matches' ? t('No matches', '没有匹配项') : searchStatus.startsWith('pages:') ? t(`${searchStatus.slice(6)} page${searchStatus.slice(6) === '1' ? '' : 's'} found`, `找到 ${searchStatus.slice(6)} 页`) : searchStatus}</span>
+      <button type="button" onClick={() => moveMatch(-1)} disabled={!matches.length} aria-label={t('Previous matching page', '上一匹配页')}><ChevronLeft size={15}/></button>
+      <button type="button" onClick={() => moveMatch(1)} disabled={!matches.length} aria-label={t('Next matching page', '下一匹配页')}><ChevronRight size={15}/></button>
+    </form>
 
     <div className="pdf-editor-controls">
       <label className="pdf-editor-input-wrap"><span>{t('Text', '文字')}</span><input data-testid="pdf-editor-text" value={text} maxLength={160} placeholder={t('Enter Chinese or English', '输入中文或 English')} onChange={event => setText(event.target.value)} onKeyDown={event => {
