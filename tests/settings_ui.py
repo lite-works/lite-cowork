@@ -76,9 +76,11 @@ def navigation_colors(button, expected: dict | None = None, timeout_ms: int = 8_
           const parse = value => {
             const parts = value.match(/[\\d.]+/g);
             if (!parts || parts.length < 3) return null;
+            const values = parts.slice(0, 3).map(Number);
             return {
-              channels: parts.slice(0, 3).map(part => {
-                const channel = Number(part) / 255;
+              values,
+              channels: values.map(value => {
+                const channel = value / 255;
                 return channel <= 0.04045
                   ? channel / 12.92
                   : ((channel + 0.055) / 1.055) ** 2.4;
@@ -86,8 +88,8 @@ def navigation_colors(button, expected: dict | None = None, timeout_ms: int = 8_
               alpha: parts.length > 3 ? Number(parts[3]) : 1,
             };
           };
-          const toHex = channels => "#" + channels.map(channel =>
-            Math.round(channel * 255).toString(16).padStart(2, "0")).join("");
+          const toHex = values => "#" + values.map(value =>
+            Math.round(value).toString(16).padStart(2, "0")).join("");
           const luminance = channels =>
             0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
           const read = () => {
@@ -118,8 +120,8 @@ def navigation_colors(button, expected: dict | None = None, timeout_ms: int = 8_
             last = {
               foreground: current.style.color,
               background: current.style.backgroundColor,
-              foregroundHex: toHex(current.foreground.channels),
-              backgroundHex: toHex(current.background.channels),
+              foregroundHex: toHex(current.foreground.values),
+              backgroundHex: toHex(current.background.values),
               foregroundAlpha: current.foreground.alpha,
               backgroundAlpha: current.background.alpha,
             };
