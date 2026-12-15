@@ -2,6 +2,8 @@
 
 Lite Cowork is a per-user Windows x64 desktop editor. Install the setup package for your Windows account and open Lite Cowork from Start. The core editor does not require administrator access, a workspace folder, an AI account, or the Lite Cowork Apps suite.
 
+Fresh installs default to `%LOCALAPPDATA%\Programs\Lite Cowork`. Upgrades reuse the existing installation directory, including a custom location.
+
 For a first check, open a copy of a local text or Markdown file. Create an untitled document from **New**. Use **Save As** to choose a destination; verify the original stays unchanged when saving a copy.
 
 ## Optional AI assistance
