@@ -120,6 +120,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ path }),
     }),
+  restoreDefaultWorkspace: () =>
+    request<Workspace>("/api/workspaces/restore-default", { method: "POST" }),
   settings: (patch: {
     provider?: string;
     baseUrl?: string;

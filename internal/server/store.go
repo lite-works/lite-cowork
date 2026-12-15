@@ -26,7 +26,7 @@ const Model = "@preset/auto"
 type Project struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	Path string `json:"path"`
+	Path string `json:"path,omitempty"`
 }
 type Task struct {
 	RepeatOf  string             `json:"repeatOf,omitempty"`
@@ -153,6 +153,17 @@ func (a *App) projects() ([]Project, error) {
 	}
 	return list, rows.Err()
 }
+func (a *App) defaultWorkspaceRoot() (string, error) {
+	dataDir, err := filepath.Abs(a.dir)
+	if err != nil {
+		return "", err
+	}
+	parent := filepath.Dir(dataDir)
+	if parent == dataDir {
+		return "", nil
+	}
+	return filepath.Join(parent, "projects"), nil
+}
 func (a *App) ensureDefaultWorkspace() error {
 	projects, err := a.projects()
 	if err != nil {
@@ -161,20 +172,61 @@ func (a *App) ensureDefaultWorkspace() error {
 	if len(projects) > 0 {
 		return nil
 	}
-	dataDir, err := filepath.Abs(a.dir)
-	if err != nil {
+	root, err := a.defaultWorkspaceRoot()
+	if err != nil || root == "" {
 		return err
 	}
-	parent := filepath.Dir(dataDir)
-	if parent == dataDir {
-		return nil
-	}
-	root := filepath.Join(parent, "projects")
 	if err := os.Mkdir(root, 0700); err != nil {
 		return nil
 	}
 	_, _ = a.add(root)
 	return nil
+}
+func (a *App) restoreDefaultWorkspace() (Project, error) {
+	root, err := a.defaultWorkspaceRoot()
+	if err != nil {
+		return Project{}, err
+	}
+	if root == "" {
+		return Project{}, errors.New("default workspace location is unavailable; choose a valid folder")
+	}
+	info, err := os.Lstat(root)
+	if err == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return Project{}, errors.New("default workspace path is not a safe local folder; choose a valid folder")
+		}
+		var project Project
+		if err = a.db.QueryRow("SELECT id,root FROM projects WHERE root=?", root).Scan(&project.ID, &project.Path); errors.Is(err, sql.ErrNoRows) {
+			return Project{}, errors.New("default folder already exists but is not a registered workspace; choose a valid folder")
+		} else if err != nil {
+			return Project{}, err
+		}
+		if filepath.Clean(project.Path) != filepath.Clean(root) {
+			return Project{}, errors.New("registered default workspace path does not match; choose a valid folder")
+		}
+		if _, err = workspace.List(root); err != nil {
+			return Project{}, fmt.Errorf("default workspace is unavailable: %w", err)
+		}
+		project.Name = filepath.Base(project.Path)
+		return project, nil
+	}
+	if !os.IsNotExist(err) {
+		return Project{}, fmt.Errorf("cannot check default workspace path: %w", err)
+	}
+	if err = os.Mkdir(root, 0700); err != nil {
+		return Project{}, fmt.Errorf("cannot restore default workspace at %s: %w", root, err)
+	}
+	info, err = os.Lstat(root)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return Project{}, errors.New("restored default workspace is not a safe local folder; choose a valid folder")
+	}
+	project, err := a.add(root)
+	if err != nil {
+		_ = os.Remove(root)
+		return Project{}, fmt.Errorf("cannot register restored default workspace: %w", err)
+	}
+	project.Path = root
+	return project, nil
 }
 func (a *App) task(id string) (Task, error) {
 	var t Task

@@ -379,6 +379,8 @@ function App() {
   const [skill, setSkill] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [restoringDefaultWorkspace, setRestoringDefaultWorkspace] = useState(false);
   const [events, setEvents] = useState<Record<string, EventItem[]>>({});
   const [files, setFiles] = useState<string[]>([]);
   const [workspaceFilesById, setWorkspaceFilesById] = useState<Record<string, string[]>>({});
@@ -393,6 +395,7 @@ function App() {
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const previousWorkspace = useRef("");
+  const workspaceFilesGeneration = useRef(0);
   const endRef = useRef<HTMLDivElement>(null);
   const workspaceFilesRequest = useRef<Record<string, number>>({});
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
@@ -558,11 +561,14 @@ function App() {
     };
   }, [state?.local]);
   useEffect(() => {
+    const generation = ++workspaceFilesGeneration.current;
     if (!workspace) {
       setFiles([]);
+      setWorkspaceError("");
       return;
     }
     let active = true;
+    const isCurrent = () => active && generation === workspaceFilesGeneration.current;
     api
       .files(
         workspace,
@@ -572,21 +578,27 @@ function App() {
           ? current.id
           : undefined,
       )
-      .then((r) => active && setFiles(r.files || []))
+      .then((r) => {
+        if (!isCurrent()) return;
+        setFiles(r.files || []);
+        setWorkspaceError("");
+      })
       .catch((e) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setFiles([]);
         const detail = e instanceof Error ? e.message : "Unable to list workspace files";
-        setError(
-          lang === "zh"
+        setWorkspaceError(state?.local
+          ? lang === "zh"
             ? `${detail} 如这是默认文件夹，请恢复到显示的路径，或选择有效文件夹。`
-            : `${detail} If this is the default folder, restore it to the displayed path or choose a valid folder with Add folder.`,
-        );
+            : `${detail} If this is the default folder, restore it to the displayed path or choose a valid folder with Add folder.`
+          : lang === "zh" ? "无法读取此工作区的文件。" : "Workspace files are unavailable.");
       });
     return () => {
       active = false;
+      if (generation === workspaceFilesGeneration.current)
+        workspaceFilesGeneration.current++;
     };
-  }, [workspace, current?.id, current?.status]);
+  }, [workspace, current?.id, current?.status, state?.local]);
   useEffect(() => {
     if (explorerOpen && workspace) refreshWorkspaceFiles(workspace);
   }, [explorerOpen, workspace, refreshWorkspaceFiles]);
@@ -594,6 +606,8 @@ function App() {
     const previous = previousWorkspace.current;
     previousWorkspace.current = workspace;
     if (!previous || previous === workspace) return;
+    workspaceFilesGeneration.current++;
+    setWorkspaceError("");
     setFiles([]);
     setSuggestions((old) => old === "files" ? null : old);
     if (file || workspaceFile) {
@@ -940,6 +954,30 @@ function App() {
       setExplorerOpen(true);
     }
   };
+  const restoreDefaultWorkspace = async () => {
+    if (!state?.local || restoringDefaultWorkspace) return;
+    setRestoringDefaultWorkspace(true);
+    try {
+      const restored = await api.restoreDefaultWorkspace();
+      const next = await api.state();
+      if (!next.workspaces.some((item) => item.id === restored.id)) {
+        setWorkspaceError(lang === "zh"
+          ? "默认文件夹已恢复，但尚未出现在工作区列表中；当前选择未更改。"
+          : "The default folder was restored but is not listed yet; the current selection was kept.");
+        return;
+      }
+      setState(next);
+      setAuthError("");
+      syncProviderConfig(next);
+      setWorkspace(restored.id);
+      localStorage.setItem("lile-workspace", restored.id);
+      setWorkspaceError("");
+    } catch (e) {
+      setWorkspaceError(e instanceof Error ? e.message : "Unable to restore the default workspace");
+    } finally {
+      setRestoringDefaultWorkspace(false);
+    }
+  };
   const leaveDocument = () => {
     if (nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return false;
     setNativeDirty(false);
@@ -1220,10 +1258,20 @@ function App() {
             </button>
           </div>
         </header>
-        {error && (
+        {(error || workspaceError) && (
           <div className="toast">
-            <span>{localizeError(error)}</span>
-            <button onClick={() => setError("")}>
+            <span>{[error, workspaceError].filter(Boolean).map(localizeError).join(" ")}</span>
+            {workspaceError && state?.local && (
+              <button
+                disabled={restoringDefaultWorkspace}
+                onClick={() => void restoreDefaultWorkspace()}
+              >
+                {restoringDefaultWorkspace
+                  ? lang === "zh" ? "正在恢复…" : "Restoring…"
+                  : lang === "zh" ? "恢复默认" : "Restore default"}
+              </button>
+            )}
+            <button onClick={() => { setError(""); setWorkspaceError(""); }}>
               <X size={14} />
             </button>
           </div>

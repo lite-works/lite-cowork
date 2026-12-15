@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,5 +216,115 @@ func TestWorkspacePickerOwnerRejectsUnverifiedForegroundWindow(t *testing.T) {
 	}
 	if got := validatedWorkspacePickerOwner(hwnd, 21, 21, 0); got != 0 {
 		t.Fatalf("invalid window thread owner = %#x, want 0", got)
+	}
+}
+
+func TestRestoreDefaultWorkspaceRecreatesOnlyTheRegisteredPath(t *testing.T) {
+	app, _, handler := testApp(t)
+	before, err := app.projects()
+	if err != nil || len(before) != 1 {
+		t.Fatalf("initial workspaces = %+v, %v", before, err)
+	}
+	if err := os.Remove(before[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	response := request(t, handler, "POST", "/api/workspaces/restore-default", nil)
+	if response.Code != 200 {
+		t.Fatalf("restore status = %d: %s", response.Code, response.Body)
+	}
+	var restored Project
+	if err := json.Unmarshal(response.Body.Bytes(), &restored); err != nil {
+		t.Fatal(err)
+	}
+	if restored.ID != before[0].ID || restored.Path != before[0].Path {
+		t.Fatalf("restored workspace = %+v, want existing ID and exact path %+v", restored, before[0])
+	}
+	if info, err := os.Lstat(restored.Path); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		t.Fatalf("restored path is not a real directory: %v, %v", info, err)
+	}
+}
+
+func TestRestoreDefaultWorkspaceRefusesUnknownDirectoryAndSymlink(t *testing.T) {
+	t.Run("unknown existing directory", func(t *testing.T) {
+		base := t.TempDir()
+		root := filepath.Join(base, "projects")
+		if err := os.Mkdir(root, 0700); err != nil {
+			t.Fatal(err)
+		}
+		marker := filepath.Join(root, "keep.txt")
+		if err := os.WriteFile(marker, []byte("keep"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		app := openSandboxApp(t, base)
+		response := request(t, app.Handler(nil), "POST", "/api/workspaces/restore-default", nil)
+		if response.Code == 200 || !strings.Contains(response.Body.String(), "not a registered workspace") {
+			t.Fatalf("unknown directory response = %d %s", response.Code, response.Body)
+		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Fatalf("unknown directory was changed: %v", err)
+		}
+		projects, err := app.projects()
+		if err != nil || len(projects) != 0 {
+			t.Fatalf("unknown directory was registered: %+v, %v", projects, err)
+		}
+	})
+	t.Run("symlink", func(t *testing.T) {
+		base := t.TempDir()
+		target := filepath.Join(base, "unrelated")
+		if err := os.Mkdir(target, 0700); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(base, "projects")
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("directory symlink unavailable: %v", err)
+		}
+		app := openSandboxApp(t, base)
+		response := request(t, app.Handler(nil), "POST", "/api/workspaces/restore-default", nil)
+		if response.Code == 200 || !strings.Contains(response.Body.String(), "safe local folder") {
+			t.Fatalf("symlink response = %d %s", response.Code, response.Body)
+		}
+		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("symlink was changed: %v, %v", info, err)
+		}
+	})
+}
+
+func TestWorkspacePathIsRedactedFromPairedState(t *testing.T) {
+	app, _, handler := testApp(t)
+	projects, err := app.projects()
+	if err != nil || len(projects) == 0 {
+		t.Fatalf("workspaces = %+v, %v", projects, err)
+	}
+	local := request(t, handler, "GET", "/api/state", nil)
+	var localState struct {
+		Workspaces []Project `json:"workspaces"`
+	}
+	if err := json.Unmarshal(local.Body.Bytes(), &localState); err != nil {
+		t.Fatal(err)
+	}
+	if local.Code != 200 || len(localState.Workspaces) == 0 || localState.Workspaces[0].Path != projects[0].Path {
+		t.Fatalf("local state omitted selected root: %d %+v", local.Code, localState.Workspaces)
+	}
+	remoteRequest := httptest.NewRequest("GET", "/api/state", nil)
+	remoteRequest.RemoteAddr = "203.0.113.7:43210"
+	remoteRequest.Host = "paired.example"
+	remote := httptest.NewRecorder()
+	handler.ServeHTTP(remote, remoteRequest)
+	var remoteState struct {
+		Workspaces []Project `json:"workspaces"`
+	}
+	if err := json.Unmarshal(remote.Body.Bytes(), &remoteState); err != nil {
+		t.Fatal(err)
+	}
+	if remote.Code != 200 || len(remoteState.Workspaces) == 0 || remoteState.Workspaces[0].Path != "" {
+		t.Fatalf("paired state exposed a local path: %d %+v", remote.Code, remoteState.Workspaces)
+	}
+	remoteRequest = httptest.NewRequest("POST", "/api/workspaces/restore-default", nil)
+	remoteRequest.RemoteAddr = "203.0.113.7:43210"
+	remoteRequest.Host = "paired.example"
+	remote = httptest.NewRecorder()
+	handler.ServeHTTP(remote, remoteRequest)
+	if remote.Code == 200 {
+		t.Fatalf("paired caller restored a local workspace: %s", remote.Body)
 	}
 }

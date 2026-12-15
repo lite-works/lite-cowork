@@ -218,6 +218,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if !local {
+			for i := range projects {
+				projects[i].Path = ""
+			}
+		}
 		tasks, err := a.tasks()
 		if err != nil {
 			return err
@@ -338,6 +343,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("this action is available on the Windows host only")
 		}
 		switch op {
+		case "POST /api/workspaces/restore-default":
+			project, e := a.restoreDefaultWorkspace()
+			respond(w, project, e)
 		case "POST /api/workspaces":
 			var req struct{ Path string }
 			if err := decode(&req); err != nil {
