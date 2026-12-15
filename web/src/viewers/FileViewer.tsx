@@ -36,7 +36,8 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   const [baseline, setBaseline] = useState<string | null | undefined>(undefined);
   const [baselineState, setBaselineState] = useState<LoadState>('ready');
   const ext = extensionOf(path);
-  const isBinary = BINARY_EXTENSIONS.has(ext);
+  const isLegacyOffice = ext === 'xls';
+  const isBinary = BINARY_EXTENSIONS.has(ext) || isLegacyOffice;
   const isMarkdown = ext === 'md' || ext === 'markdown';
   const isCSV = ext === 'csv';
   const isImage = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext);
@@ -47,6 +48,9 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
     setPayload(null);
     setError('');
     async function load() {
+      if (isLegacyOffice) throw new Error(t(
+        'Legacy XLS files need the original Office application. Convert a copy to XLSX before previewing or editing here.',
+        '旧版 XLS 文件需要使用原办公软件。请先将副本转换为 XLSX，再在此预览或编辑。'));
       const bytes = nativeDocument
         ? Uint8Array.from(atob(nativeDocument.content), c => c.charCodeAt(0))
         : (await api.file(workspace, path, task)).bytes;
