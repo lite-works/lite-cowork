@@ -24,6 +24,7 @@ import time
 from typing import Callable
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
@@ -92,6 +93,7 @@ def close_sidebar(page: Page) -> None:
 def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Path, output: Path) -> dict[str, object]:
     console_errors: list[str] = []
     http_errors: list[dict[str, object]] = []
+    blocked_external_requests: list[dict[str, object]] = []
     results: dict[str, object] = {"themes": {}, "previews": {}}
 
     def capture_preview(name: str, filename: str, verify: Callable[[], dict[str, object]]) -> None:
@@ -126,6 +128,22 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
             results["browser"] = str(executable)
         context: BrowserContext = browser.new_context(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
         context.add_init_script("if (window.top === window) { localStorage.setItem('lile-lang', 'en'); localStorage.setItem('lile-theme', 'light'); }")
+
+        local_port = urlsplit(base_url).port
+
+        def allow_local_request(route) -> None:
+            target = urlsplit(route.request.url)
+            if target.scheme == "http" and target.hostname == "127.0.0.1" and target.port == local_port:
+                route.continue_()
+                return
+            blocked_external_requests.append({
+                "scheme": target.scheme,
+                "host": target.hostname,
+                "port": target.port,
+            })
+            route.abort()
+
+        context.route("**/*", allow_local_request)
         page = context.new_page()
         page.on("pageerror", lambda error: console_errors.append(f"pageerror: {getattr(error, 'stack', str(error))}"))
         page.on("console", lambda message: console_errors.append(f"console.error: {message.text} at {message.location}") if message.type == "error" else None)
@@ -147,6 +165,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         page.screenshot(path=str(output / "home-empty-light-en-small.png"), full_page=True)
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("language-zh").click()
         page.locator(".modal-card .modal-head button").click()
         page.get_by_role("heading", name="从一个文件开始").wait_for(timeout=5_000)
@@ -155,6 +174,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         page.screenshot(path=str(output / "home-empty-light-zh-large.png"), full_page=True)
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("language-en").click()
         page.locator(".modal-card .modal-head button").click()
         results["home"] = "minimal file-first home has Open file and New draft; empty recents are hidden; English and Chinese at desktop and mobile sizes"
@@ -170,9 +190,12 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
         page.get_by_role("heading", name="Workspace settings").wait_for()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("engine-claude").wait_for()
+        page.get_by_test_id("settings-section-workspace").click()
         page.get_by_test_id("manage-skills").wait_for()
         page.get_by_test_id("manage-memory").wait_for()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_role("button", name="Dark").click()
         dark_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         page.screenshot(path=str(output / "settings-dark.png"), full_page=True)
@@ -180,12 +203,14 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         page.screenshot(path=str(output / "home-empty-dark-en-large.png"), full_page=True)
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_role("button", name="Light").click()
         light_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         results["themes"] = {"dark": dark_background, "light": light_background}
         assert dark_background and light_background and dark_background != light_background, (
             f"theme controls did not change --bg (dark={dark_background!r}, light={light_background!r})"
         )
+        page.get_by_test_id("settings-section-workspace").click()
         page.get_by_test_id("manage-memory").click()
         assert_visible(page, ".brain-panel", "Second Brain entry from settings")
         page.screenshot(path=str(output / "settings-memory.png"), full_page=True)
@@ -195,6 +220,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         # submitting a task or invoking an engine.
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         codex = page.get_by_test_id("engine-codex")
         codex.wait_for(state="visible")
         page.screenshot(path=str(output / "settings-engine.png"), full_page=True)
@@ -206,6 +232,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         # Open the skills manager and confirm the embedded built-ins are visible.
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-workspace").click()
         page.get_by_test_id("manage-skills").click()
         page.get_by_role("heading", name="Skills").wait_for()
         skill_names = page.locator(".skill-info b").all_text_contents()
@@ -292,6 +319,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         page.get_by_role("button", name="Close preview", exact=True).first.click()
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_role("button", name="Light").click()
         page.locator(".modal-card .modal-head button").click()
         page.screenshot(path=str(output / "home-final-light.png"), full_page=True)
@@ -302,6 +330,9 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
             preview_failures.append("browser console/runtime errors: " + " | ".join(console_errors))
         if http_errors:
             preview_failures.append("HTTP errors: " + json.dumps(http_errors))
+        results["blocked_external_requests"] = blocked_external_requests
+        if blocked_external_requests:
+            preview_failures.append("non-local browser requests were blocked: " + json.dumps(blocked_external_requests))
         results["failures"] = preview_failures
         context.close()
         browser.close()
@@ -340,6 +371,17 @@ def main() -> int:
             with log_path.open("wb") as log:
                 env = os.environ.copy()
                 env["LILE_DATA_DIR"] = str(data_dir)
+                profile_dir = temp / "user-profile"
+                roaming_dir = profile_dir / "AppData" / "Roaming"
+                local_dir = profile_dir / "AppData" / "Local"
+                for directory in (profile_dir, roaming_dir, local_dir):
+                    directory.mkdir(parents=True, exist_ok=True)
+                env["USERPROFILE"] = str(profile_dir)
+                env["HOME"] = str(profile_dir)
+                env["APPDATA"] = str(roaming_dir)
+                env["LOCALAPPDATA"] = str(local_dir)
+                for name in ("OPENROUTER_API_KEY", "BADLANDS_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+                    env.pop(name, None)
                 process = subprocess.Popen(
                     [str(binary), "serve", "--port", str(port)],
                     cwd=ROOT,

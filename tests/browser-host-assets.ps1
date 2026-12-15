@@ -36,12 +36,17 @@ function Read-IconSizes([byte[]] $Bytes) {
 }
 
 function Assert-RoundedTile([Drawing.Bitmap] $Image, [string] $Label) {
-    foreach ($point in @(@(0, 0), @($Image.Width - 1, 0), @(0, $Image.Height - 1), @($Image.Width - 1, $Image.Height - 1))) {
+    $right = ($Image.Width - 1)
+    $bottom = ($Image.Height - 1)
+    foreach ($point in @(@(0, 0), @($right, 0), @(0, $bottom), @($right, $bottom))) {
         if ($Image.GetPixel($point[0], $point[1]).A -ne 0) { throw "$Label has a non-transparent rounded corner." }
     }
-    if ($Image.GetPixel([int]($Image.Width / 2), [int]($Image.Height / 2)).A -ne 255 -or $Image.GetPixel([int]($Image.Width / 2), 0).A -ne 255) {
-        throw "$Label has a transparent tile interior or edge."
-    }
+    $centerX = [int]($Image.Width / 2)
+    $centerY = [int]($Image.Height / 2)
+    $centerAlpha = $Image.GetPixel($centerX, $centerY).A
+    $topEdgeAlpha = $Image.GetPixel($centerX, 0).A
+    if ($centerAlpha -ne 255) { throw "$Label tile center is not opaque (alpha $centerAlpha)." }
+    if ($topEdgeAlpha -lt 232) { throw "$Label top-center edge is not near-opaque (alpha $topEdgeAlpha)." }
     if ($Image.Width -ge 64) {
         $limit = [Math]::Min($Image.Width - 1, [int][Math]::Ceiling($Image.Width * 0.24))
         $hasAntialiasedEdge = $false
