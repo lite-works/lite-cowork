@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -181,6 +183,292 @@ func TestProviderCheckFailsClosedWithoutLeaking(t *testing.T) {
 				t.Fatalf("upstream calls = %d", calls)
 			}
 		})
+	}
+}
+
+func installCheckTransport(t *testing.T, roundTrip func(*http.Request) (*http.Response, error)) {
+	t.Helper()
+	old := checkHTTPClient
+	checkHTTPClient = &http.Client{
+		Timeout: time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: suggestionRoundTripper(roundTrip),
+	}
+	t.Cleanup(func() { checkHTTPClient = old })
+}
+
+func checkResponseBody(t *testing.T, response *httptest.ResponseRecorder) map[string]any {
+	t.Helper()
+	var body map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
+		t.Fatalf("response body is not JSON: %v: %s", err, response.Body.String())
+	}
+	return body
+}
+
+func TestProviderKeyCheckUsesRememberedKeyWithoutModelInvocation(t *testing.T) {
+	a, state, handler := testApp(t)
+	key := "dummy-openrouter-key"
+	storeProvider(t, a, provider.Config{
+		Provider: provider.ProviderOpenRouter,
+		Model:    provider.DefaultOpenRouterModel,
+		Auth:     provider.AuthXAPIKey,
+		Key:      key,
+		Remember: true,
+	})
+	savedPath := filepath.Join(state, "provider.json")
+	saved, err := os.ReadFile(savedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(saved), key) {
+		t.Fatal("Remember did not persist the dummy key in plaintext")
+	}
+	a.provider = provider.NewStore(state)
+
+	calls := 0
+	installCheckTransport(t, func(request *http.Request) (*http.Response, error) {
+		calls++
+		if request.Method != http.MethodGet || request.URL.String() != openRouterKeyEndpoint {
+			t.Fatalf("request = %s %s; want GET %s", request.Method, request.URL, openRouterKeyEndpoint)
+		}
+		if got := request.Header.Get("Authorization"); got != "Bearer "+key {
+			t.Fatalf("Authorization = %q; want exact saved Bearer key", got)
+		}
+		if request.Body != nil {
+			body, readErr := io.ReadAll(request.Body)
+			if readErr != nil || len(body) != 0 {
+				t.Fatalf("key verification sent a request body: %q, err %v", body, readErr)
+			}
+		}
+		return jsonResponse(http.StatusOK, `{"data":{"label":"private-account-metadata","usage":17}}`), nil
+	})
+
+	response := request(t, handler, http.MethodPost, "/api/check?mode=key", nil)
+	if response.Code != http.StatusOK {
+		t.Fatalf("key check = %d %s", response.Code, response.Body)
+	}
+	body := checkResponseBody(t, response)
+	if body["ok"] != true || len(body) != 1 {
+		t.Fatalf("key check response = %v; want only {ok:true}", body)
+	}
+	if strings.Contains(response.Body.String(), key) || strings.Contains(response.Body.String(), "private-account-metadata") {
+		t.Fatalf("key check echoed sensitive data: %s", response.Body)
+	}
+	if calls != 1 {
+		t.Fatalf("upstream calls = %d; want exactly one key lookup", calls)
+	}
+}
+
+func TestProviderKeyCheckFailuresAreClassifiedAndRedacted(t *testing.T) {
+	key := "dummy-openrouter-key"
+	for _, tc := range []struct {
+		name           string
+		upstreamStatus int
+		localStatus    int
+		code           string
+	}{
+		{name: "unauthorized", upstreamStatus: http.StatusUnauthorized, localStatus: http.StatusUnauthorized, code: "unauthorized"},
+		{name: "forbidden", upstreamStatus: http.StatusForbidden, localStatus: http.StatusForbidden, code: "forbidden"},
+		{name: "credits", upstreamStatus: http.StatusPaymentRequired, localStatus: http.StatusPaymentRequired, code: "credits"},
+		{name: "rate limit", upstreamStatus: http.StatusTooManyRequests, localStatus: http.StatusTooManyRequests, code: "rate_limit"},
+		{name: "provider", upstreamStatus: http.StatusServiceUnavailable, localStatus: http.StatusBadGateway, code: "provider"},
+		{name: "redirect", upstreamStatus: http.StatusFound, localStatus: http.StatusBadGateway, code: "provider"},
+		{name: "invalid response", upstreamStatus: http.StatusOK, localStatus: http.StatusBadGateway, code: "invalid_response"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, handler := testApp(t)
+			storeProvider(t, a, provider.Config{Provider: provider.ProviderOpenRouter, Model: provider.DefaultOpenRouterModel, Key: key})
+			calls := 0
+			installCheckTransport(t, func(request *http.Request) (*http.Response, error) {
+				calls++
+				if tc.name == "invalid response" {
+					return jsonResponse(http.StatusOK, "not-json-private-upstream-body"), nil
+				}
+				response := jsonResponse(tc.upstreamStatus, "private-upstream-detail-"+key)
+				if tc.name == "redirect" {
+					response.Header.Set("Location", "https://redirect.invalid/collect")
+				}
+				return response, nil
+			})
+
+			response := request(t, handler, http.MethodPost, "/api/check?mode=key", nil)
+			if response.Code != tc.localStatus {
+				t.Fatalf("status = %d; want %d, body=%s", response.Code, tc.localStatus, response.Body)
+			}
+			body := checkResponseBody(t, response)
+			if body["code"] != tc.code || body["error"] == "" {
+				t.Fatalf("error response = %v; want code %q and a message", body, tc.code)
+			}
+			if tc.upstreamStatus != http.StatusOK && body["upstreamStatus"] != float64(tc.upstreamStatus) {
+				t.Fatalf("upstreamStatus = %v; want %d", body["upstreamStatus"], tc.upstreamStatus)
+			}
+			for _, secret := range []string{key, "private-upstream-detail", "not-json-private-upstream-body"} {
+				if strings.Contains(response.Body.String(), secret) {
+					t.Fatalf("error response leaked %q: %s", secret, response.Body)
+				}
+			}
+			if calls != 1 {
+				t.Fatalf("upstream calls = %d; want exactly 1 (no redirect following)", calls)
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		cause  error
+		status int
+		code   string
+	}{
+		{name: "timeout", cause: context.DeadlineExceeded, status: http.StatusGatewayTimeout, code: "timeout"},
+		{name: "network", cause: errors.New("transport private-upstream-detail-" + key), status: http.StatusBadGateway, code: "network"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, _, handler := testApp(t)
+			storeProvider(t, a, provider.Config{Provider: provider.ProviderOpenRouter, Model: provider.DefaultOpenRouterModel, Key: key})
+			installCheckTransport(t, func(*http.Request) (*http.Response, error) { return nil, tc.cause })
+			response := request(t, handler, http.MethodPost, "/api/check?mode=key", nil)
+			if response.Code != tc.status {
+				t.Fatalf("status = %d; want %d, body=%s", response.Code, tc.status, response.Body)
+			}
+			body := checkResponseBody(t, response)
+			if body["code"] != tc.code {
+				t.Fatalf("error response = %v; want code %q", body, tc.code)
+			}
+			if strings.Contains(response.Body.String(), key) || strings.Contains(response.Body.String(), "transport private-upstream-detail") {
+				t.Fatalf("transport failure leaked sensitive data: %s", response.Body)
+			}
+		})
+	}
+}
+
+func TestProviderKeyCheckUnsupportedAndRememberOffStayOffline(t *testing.T) {
+	key := "session-only-dummy-key"
+	a, state, handler := testApp(t)
+	storeProvider(t, a, provider.Config{Provider: provider.ProviderOpenRouter, Model: provider.DefaultOpenRouterModel, Key: key})
+	savedPath := filepath.Join(state, "provider.json")
+	saved, err := os.ReadFile(savedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), key) {
+		t.Fatal("Remember=false persisted the dummy key")
+	}
+	legacyPath := filepath.Join(state, "openrouter.dpapi")
+	legacy := []byte("legacy-dpapi-fixture")
+	if err := os.WriteFile(legacyPath, legacy, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a.provider = provider.NewStore(state)
+	calls := 0
+	installCheckTransport(t, func(*http.Request) (*http.Response, error) {
+		calls++
+		return jsonResponse(http.StatusOK, `{"data":{}}`), nil
+	})
+	response := request(t, handler, http.MethodPost, "/api/check?mode=key", nil)
+	if response.Code != http.StatusBadRequest || checkResponseBody(t, response)["code"] != "missing_key" {
+		t.Fatalf("reopened session-only key response = %d %s", response.Code, response.Body)
+	}
+	if calls != 0 {
+		t.Fatalf("missing key triggered %d upstream requests", calls)
+	}
+	legacyAfter, err := os.ReadFile(legacyPath)
+	if err != nil || string(legacyAfter) != string(legacy) {
+		t.Fatalf("legacy DPAPI fixture was changed or unreadable: %q, err %v", legacyAfter, err)
+	}
+
+	custom := provider.NewStore(filepath.Join(state, "custom"))
+	if err := custom.Save(provider.Config{Provider: provider.ProviderOpenAI, BaseURL: "https://custom.example/v1", Protocol: provider.ProtocolChat, Model: "test-model", Key: "source-key", Remember: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := custom.Save(provider.Config{Provider: provider.ProviderOpenAI, BaseURL: "https://other.example/v1", Protocol: provider.ProtocolChat, Model: "test-model", Remember: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := custom.Active(); err == nil {
+		t.Fatal("changing destination reused the previous key")
+	}
+	customData, err := os.ReadFile(filepath.Join(state, "custom", "provider.json"))
+	if err != nil || strings.Contains(string(customData), "source-key") {
+		t.Fatalf("changed destination retained source key: %s, err %v", customData, err)
+	}
+
+	unsupportedApp, _, unsupportedHandler := testApp(t)
+	storeProvider(t, unsupportedApp, provider.Config{Provider: provider.ProviderOpenAI, BaseURL: "https://custom.example/v1", Protocol: provider.ProtocolChat, Model: "test-model", Key: key})
+	unsupported := request(t, unsupportedHandler, http.MethodPost, "/api/check?mode=key", nil)
+	if unsupported.Code != http.StatusBadRequest || checkResponseBody(t, unsupported)["code"] != "unsupported" {
+		t.Fatalf("custom provider key mode = %d %s", unsupported.Code, unsupported.Body)
+	}
+	duplicate := request(t, unsupportedHandler, http.MethodPost, "/api/check?mode=key&mode=other", nil)
+	if duplicate.Code != http.StatusBadRequest || checkResponseBody(t, duplicate)["code"] != "unsupported" {
+		t.Fatalf("duplicate mode parameters = %d %s", duplicate.Code, duplicate.Body)
+	}
+	if calls != 0 {
+		t.Fatalf("unsupported mode triggered an upstream request; calls=%d", calls)
+	}
+}
+
+func TestProviderModelCheckKeepsOpenRouterModelIdentifiersDistinct(t *testing.T) {
+	for _, model := range []string{"@preset/auto", "openrouter/auto"} {
+		t.Run(model, func(t *testing.T) {
+			a, _, handler := testApp(t)
+			storeProvider(t, a, provider.Config{Provider: provider.ProviderOpenRouter, Model: model, Key: "model-check-dummy-key"})
+			calls := 0
+			installCheckTransport(t, func(request *http.Request) (*http.Response, error) {
+				calls++
+				if request.Method != http.MethodPost || request.URL.Host != "openrouter.ai" || strings.HasSuffix(request.URL.Path, "/key") {
+					t.Fatalf("legacy check request = %s %s", request.Method, request.URL)
+				}
+				payload, err := io.ReadAll(request.Body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var sent map[string]any
+				if err := json.Unmarshal(payload, &sent); err != nil {
+					t.Fatal(err)
+				}
+				if sent["model"] != model {
+					t.Fatalf("model = %v; want exact %q", sent["model"], model)
+				}
+				switch {
+				case strings.HasSuffix(request.URL.Path, "/responses"):
+					return jsonResponse(http.StatusOK, `{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`), nil
+				case strings.HasSuffix(request.URL.Path, "/messages"):
+					return jsonResponse(http.StatusOK, `{"stop_reason":"end_turn","content":[{"type":"text","text":"ok"}]}`), nil
+				default:
+					return jsonResponse(http.StatusOK, `{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`), nil
+				}
+			})
+			response := request(t, handler, http.MethodPost, "/api/check", map[string]any{})
+			if response.Code != http.StatusOK || checkResponseBody(t, response)["ok"] != true {
+				t.Fatalf("model check = %d %s", response.Code, response.Body)
+			}
+			if calls != 1 {
+				t.Fatalf("model probe calls = %d; want 1", calls)
+			}
+		})
+	}
+}
+
+func TestProviderKeyCheckRejectsNoncanonicalOpenRouterBeforeRequest(t *testing.T) {
+	calls := 0
+	installCheckTransport(t, func(*http.Request) (*http.Response, error) {
+		calls++
+		return jsonResponse(http.StatusOK, `{"data":{}}`), nil
+	})
+	err := checkOpenRouterKey(provider.Config{
+		Provider: provider.ProviderOpenRouter,
+		BaseURL:  "https://attacker.invalid/api/v1",
+		Model:    provider.DefaultOpenRouterModel,
+		Key:      "dummy-noncanonical-key",
+	})
+	var failure *providerCheckError
+	if !errors.As(err, &failure) || failure.statusCode != http.StatusBadRequest || failure.code != "unsupported" {
+		t.Fatalf("noncanonical OpenRouter destination error = %v; want unsupported", err)
+	}
+	if calls != 0 {
+		t.Fatalf("noncanonical destination triggered %d requests", calls)
 	}
 }
 

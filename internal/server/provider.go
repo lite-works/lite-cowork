@@ -2,10 +2,12 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -211,38 +213,148 @@ var checkHTTPClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
+const openRouterKeyEndpoint = "https://openrouter.ai/api/v1/key"
+
+type providerCheckError struct {
+	statusCode     int
+	code           string
+	message        string
+	upstreamStatus int
+}
+
+func (e *providerCheckError) Error() string { return e.message }
+
+func checkFailure(statusCode int, code, message string, upstreamStatus int) error {
+	return &providerCheckError{statusCode: statusCode, code: code, message: message, upstreamStatus: upstreamStatus}
+}
+
+func checkTransportFailure(err error, modelCheck bool) error {
+	var networkErr net.Error
+	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
+		message := "OpenRouter key check timed out"
+		if modelCheck {
+			message = "AI service connection failed"
+		}
+		return checkFailure(http.StatusGatewayTimeout, "timeout", message, 0)
+	}
+	message := "OpenRouter key check could not reach the service"
+	if modelCheck {
+		message = "AI service connection failed"
+	}
+	return checkFailure(http.StatusBadGateway, "network", message, 0)
+}
+
+func checkUpstreamStatus(status int, modelCheck bool) error {
+	message := fmt.Sprintf("OpenRouter key check failed (HTTP %d)", status)
+	if modelCheck {
+		message = fmt.Sprintf("AI service check failed (HTTP %d)", status)
+	}
+	localStatus := http.StatusBadGateway
+	code := "provider"
+	switch status {
+	case http.StatusUnauthorized:
+		localStatus, code = http.StatusUnauthorized, "unauthorized"
+	case http.StatusForbidden:
+		localStatus, code = http.StatusForbidden, "forbidden"
+	case http.StatusPaymentRequired:
+		localStatus, code = http.StatusPaymentRequired, "credits"
+	case http.StatusTooManyRequests:
+		localStatus, code = http.StatusTooManyRequests, "rate_limit"
+	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+		if modelCheck {
+			localStatus, code = http.StatusBadRequest, "model"
+		}
+	}
+	return checkFailure(localStatus, code, message, status)
+}
+
+func invalidCheckResponse(modelCheck bool) error {
+	message := "OpenRouter key check failed (invalid response)"
+	if modelCheck {
+		message = "AI service check failed (invalid response)"
+	}
+	return checkFailure(http.StatusBadGateway, "invalid_response", message, 0)
+}
+
+func respondCheckFailure(w http.ResponseWriter, err error) {
+	var failure *providerCheckError
+	if !errors.As(err, &failure) {
+		failure = &providerCheckError{statusCode: http.StatusBadGateway, code: "provider", message: "AI service check failed"}
+	}
+	body := object{"error": failure.message, "code": failure.code}
+	if failure.upstreamStatus != 0 {
+		body["upstreamStatus"] = failure.upstreamStatus
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(failure.statusCode)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
 // checkProvider tests the saved settings against the AI service. The upstream
 // answer is never echoed back to the caller.
 func checkProvider(config provider.Config) error {
 	endpoint := config.Endpoint("")
 	if endpoint == "" {
-		return errors.New("AI service is not configured")
+		return checkFailure(http.StatusBadRequest, "provider", "AI service is not configured", 0)
 	}
 	protocol := providerProtocol(config, "")
 	payload, err := providerPayload(config, protocol, "You are a connectivity probe.", "Reply with the single word: ok.", 32)
 	if err != nil {
-		return errors.New("AI service check could not be prepared")
+		return checkFailure(http.StatusBadRequest, "model", "AI service check could not be prepared", 0)
 	}
 	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return errors.New("AI service check could not be prepared")
+		return checkFailure(http.StatusBadRequest, "provider", "AI service check could not be prepared", 0)
 	}
 	req.Header.Set("Accept", "application/json")
 	config.Authorize(req)
 	resp, err := checkHTTPClient.Do(req)
 	if err != nil {
-		return errors.New("AI service connection failed")
+		return checkTransportFailure(err, true)
 	}
 	defer resp.Body.Close()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, providerMaxResponse))
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("AI service check failed (HTTP %d)", resp.StatusCode)
+		return checkUpstreamStatus(resp.StatusCode, true)
 	}
 	if readErr != nil {
-		return errors.New("AI service check failed (invalid response)")
+		return checkTransportFailure(readErr, true)
 	}
 	if _, err := providerReply(protocol, body, false); err != nil {
-		return errors.New("AI service check failed (invalid response)")
+		return invalidCheckResponse(true)
+	}
+	return nil
+}
+
+func checkOpenRouterKey(config provider.Config) error {
+	config, err := provider.Normalize(config)
+	if err != nil || config.Provider != provider.ProviderOpenRouter || config.BaseURL != strings.TrimSuffix(openRouterKeyEndpoint, "/key") {
+		return checkFailure(http.StatusBadRequest, "unsupported", "Key verification is only available for native OpenRouter", 0)
+	}
+	if strings.TrimSpace(config.Key) == "" {
+		return checkFailure(http.StatusBadRequest, "missing_key", "OpenRouter API key is not configured", 0)
+	}
+	req, err := http.NewRequest(http.MethodGet, openRouterKeyEndpoint, nil)
+	if err != nil {
+		return checkFailure(http.StatusBadGateway, "provider", "OpenRouter key check could not be prepared", 0)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+config.Key)
+	resp, err := checkHTTPClient.Do(req)
+	if err != nil {
+		return checkTransportFailure(err, false)
+	}
+	defer resp.Body.Close()
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, providerMaxResponse))
+	if resp.StatusCode != http.StatusOK {
+		return checkUpstreamStatus(resp.StatusCode, false)
+	}
+	if readErr != nil {
+		return checkTransportFailure(readErr, false)
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+		return invalidCheckResponse(false)
 	}
 	return nil
 }
