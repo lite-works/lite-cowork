@@ -353,6 +353,7 @@ function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [nativeDocument, setNativeDocument] = useState<NativeDocument | null>(null);
   const [nativeDirty, setNativeDirty] = useState(false);
+  const [workspaceDocumentDirty, setWorkspaceDocumentDirty] = useState(false);
   const [recentFiles, setRecentFiles] = useState<RecentDocument[]>([]);
   const [openingNativeFile, setOpeningNativeFile] = useState(false);
   const [showAIComposer, setShowAIComposer] = useState(false);
@@ -492,11 +493,10 @@ function App() {
   useEffect(() => { if (state?.local) void loadRecentFiles(); }, [state?.local, loadRecentFiles]);
   const openNativeFile = async () => {
     if (openingNativeFile) return;
-    if (nativeDocument && nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return;
     setOpeningNativeFile(true);
     try {
       const result = await standalone.open();
-      if ("cancelled" in result) return;
+      if ("cancelled" in result || !leaveDocument()) return;
       setError("");
       setNativeDocument(result);
       setNativeDirty(false);
@@ -505,16 +505,17 @@ function App() {
     finally { setOpeningNativeFile(false); }
   };
   const openRecentFile = async (recent: RecentDocument) => {
-    if (nativeDocument && nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return;
     try {
-      setNativeDocument(await standalone.reopen(recent.id));
+      const document = await standalone.reopen(recent.id);
+      if (!leaveDocument()) return;
+      setNativeDocument(document);
       setError("");
       setNativeDirty(false);
       void loadRecentFiles();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not reopen file"); }
   };
   const createNativeDraft = () => {
-    if (nativeDocument && nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return;
+    if (!leaveDocument()) return;
     setNativeDocument({ documentId: "", name: lang === "zh" ? "未命名.md" : "Untitled.md", content: standalone.encodeText(""), mimeType: "text/markdown" });
     setNativeDirty(false);
   };
@@ -522,11 +523,11 @@ function App() {
     event.preventDefault();
     const picked = event.dataTransfer.files[0];
     if (!picked) return;
-    if (nativeDocument && nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return;
     if (picked.size > 16 * 1024 * 1024) { setError(lang === "zh" ? "请选择不超过 16 MiB 的文件" : "Choose a file up to 16 MiB"); return; }
     const bytes = new Uint8Array(await picked.arrayBuffer());
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    if (!leaveDocument()) return;
     setNativeDocument({ documentId: "", name: picked.name, content: btoa(binary), mimeType: picked.type || "application/octet-stream" });
     setNativeDirty(false);
   };
@@ -746,11 +747,12 @@ function App() {
       const added = await api.addWorkspace();
       if ("cancelled" in added) return;
       if (added.id) {
-        const next = await loadState();
-        if (next?.workspaces.some((item) => item.id === added.id)) {
-          setWorkspace(added.id);
-          localStorage.setItem("lile-workspace", added.id);
-          return added.id;
+        const next = await api.state();
+        if (next.workspaces.some((item) => item.id === added.id)) {
+          setState(next);
+          setAuthError("");
+          syncProviderConfig(next);
+          return changeWorkspace(added.id, next.workspaces) ? added.id : undefined;
         }
         setError(lang === "zh"
           ? "文件夹已添加，但尚未出现在工作区列表中。请刷新后重试。"
@@ -969,6 +971,7 @@ function App() {
   };
   // Ordinary requests are handed to the existing AI composer.
   const runTaskEntry = (request: string) => {
+    if (!leaveDocument()) return;
     setPrompt(request);
     setShowAIComposer(true);
     requestAnimationFrame(() => input.current?.focus());
@@ -998,16 +1001,18 @@ function App() {
     }
     setSidebarOpen(false);
   };
-  const changeWorkspace = (id: string) => {
-    if (!state?.workspaces.some((item) => item.id === id)) return;
-    setWorkspace(id);
-    localStorage.setItem("lile-workspace", id);
-    setActivePanel("workspace");
+  const changeWorkspace = (id: string, available = state?.workspaces) => {
+    if (!available?.some((item) => item.id === id)) return false;
     if (workspace !== id) {
+      if (!leaveDocument()) return false;
       setSelected(null);
       setDrawer(false);
       setExplorerOpen(true);
+      setActivePanel("workspace");
     }
+    setWorkspace(id);
+    localStorage.setItem("lile-workspace", id);
+    return true;
   };
   const restoreDefaultWorkspace = async () => {
     if (!state?.local || restoringDefaultWorkspace) return;
@@ -1024,8 +1029,12 @@ function App() {
       setState(next);
       setAuthError("");
       syncProviderConfig(next);
-      setWorkspace(restored.id);
-      localStorage.setItem("lile-workspace", restored.id);
+      if (!changeWorkspace(restored.id, next.workspaces)) {
+        setWorkspaceError(lang === "zh"
+          ? "默认文件夹已恢复；未放弃未保存的文档，因此保留了当前工作区。"
+          : "The default folder was restored, but the current workspace was kept to preserve your unsaved document.");
+        return;
+      }
       setWorkspaceError("");
       refreshWorkspaceFiles(restored.id);
     } catch (e) {
@@ -1035,9 +1044,12 @@ function App() {
     }
   };
   const leaveDocument = () => {
-    if (nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return false;
+    if ((nativeDirty || workspaceDocumentDirty) && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return false;
     setNativeDirty(false);
     setNativeDocument(null);
+    setWorkspaceDocumentDirty(false);
+    setFile("");
+    setWorkspaceFile(false);
     return true;
   };
   const createThread = () => {
@@ -1231,11 +1243,9 @@ function App() {
                 key={w.id}
                 className={`project-row ${workspace === w.id ? "selected" : ""}`}
                 onClick={() => {
-                  if (!leaveDocument()) return;
-                  changeWorkspace(w.id);
+                  if (!changeWorkspace(w.id)) return;
                   setDrawer(false);
                   setExplorerOpen(true);
-                  setSelected(null);
                   setSidebarOpen(false);
                 }}
               >
@@ -1359,7 +1369,9 @@ function App() {
                   onClose={() => {
                     setFile("");
                     setWorkspaceFile(false);
+                    setWorkspaceDocumentDirty(false);
                   }}
+                  onDirtyChange={setWorkspaceDocumentDirty}
                   onSaved={(path, useWorkspaceFile = false) => {
                     setFile(path);
                     setWorkspaceFile(useWorkspaceFile);
