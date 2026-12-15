@@ -26,7 +26,25 @@ import (
 	assets "lile/runtime"
 )
 
-const image = "lile-runner:r3"
+const (
+	image              = "lile-runner:r3"
+	MaxAttachmentBytes = 16 << 20
+)
+
+type Attachment struct {
+	Name  string
+	Bytes []byte
+}
+
+func ValidateAttachment(name string, data []byte) error {
+	if !workspace.Allowed(name) || strings.ContainsAny(name, "/\\") {
+		return errors.New("invalid attachment filename")
+	}
+	if len(data) > MaxAttachmentBytes {
+		return errors.New("attachment exceeds 16 MiB")
+	}
+	return nil
+}
 
 var buildMu sync.Mutex
 
@@ -76,6 +94,7 @@ type Task struct {
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
+	Attachment                                     *Attachment
 }
 
 // settings resolves the destination, the credential and the model of a task.
@@ -131,10 +150,18 @@ func (t Task) input(ctx context.Context, id string) error {
 	if err = c.Start(); err != nil {
 		return err
 	}
-	tw := tar.NewWriter(in)
+	err = errors.Join(t.writeInputArchive(in), in.Close(), c.Wait())
+	if err != nil {
+		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+	}
+	return nil
+}
+
+func (t Task) writeInputArchive(dst io.Writer) error {
+	tw := tar.NewWriter(dst)
 	put := func(name string, data []byte, mode int64) error {
 		uid := 1000
-		if strings.HasPrefix(name, "opt/skill/") || name == "tmp/lile.cjs" {
+		if strings.HasPrefix(name, "opt/skill/") || strings.HasPrefix(name, "opt/lile-attachment/") || name == "tmp/lile.cjs" {
 			uid = 0
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Uid: uid, Gid: uid}); err != nil {
@@ -143,7 +170,7 @@ func (t Task) input(ctx context.Context, id string) error {
 		_, err := tw.Write(data)
 		return err
 	}
-	err = put("tmp/lile.cjs", assets.Relay, 0644)
+	err := put("tmp/lile.cjs", assets.Relay, 0644)
 	for root, dst := range map[string]string{t.Base: "work", t.Skill: "opt/skill"} {
 		if root == "" || err != nil {
 			continue
@@ -171,11 +198,15 @@ func (t Task) input(ctx context.Context, id string) error {
 			return put(target, b, 0755)
 		})
 	}
-	err = errors.Join(err, tw.Close(), in.Close(), c.Wait())
-	if err != nil {
-		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+	if err == nil && t.Attachment != nil {
+		if err = ValidateAttachment(t.Attachment.Name, t.Attachment.Bytes); err == nil {
+			err = tw.WriteHeader(&tar.Header{Name: "opt/lile-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
+		}
+		if err == nil {
+			err = put(path.Join("opt/lile-attachment", t.Attachment.Name), t.Attachment.Bytes, 0444)
+		}
 	}
-	return nil
+	return errors.Join(err, tw.Close())
 }
 func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	ctx, cancel := context.WithCancel(ctx)

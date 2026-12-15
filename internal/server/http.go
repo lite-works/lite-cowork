@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -47,6 +49,95 @@ func pick() (string, error) {
 		return "", errors.New("folder selection cancelled")
 	}
 	return s, err
+}
+
+const (
+	maxTaskInputBytes     = 128 << 10
+	maxTaskMultipartExtra = 256 << 10
+)
+
+func taskRequest(w http.ResponseWriter, r *http.Request) (Task, *sandbox.Attachment, error) {
+	contentType := r.Header.Get("Content-Type")
+	mediaType, _, mediaErr := mime.ParseMediaType(contentType)
+	if mediaErr != nil && strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
+		return Task{}, nil, errors.New("invalid multipart task request")
+	}
+	if mediaType != "multipart/form-data" {
+		var t Task
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTaskInputBytes)).Decode(&t)
+		return t, nil, err
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, sandbox.MaxAttachmentBytes+maxTaskMultipartExtra)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return Task{}, nil, errors.New("invalid multipart task request")
+	}
+	var input []byte
+	inputSeen := false
+	var attachment *sandbox.Attachment
+	for {
+		part, nextErr := reader.NextPart()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			return Task{}, nil, errors.New("invalid multipart task request")
+		}
+		_, params, dispositionErr := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if dispositionErr != nil || params["name"] == "" {
+			return Task{}, nil, errors.New("invalid multipart task field")
+		}
+		field := params["name"]
+		filename, hasFilename := params["filename"]
+		if params["filename*"] != "" {
+			return Task{}, nil, errors.New("extended attachment filenames are not supported")
+		}
+		switch field {
+		case "input":
+			if inputSeen || hasFilename {
+				return Task{}, nil, errors.New("multipart task input must be one JSON field")
+			}
+			inputSeen = true
+			input, err = io.ReadAll(io.LimitReader(part, maxTaskInputBytes+1))
+			if err != nil || len(input) > maxTaskInputBytes {
+				return Task{}, nil, errors.New("task input exceeds 128 KiB")
+			}
+		case "attachment":
+			if attachment != nil || !hasFilename || filename == "" || strings.ContainsAny(filename, "/\\") || !workspace.Allowed(filename) {
+				return Task{}, nil, errors.New("invalid attachment filename or multiple attachments")
+			}
+			data, readErr := io.ReadAll(io.LimitReader(part, sandbox.MaxAttachmentBytes+1))
+			if readErr != nil || len(data) > sandbox.MaxAttachmentBytes {
+				return Task{}, nil, errors.New("attachment exceeds 16 MiB")
+			}
+			attachment = &sandbox.Attachment{Name: filename, Bytes: data}
+		default:
+			return Task{}, nil, errors.New("unexpected multipart task field")
+		}
+		if closeErr := part.Close(); closeErr != nil {
+			return Task{}, nil, errors.New("invalid multipart task field")
+		}
+	}
+	if _, err = io.Copy(io.Discard, r.Body); err != nil {
+		return Task{}, nil, errors.New("multipart task request exceeds size limit")
+	}
+	if !inputSeen {
+		return Task{}, nil, errors.New("multipart task input is required")
+	}
+	var t Task
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	if err = decoder.Decode(&t); err != nil {
+		return Task{}, nil, errors.New("invalid task input JSON")
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return Task{}, nil, errors.New("task input must contain one JSON value")
+	}
+	if t.ID != "" {
+		return Task{}, nil, errors.New("multipart task requests cannot choose an id")
+	}
+	return t, attachment, nil
 }
 func (a *App) Handler(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
@@ -148,11 +239,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		respond(w, object{"local": local, "appsAvailable": local && appsLauncher() != "", "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
 	case "POST /api/tasks":
-		var t Task
-		if err := decode(&t); err != nil {
+		t, attachment, err := taskRequest(w, r)
+		if err != nil {
 			return err
 		}
-		res, err := a.start(t)
+		res, err := a.startWithAttachment(t, attachment)
 		respond(w, res, err)
 	case "GET /api/files", "GET /api/file", "POST /api/upload":
 		root, err := a.root(q.Get("workspace"))
