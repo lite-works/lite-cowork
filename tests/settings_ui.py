@@ -114,6 +114,17 @@ def run(exe: Path, output: Path) -> dict:
                 assert key_value(page) == "", "the key survived a destination change"
                 assert page.get_by_test_id("destination-changed").count() == 1, "the destination change is not reported"
 
+                # A different version of the address is another destination.
+                # The typed key never carries over to it.
+                page.get_by_test_id("provider-openai").click()
+                page.get_by_test_id("provider-base-url").fill("https://example.invalid/v1")
+                page.get_by_test_id("provider-key").fill(CUSTOM_KEY)
+                assert key_value(page) == CUSTOM_KEY, "the typed key was dropped"
+                page.get_by_test_id("provider-base-url").fill("https://example.invalid/v2")
+                assert key_value(page) == "", "the key survived a version change"
+                assert not page.get_by_test_id("provider-remember").is_checked(), (
+                    "the new destination kept the remembered credential")
+
                 # Authentication can only be turned off for a local service.
                 page.get_by_test_id("provider-openai").click()
                 page.get_by_test_id("provider-base-url").fill("https://api.openai.com/v1")

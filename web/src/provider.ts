@@ -147,9 +147,11 @@ export const engineForProvider = (
 };
 
 // A destination is the service plus its base URL. A saved key belongs to one
-// destination only and is never carried to another.
+// destination only and is never carried to another. Only the canonical
+// trailing /v1 is dropped, because it is the default of the known services.
+// Any other version or path names a different service and stays distinct.
 const trimBase = (value: string) =>
-  value.trim().replace(/\/+$/, "").replace(/\/v\d+$/, "");
+  value.trim().replace(/\/+$/, "").replace(/\/v1$/, "");
 
 // The address a destination really uses. OpenRouter always resolves to its
 // fixed public endpoint, so the stored and the typed form stay comparable.

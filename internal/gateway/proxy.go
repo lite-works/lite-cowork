@@ -235,7 +235,6 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 	if pl.body != nil {
 		c.Authorize(req)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("X-Title", "Lite Cowork")
 		if pl.protocol == provider.ProtocolMessages {
 			req.Header.Set("anthropic-version", provider.AnthropicVersion)
 		}
