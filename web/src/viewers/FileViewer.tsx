@@ -46,17 +46,27 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
     let active = true;
     setPayload(null);
     setError('');
-    if (nativeDocument) {
-      setPayload(Uint8Array.from(atob(nativeDocument.content), c => c.charCodeAt(0)));
-      return;
+    async function load() {
+      const bytes = nativeDocument
+        ? Uint8Array.from(atob(nativeDocument.content), c => c.charCodeAt(0))
+        : (await api.file(workspace, path, task)).bytes;
+      if (ext === 'docx' || ext === 'xlsx' || ext === 'pptx') {
+        const { inspectOffice } = await import('./officeSafety');
+        const result = await inspectOffice(bytes, ext);
+        if (result !== 'editable') throw new Error({
+          protected: t('Protected or signed file. Use the original Office application.', '文件已受保护或带签名，请使用原办公软件。'),
+          oversized: t('This document exceeds safe preview limits.', '文件超过安全预览限制。'),
+          unsupported: t('Unsupported Office content. Open it in the original application.', '文件包含不支持的内容，请使用原办公软件。'),
+          invalid: t('This document is damaged or encrypted. The original is unchanged.', '文件已损坏或加密，原件未更改。'),
+        }[result]);
+      }
+      if (active) setPayload(bytes);
     }
-    api.file(workspace, path, task).then(body => {
-      if (active) setPayload(body.bytes);
-    }).catch(e => {
+    void load().catch(e => {
       if (active) setError(e instanceof Error ? e.message : t('Unable to open file', '无法打开文件'));
     });
     return () => { active = false; };
-  }, [workspace, path, task, reload, nativeDocument]);
+  }, [workspace, path, task, reload, nativeDocument, ext, t]);
 
   useEffect(() => {
     let active = true;
@@ -141,7 +151,7 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   }, [dirty, onDirtyChange]);
   return <section className="file-viewer">
     <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label={t('Close preview', '关闭预览')}>×</button></header>
-    {error ? <div className="viewer-error"><AlertCircle size={16}/>{error}</div>
+    {error ? <div className="viewer-error" role="alert"><AlertCircle size={16}/>{error}</div>
       : payload === null ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading preview…', '正在加载预览…')}</div>
       : showBaselineLoading ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading original version…', '正在加载原始版本…')}</div>
       : <div className="viewer-scroll">
