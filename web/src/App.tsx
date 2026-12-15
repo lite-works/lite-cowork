@@ -77,6 +77,8 @@ type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied", "rejected"].includes(status);
+const MAX_TASK_ATTACHMENT_BYTES = 16 * 1024 * 1024;
+type ComposerAttachment = { file: File; workspace: string; taskId: string | null };
 
 const copy = {
   zh: {
@@ -114,7 +116,10 @@ const copy = {
     select: "选择工作文件夹",
     engine: "代理",
     run: "开始任务",
-    attach: "添加文件",
+    attach: "附加文件",
+    importWorkspace: "导入到工作区",
+    removeAttachment: "移除附件",
+    attachmentTooLarge: "附件不能超过 16 MiB，请选择较小的文件。",
     mention: "引用文件",
     slash: "使用技能",
     empty: "你的项目会出现在这里。添加一个文件夹开始工作。",
@@ -230,6 +235,9 @@ const copy = {
     engine: "Agent",
     run: "Start task",
     attach: "Attach file",
+    importWorkspace: "Import into workspace",
+    removeAttachment: "Remove attachment",
+    attachmentTooLarge: "Attachment must be 16 MiB or smaller. Choose a smaller file.",
     mention: "Reference a file",
     slash: "Use a skill",
     empty: "Your projects will show up here. Add a folder to get started.",
@@ -385,6 +393,8 @@ function App() {
   const [files, setFiles] = useState<string[]>([]);
   const [workspaceFilesById, setWorkspaceFilesById] = useState<Record<string, string[]>>({});
   const [workspaceSearch, setWorkspaceSearch] = useState("");
+  const [pendingAttachment, setPendingAttachment] = useState<ComposerAttachment | null>(null);
+  const pendingAttachmentRef = useRef<ComposerAttachment | null>(null);
   const [file, setFile] = useState("");
   const [workspaceFile, setWorkspaceFile] = useState(false);
   const [search, setSearch] = useState("");
@@ -410,6 +420,12 @@ function App() {
   );
   const [settingsEpoch, setSettingsEpoch] = useState(0);
   const current = state?.tasks.find((t) => t.id === selected);
+  const composerContextRef = useRef({ workspace, taskId: selected });
+  composerContextRef.current = { workspace, taskId: selected };
+  const activeComposerAttachment =
+    pendingAttachment?.workspace === workspace && pendingAttachment.taskId === selected
+      ? pendingAttachment.file
+      : null;
   const currentEvents = selected ? events[selected] || [] : [];
   const tools = currentEvents.filter((e) => e.type === "tool");
   const output = currentEvents
@@ -678,6 +694,8 @@ function App() {
   }, [allowedEngineKey]);
   const submit = async () => {
     if (!prompt.trim() || !workspace || busy) return;
+    const submissionWorkspace = workspace;
+    const submissionTaskId = selected;
     if (!state?.ready) {
       try {
         const diagnostic = await api.state(true);
@@ -685,18 +703,26 @@ function App() {
         if (!diagnostic.ready) { void openSettings(); return; }
       } catch { void openSettings(); return; }
     }
+    const activeContext = composerContextRef.current;
+    if (activeContext.workspace !== submissionWorkspace || activeContext.taskId !== submissionTaskId) return;
+    const queuedAttachment = pendingAttachmentRef.current;
+    const attachment =
+      queuedAttachment?.workspace === submissionWorkspace && queuedAttachment.taskId === submissionTaskId
+        ? queuedAttachment.file
+        : undefined;
     setBusy(true);
     setError("");
     try {
       const task = await api.createTask({
-        workspace,
+        workspace: submissionWorkspace,
         engine,
         prompt: prompt.trim(),
         skill: skill || undefined,
-        parent: current?.workspace === workspace && current.engine === engine && current.status !== "rejected" ? current.id : undefined,
+        parent: current?.workspace === submissionWorkspace && current.engine === engine && current.status !== "rejected" ? current.id : undefined,
         repeatOf: repeatOf || undefined,
-      });
+      }, attachment);
       setPrompt("");
+      clearComposerAttachment();
       setSkill("");
       setRepeatOf("");
       setSelected(task.id);
@@ -741,6 +767,28 @@ function App() {
       setError(e instanceof Error ? e.message : "File could not be added");
     }
   };
+  const updateComposerAttachment = (attachment: ComposerAttachment | null) => {
+    pendingAttachmentRef.current = attachment;
+    setPendingAttachment(attachment);
+  };
+  const selectComposerAttachment = (picked: File) => {
+    const context = composerContextRef.current;
+    if (!context.workspace) return;
+    if (picked.size > MAX_TASK_ATTACHMENT_BYTES) {
+      setError(c.attachmentTooLarge);
+      return;
+    }
+    updateComposerAttachment({ ...context, file: picked });
+    setError("");
+  };
+  const clearComposerAttachment = () => updateComposerAttachment(null);
+  useEffect(() => {
+    const attachment = pendingAttachmentRef.current;
+    if (attachment && (attachment.workspace !== workspace || attachment.taskId !== selected)) {
+      pendingAttachmentRef.current = null;
+      setPendingAttachment(null);
+    }
+  }, [workspace, selected]);
   const handleType = (value: string) => {
     setPrompt(value);
     const tail = value.slice(value.lastIndexOf("\n") + 1);
@@ -991,6 +1039,7 @@ function App() {
     setDrawer(false);
     setExplorerOpen(false);
     setSelected(null);
+    clearComposerAttachment();
     setSkill("");
     setRepeatOf("");
     setShowAIComposer(true);
@@ -1342,7 +1391,7 @@ function App() {
                   {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
                 </div>
               )}
-              {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} fileInput={fileInput} addFile={addFile} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
+              {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} attachment={activeComposerAttachment} onSelectAttachment={selectComposerAttachment} onRemoveAttachment={clearComposerAttachment} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
 
               {!showAIComposer && (
                 <TaskEntry
@@ -1537,8 +1586,9 @@ function App() {
                   insertSuggestion={insertSuggestion}
                   files={files}
                   input={input}
-                  fileInput={fileInput}
-                  addFile={addFile}
+                  attachment={activeComposerAttachment}
+                  onSelectAttachment={selectComposerAttachment}
+                  onRemoveAttachment={clearComposerAttachment}
                   skill={skill}
                   setSuggestions={setSuggestions}
                   onAddWorkspace={addWorkspace}
@@ -1594,7 +1644,7 @@ function App() {
           emptyMessage={c.noFiles}
           emptySearchMessage={lang === "zh" ? "没有匹配的文件" : "No matching files"}
           clearSearchLabel={lang === "zh" ? "清除搜索" : "Clear search"}
-          uploadLabel={c.attach}
+          uploadLabel={c.importWorkspace}
           closeLabel={c.close}
           onSearchChange={setWorkspaceSearch}
           onClearSearch={() => setWorkspaceSearch("")}
@@ -1660,7 +1710,7 @@ function App() {
                 <X size={15} />
               </button>
             )}
-            <button onClick={() => fileInput.current?.click()} title={c.attach}>
+            <button onClick={() => fileInput.current?.click()} title={c.importWorkspace}>
               <Plus size={15} />
             </button>
           </div>
@@ -2022,8 +2072,9 @@ function Composer({
   insertSuggestion,
   files,
   input,
-  fileInput,
-  addFile,
+  attachment,
+  onSelectAttachment,
+  onRemoveAttachment,
   skill,
   setSuggestions,
   onAddWorkspace,
@@ -2042,8 +2093,9 @@ function Composer({
   insertSuggestion: (v: string, k: "files" | "skills") => void;
   files: string[];
   input: React.RefObject<HTMLTextAreaElement>;
-  fileInput: React.RefObject<HTMLInputElement>;
-  addFile: (f?: File) => Promise<void>;
+  attachment: File | null;
+  onSelectAttachment: (file: File) => void;
+  onRemoveAttachment: () => void;
   skill: string;
   setSuggestions: (v: "files" | "skills" | null) => void;
   onAddWorkspace: () => void;
@@ -2056,6 +2108,7 @@ function Composer({
         ? files
         : [];
   const hasWorkspace = !!workspace;
+  const composerFileInput = useRef<HTMLInputElement>(null);
   return (
     <div className={`composer-card ${compact ? "compact" : ""}`}>
       <div className="composer-input-wrap">
@@ -2104,6 +2157,15 @@ function Composer({
           </button>
         )}
       </div>
+      {attachment && (
+        <div className="composer-attachment-chip" title={attachment.name} style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: "100%", margin: "0 0 8px", padding: "4px 8px", border: "1px solid currentColor", borderRadius: 8, opacity: 0.8 }}>
+          <Paperclip size={14} aria-hidden="true" />
+          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{attachment.name}</span>
+          <button type="button" title={c.removeAttachment} aria-label={c.removeAttachment} disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={onRemoveAttachment} style={{ display: "flex", alignItems: "center", padding: 2, border: 0, background: "transparent", color: "inherit", cursor: busy ? "default" : "pointer" }}>
+            <X size={14} />
+          </button>
+        </div>
+      )}
       <div className="composer-toolbar">
         <div className="composer-left">
           {workspaces.length > 0 && <>
@@ -2123,7 +2185,11 @@ function Composer({
         <div className="composer-right">
           <button
             className="attach-button"
-            onClick={() => fileInput.current?.click()}
+            onClick={() => {
+              if (composerFileInput.current) composerFileInput.current.value = "";
+              composerFileInput.current?.click();
+            }}
+            disabled={!workspace || busy}
             title={c.attach}
           >
             <Paperclip size={16} />
@@ -2156,12 +2222,13 @@ function Composer({
         <kbd>Ctrl ↵</kbd>
       </div>
       <input
-        ref={fileInput}
+        ref={composerFileInput}
         hidden
         type="file"
-        onChange={(e) => {
-          void addFile(e.target.files?.[0]);
-          e.currentTarget.value = "";
+        onChange={(event) => {
+          const picked = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (picked) onSelectAttachment(picked);
         }}
       />
     </div>
