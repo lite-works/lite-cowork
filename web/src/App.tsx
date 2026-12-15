@@ -445,6 +445,7 @@ function App() {
     try {
       const result = await standalone.open();
       if ("cancelled" in result) return;
+      setError("");
       setNativeDocument(result);
       setNativeDirty(false);
       void loadRecentFiles();
@@ -455,6 +456,7 @@ function App() {
     if (nativeDocument && nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return;
     try {
       setNativeDocument(await standalone.reopen(recent.id));
+      setError("");
       setNativeDirty(false);
       void loadRecentFiles();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not reopen file"); }
@@ -894,6 +896,10 @@ function App() {
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && modal === "search") {
+        setModal(null);
+        return;
+      }
       if (!event.ctrlKey || event.altKey) return;
       if (event.key.toLowerCase() === "k") {
         event.preventDefault();
@@ -906,7 +912,7 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [nativeDirty, lang]);
+  }, [nativeDirty, lang, modal]);
   const activateTask = (task: Task) => {
     if (!leaveDocument()) return;
     setRepeatOf("");
@@ -927,6 +933,13 @@ function App() {
     setSidebarOpen(false);
   };
   const tasks = state?.tasks || [];
+  const drawerQuery = search.trim().toLowerCase();
+  const drawerFiles = files.filter((path) =>
+    path.toLowerCase().includes(drawerQuery),
+  );
+  const drawerChanges = (current?.changes || []).filter((change) =>
+    change.path.toLowerCase().includes(drawerQuery),
+  );
   const searchResults = useMemo(() => {
     const q = search.toLowerCase();
     return {
@@ -1361,18 +1374,6 @@ function App() {
               </div>
               <div className="thread-report-bar">
                 <button data-testid="open-report-thread" className="secondary-button" onClick={openLocalReport}><BarChart3 size={15}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
-                <TaskEntry
-                  lang={lang}
-                  value={prompt}
-                  onChange={handleType}
-                  onRun={runTaskEntry}
-                  workspaces={state.workspaces}
-                  workspace={workspace}
-                  onWorkspace={changeWorkspace}
-                  onAddWorkspace={addWorkspace}
-                  hints={taskEntryHints}
-                  testId="task-entry-thread"
-                />
               </div>
               <div className="thread-composer">
                 <Composer
@@ -1480,17 +1481,28 @@ function App() {
                 placeholder={c.searchPlaceholder}
               />
             </label>
+            {search && (
+              <button
+                className="icon-button"
+                data-testid="clear-drawer-search"
+                title={lang === "zh" ? "清除搜索" : "Clear search"}
+                aria-label={lang === "zh" ? "清除搜索" : "Clear search"}
+                onClick={() => setSearch("")}
+              >
+                <X size={15} />
+              </button>
+            )}
             <button onClick={() => fileInput.current?.click()} title={c.attach}>
               <Plus size={15} />
             </button>
           </div>
           <div className="drawer-file-list">
-{current?.changes.length ? (
+{drawerChanges.length ? (
             <>
               <div className="drawer-section-label">
                 {c.changes.toUpperCase()}
               </div>
-              {current.changes.map((x) => (
+              {drawerChanges.map((x) => (
                 <button
                   key={x.path}
                   className={`file-row ${file === x.path ? "active" : ""}`}
@@ -1504,7 +1516,7 @@ function App() {
             </>
           ) : null}
           <div className="drawer-section-label">{c.files.toUpperCase()}</div>
-          {files.map((path) => (
+          {drawerFiles.map((path) => (
             <button
               key={path}
               className={`file-row ${file === path ? "active" : ""}`}
@@ -1520,10 +1532,14 @@ function App() {
               <span>{path}</span>
             </button>
           ))}
-          {!files.length && (
+          {!drawerFiles.length && !drawerChanges.length && (
             <div className="drawer-empty">
               <FolderOpen size={20} />
-              {c.noFiles}
+              {drawerQuery
+                ? lang === "zh"
+                  ? "没有匹配的文件"
+                  : "No matching files"
+                : c.noFiles}
             </div>
           )}
           </div>
