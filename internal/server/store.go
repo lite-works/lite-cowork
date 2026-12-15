@@ -56,6 +56,7 @@ type App struct {
 	documentsMu     sync.Mutex
 	db              *sql.DB
 	dir             string
+	pickWorkspace   func() (string, error)
 	mu              sync.Mutex
 	files           sync.Mutex
 	running         map[string]context.CancelFunc
@@ -81,7 +82,11 @@ func Open(dir string, stop func()) (*App, error) {
 		db.Close()
 		return nil, err
 	}
-	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}}
+	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pick}
+	if err := a.ensureDefaultWorkspace(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	pending, err := a.tasks()
 	if err != nil {
 		db.Close()
@@ -145,6 +150,29 @@ func (a *App) projects() ([]Project, error) {
 		list = append(list, p)
 	}
 	return list, rows.Err()
+}
+func (a *App) ensureDefaultWorkspace() error {
+	projects, err := a.projects()
+	if err != nil {
+		return err
+	}
+	if len(projects) > 0 {
+		return nil
+	}
+	dataDir, err := filepath.Abs(a.dir)
+	if err != nil {
+		return err
+	}
+	parent := filepath.Dir(dataDir)
+	if parent == dataDir {
+		return nil
+	}
+	root := filepath.Join(parent, "projects")
+	if err := os.Mkdir(root, 0700); err != nil {
+		return nil
+	}
+	_, _ = a.add(root)
+	return nil
 }
 func (a *App) task(id string) (Task, error) {
 	var t Task

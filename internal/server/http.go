@@ -34,16 +34,26 @@ func respond(w http.ResponseWriter, v any, err error) {
 	}
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+var errFolderPickerCancelled = errors.New("folder selection cancelled")
+
+func folderPickerOutput(output []byte, processErr error) (string, error) {
+	if processErr != nil {
+		return "", fmt.Errorf("folder picker failed: %w", processErr)
+	}
+	path := strings.TrimPrefix(string(output), "\ufeff")
+	if path == "" {
+		return "", errFolderPickerCancelled
+	}
+	return path, nil
+}
+
 func pick() (string, error) {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-NonInteractive", "-Command",
 		`[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Choose a folder to share with Lite Cowork'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }`)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	b, err := cmd.Output()
-	s := strings.TrimSpace(strings.TrimPrefix(string(b), "\ufeff"))
-	if s == "" {
-		return "", errors.New("folder selection cancelled")
-	}
-	return s, err
+	return folderPickerOutput(b, err)
 }
 func (a *App) Handler(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
@@ -250,11 +260,22 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			if req.Path == "" {
-				var e error
-				req.Path, e = pick()
+				picker := a.pickWorkspace
+				if picker == nil {
+					picker = pick
+				}
+				selected, e := picker()
+				if errors.Is(e, errFolderPickerCancelled) {
+					respond(w, object{"cancelled": true}, nil)
+					return nil
+				}
 				if e != nil {
 					return e
 				}
+				if selected == "" {
+					return errors.New("folder picker returned an empty path")
+				}
+				req.Path = selected
 			}
 			p, e := a.add(req.Path)
 			respond(w, p, e)

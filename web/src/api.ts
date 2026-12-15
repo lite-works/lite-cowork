@@ -116,7 +116,7 @@ export const api = {
     };
   },
   addWorkspace: (path = "") =>
-    request<Workspace>("/api/workspaces", {
+    request<Workspace | { cancelled: true }>("/api/workspaces", {
       method: "POST",
       body: JSON.stringify({ path }),
     }),

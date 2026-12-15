@@ -640,7 +640,8 @@ function App() {
   const addWorkspace = async () => {
     try {
       const added = await api.addWorkspace();
-      if (added?.id) {
+      if ("cancelled" in added) return;
+      if (added.id) {
         await loadState();
         setWorkspace(added.id);
         return added.id;
