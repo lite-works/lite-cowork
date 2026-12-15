@@ -201,3 +201,19 @@ func TestWorkspacePickerCancellationIsTypedAndDoesNotChangeProjects(t *testing.T
 		t.Fatalf("picker failure response = %d %s", response.Code, response.Body)
 	}
 }
+
+func TestWorkspacePickerOwnerRejectsUnverifiedForegroundWindow(t *testing.T) {
+	const hwnd = uintptr(0x1234)
+	if got := validatedWorkspacePickerOwner(hwnd, 20, 21, 1); got != 0 {
+		t.Fatalf("foreign foreground window owner = %#x, want 0", got)
+	}
+	if got := validatedWorkspacePickerOwner(hwnd, 21, 21, 1); got != hwnd {
+		t.Fatalf("same-process foreground window owner = %#x, want %#x", got, hwnd)
+	}
+	if got := validatedWorkspacePickerOwner(0, 21, 21, 1); got != 0 {
+		t.Fatalf("missing foreground window owner = %#x, want 0", got)
+	}
+	if got := validatedWorkspacePickerOwner(hwnd, 21, 21, 0); got != 0 {
+		t.Fatalf("invalid window thread owner = %#x, want 0", got)
+	}
+}

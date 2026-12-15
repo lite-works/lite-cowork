@@ -82,7 +82,7 @@ func Open(dir string, stop func()) (*App, error) {
 		db.Close()
 		return nil, err
 	}
-	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pick}
+	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pickWorkspace}
 	if err := a.ensureDefaultWorkspace(); err != nil {
 		db.Close()
 		return nil, err

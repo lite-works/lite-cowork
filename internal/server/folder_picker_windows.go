@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"syscall"
 	"unsafe"
@@ -76,7 +77,7 @@ func releaseFolderPickerCOM(vtable []uintptr, object unsafe.Pointer) {
 	}
 }
 
-func pick() (string, error) {
+func pickWorkspace() (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -134,8 +135,7 @@ func pick() (string, error) {
 		return "", folderPickerHRESULTError{operation: "IFileDialog.SetOptions", code: setOptionsResult}
 	}
 
-	foregroundWindow := windows.NewLazySystemDLL("user32.dll").NewProc("GetForegroundWindow")
-	owner, _, _ := foregroundWindow.Call()
+	owner := workspacePickerOwner()
 	showResult := callFolderPickerCOM(dialog.vtable[:], unsafe.Pointer(dialog), fileDialogShow, owner)
 	if showResult == hresultCancelled || int32(showResult) < 0 {
 		return folderPickerResult(showResult, 0, "")
@@ -168,4 +168,23 @@ func pick() (string, error) {
 	}
 	path := windows.UTF16PtrToString(displayName)
 	return folderPickerResult(showResult, 0, path)
+}
+
+func workspacePickerOwner() uintptr {
+	user32 := windows.NewLazySystemDLL("user32.dll")
+	hwnd, _, _ := user32.NewProc("GetForegroundWindow").Call()
+	if hwnd == 0 {
+		return 0
+	}
+	var windowProcessID uint32
+	threadID, _, _ := user32.NewProc("GetWindowThreadProcessId").Call(hwnd, uintptr(unsafe.Pointer(&windowProcessID)))
+	runtime.KeepAlive(&windowProcessID)
+	return validatedWorkspacePickerOwner(hwnd, windowProcessID, uint32(os.Getpid()), uint32(threadID))
+}
+
+func validatedWorkspacePickerOwner(hwnd uintptr, windowProcessID, processID, threadID uint32) uintptr {
+	if hwnd == 0 || threadID == 0 || windowProcessID == 0 || windowProcessID != processID {
+		return 0
+	}
+	return hwnd
 }
