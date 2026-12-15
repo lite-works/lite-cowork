@@ -24,6 +24,10 @@ function textKind(kind: string) {
   return !['docx', 'pptx', 'xlsx', 'pdf'].includes(kind);
 }
 
+function opensInEditor(draft: boolean, readOnly: boolean, kind: string) {
+  return draft || (!readOnly && ['md', 'markdown', 'mkd'].includes(kind.toLowerCase()));
+}
+
 function initialValue(source: Uint8Array, kind: string): EditorValue {
   return textKind(kind) ? new TextDecoder('utf-8').decode(source) : source.slice();
 }
@@ -110,7 +114,7 @@ export function DocumentEditor({
   documentId?: string;
 }) {
   const t = useEditorText();
-  const [editing, setEditing] = useState(draft);
+  const [editing, setEditing] = useState(() => opensInEditor(draft, readOnly, kind));
   const baseValue = useMemo(() => initialValue(source, kind), [source, kind]);
   const [value, setValue] = useState<EditorValue>(() => initialValue(source, kind));
   const [copyName, setCopyName] = useState(() => controlName(path, kind, readOnly));
@@ -131,7 +135,7 @@ export function DocumentEditor({
   useEffect(() => {
     setValue(initialValue(source, kind));
     setCopyName(controlName(path, kind, readOnly));
-    setEditing(draft);
+    setEditing(opensInEditor(draft, readOnly, kind));
     setConfirmedOverwrite(false);
     setError('');
   }, [source, path, kind, readOnly, draft]);
