@@ -119,7 +119,8 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 page.set_viewport_size({"width": 1440, "height": 1000})
 
                 page.get_by_test_id("new-native-draft").first.click()
-                editor = page.locator(".writing-editor-input")
+                markdown_editor_selector = ".writing-editor-codemirror .cm-content[contenteditable]"
+                editor = page.locator(markdown_editor_selector)
                 editor.wait_for(state="visible", timeout=15_000)
                 assert page.get_by_test_id("dirty-indicator").count() == 0, "draft must start clean and unsaved"
                 editor.fill(DRAFT_TEXT)
@@ -137,8 +138,18 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 assert "saved-draft.md" in recent.inner_text()
                 recent.get_by_test_id("recent-file-open").click()
                 page.get_by_test_id("edit-document").click()
-                page.locator(".writing-editor-input").wait_for(state="visible", timeout=15_000)
-                assert page.locator(".writing-editor-input").input_value() == DRAFT_TEXT
+                reopened_editor = page.locator(markdown_editor_selector)
+                reopened_editor.wait_for(state="visible", timeout=15_000)
+                page.wait_for_function(
+                    """({selector, expected}) => {
+                        const editor = document.querySelector(selector);
+                        if (!editor) return false;
+                        const lines = Array.from(editor.querySelectorAll(".cm-line"), line => line.textContent ?? "");
+                        return JSON.stringify(lines) === JSON.stringify(expected);
+                    }""",
+                    arg={"selector": markdown_editor_selector, "expected": DRAFT_TEXT.split("\n")},
+                    timeout=15_000,
+                )
                 report["create_save_recent_reopen"] = "draft stayed local until Save As; saved content returned from the recent-file route"
                 page.get_by_role("button", name="Close preview", exact=True).click()
 
