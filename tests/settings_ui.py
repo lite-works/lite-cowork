@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import argparse
 import json
+from contextlib import nullcontext
 from pathlib import Path
+import shutil
 import tempfile
 import time
 
-from desktop import sync_playwright
+from desktop import api_json, sync_playwright
 from settings_probe import (
     CUSTOM_KEY,
     OPENROUTER_KEY,
@@ -46,9 +48,17 @@ def key_value(page) -> str:
 def run(exe: Path, output: Path) -> dict:
     report = {"result": "failed", "scope": "synthetic settings; isolated host/profile; localhost only; no provider calls"}
     output.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="lile-settings-ui-"))
     host = None
+    external: list[str] = []
+
+    def track_page(page) -> None:
+        page.on("request", lambda request: external.append(request.url)
+                if not request.url.startswith(("http://127.0.0.1", "http://localhost", "data:", "blob:"))
+                else None)
+
     try:
-        with tempfile.TemporaryDirectory(prefix="lile-settings-ui-") as temporary:
+        with nullcontext(str(root)) as temporary:
             root = Path(temporary)
             data = root / "data"
             home = root / "profile"
@@ -58,7 +68,12 @@ def run(exe: Path, output: Path) -> dict:
             base = host.start()
             bearer = host.bearer
             token = host.token()
-            external: list[str] = []
+            fixture_dir = root / "fixture-workspace"
+            fixture_dir.mkdir()
+            (fixture_dir / "fixture.txt").write_text("settings UI fixture", encoding="utf-8")
+            fixture_workspace = api_json(base, "/api/workspaces", bearer, {"path": str(fixture_dir)})
+            fixture_workspace_id = fixture_workspace.get("id")
+            assert fixture_workspace_id, f"fixture workspace was not created: {fixture_workspace}"
             with sync_playwright() as playwright:
                 browser, browser_name = launch_browser(playwright)
                 report["browser"] = browser_name
@@ -66,9 +81,7 @@ def run(exe: Path, output: Path) -> dict:
                 context.add_init_script("localStorage.setItem('lile-lang','en')")
                 page = context.new_page()
                 page.set_default_timeout(20_000)
-                page.on("request", lambda request: external.append(request.url)
-                        if not request.url.startswith(("http://127.0.0.1", "http://localhost", "data:", "blob:"))
-                        else None)
+                track_page(page)
                 open_settings(page, base, token)
 
                 # The standard destination saves with a raw key and never
@@ -83,18 +96,119 @@ def run(exe: Path, output: Path) -> dict:
                 assert "key" not in config, f"the state exposed the credential: {config}"
                 assert OPENROUTER_KEY not in repr(payload), "the state exposed the credential"
                 report["default_destination"] = config
+                assert fixture_workspace_id in {item.get("id") for item in payload.get("workspaces", [])}, (
+                    "fixture workspace was not present after settings save")
+                provider_file = host.data / "provider.json"
+                assert OPENROUTER_KEY in provider_file.read_text(encoding="utf-8"), (
+                    "Remember did not persist the synthetic key in the isolated profile")
+
+                context.close()
+                base = host.restart()
+                bearer = host.bearer
+                context = browser.new_context(viewport={"width": 1400, "height": 950})
+                context.add_init_script("localStorage.setItem('lile-lang','en')")
+                page = context.new_page()
+                page.set_default_timeout(20_000)
+                track_page(page)
+                open_settings(page, base, host.token())
+                payload = wait_for_state(
+                    base,
+                    bearer,
+                    lambda state: (saved_config(state) or {}).get("provider") == "openrouter"
+                    and fixture_workspace_id in {item.get("id") for item in state.get("workspaces", [])},
+                )
+                config = saved_config(payload)
+                assert config.get("model") == "@preset/auto", config
+                assert config.get("remember") is True, config
+                assert "key" not in config and OPENROUTER_KEY not in repr(payload), (
+                    "reopened state exposed the synthetic key")
+                assert page.get_by_test_id("provider-model").input_value() == "@preset/auto"
+                assert page.get_by_test_id("provider-remember").is_checked()
+                assert page.get_by_test_id("provider-key").input_value() == "", (
+                    "the saved key was returned to the browser after reopen")
+                report["save_reopen"] = {
+                    "provider": config.get("provider"),
+                    "model": config.get("model"),
+                    "remember": config.get("remember"),
+                    "key_returned": False,
+                    "fixture_workspace_persisted": True,
+                }
+
+                check_calls: list[str] = []
+                key_check_count = 0
+
+                def mock_check(route) -> None:
+                    nonlocal key_check_count
+                    url = route.request.url
+                    query = url.split("?", 1)[1] if "?" in url else ""
+                    check_calls.append(query)
+                    if query == "mode=key":
+                        key_check_count += 1
+                        if key_check_count == 1:
+                            route.fulfill(status=401, json={"error": "key rejected", "code": "unauthorized"})
+                        else:
+                            route.fulfill(status=200, json={"ok": True})
+                    else:
+                        route.fulfill(
+                            status=400,
+                            json={"error": "model rejected", "code": "model", "upstreamStatus": 400},
+                        )
+
+                page.route("**/api/check*", mock_check)
+                with page.expect_response(lambda response: response.url.endswith("/api/check?mode=key")):
+                    page.get_by_test_id("check-connection").click()
+                page.wait_for_function(
+                    "expected => document.querySelector('[data-testid=provider-status]')?.textContent?.includes(expected) === true",
+                    arg="The API key was rejected",
+                )
+                key_error = page.get_by_test_id("provider-status").inner_text()
+                assert "model test failed" not in key_error.lower(), key_error
+
+                with page.expect_response(lambda response: response.url.endswith("/api/check")):
+                    page.get_by_test_id("test-model").click()
+                page.wait_for_function(
+                    "expected => document.querySelector('[data-testid=provider-status]')?.textContent?.includes(expected) === true",
+                    arg="The model test failed",
+                )
+                model_error = page.get_by_test_id("provider-status").inner_text()
+                assert "API key was rejected" not in model_error, model_error
+
+                with page.expect_response(lambda response: response.url.endswith("/api/check?mode=key")):
+                    page.get_by_test_id("check-connection").click()
+                page.wait_for_function(
+                    "expected => document.querySelector('[data-testid=provider-status]')?.textContent?.includes(expected) === true",
+                    arg="API key verified; no model was called.",
+                )
+                assert check_calls == ["mode=key", "", "mode=key"], check_calls
+                assert OPENROUTER_KEY in provider_file.read_text(encoding="utf-8"), (
+                    "saving before key verification discarded the remembered key")
+                report["verification_checks"] = {
+                    "requests": check_calls,
+                    "key_error": key_error,
+                    "model_error": model_error,
+                    "key_success": page.get_by_test_id("provider-status").inner_text(),
+                }
+                page.unroute("**/api/check*", mock_check)
 
                 # Every destination restricts the agents it can serve.
+                page.get_by_test_id("settings-section-general").click()
                 assert engine_ids(page) == {"engine-claude", "engine-codex"}, engine_ids(page)
+                page.get_by_test_id("settings-section-ai").click()
                 page.get_by_test_id("provider-openai").click()
+                page.get_by_test_id("settings-section-general").click()
                 assert engine_ids(page) == {"engine-codex"}, engine_ids(page)
                 # A new destination never keeps the remembered credential.
+                page.get_by_test_id("settings-section-ai").click()
                 assert not page.get_by_test_id("provider-remember").is_checked(), (
                     "the new destination kept the remembered credential")
                 page.get_by_test_id("provider-anthropic").click()
+                page.get_by_test_id("settings-section-general").click()
                 assert engine_ids(page) == {"engine-claude"}, engine_ids(page)
+                page.get_by_test_id("settings-section-ai").click()
                 page.get_by_test_id("provider-openrouter").click()
+                page.get_by_test_id("settings-section-general").click()
                 assert engine_ids(page) == {"engine-claude", "engine-codex"}, engine_ids(page)
+                page.get_by_test_id("settings-section-ai").click()
                 report["engine_restrictions"] = "openrouter serves both agents, openai only codex, anthropic only claude"
 
                 # A custom destination offers the protocol and authentication
@@ -147,28 +261,100 @@ def run(exe: Path, output: Path) -> dict:
                 report["custom_destination"] = config
 
                 # The connection check is answered by the local host only.
-                page.route("**/api/check", lambda route: route.fulfill(status=200, json={"ok": True}))
+                page.route("**/api/check*", lambda route: route.fulfill(status=200, json={"ok": True}))
                 page.get_by_test_id("check-connection").click()
                 page.get_by_test_id("provider-status").wait_for(state="visible", timeout=20_000)
                 status = page.get_by_test_id("provider-status").inner_text().strip()
                 assert status and "fail" not in status.lower(), f"unexpected check result: {status!r}"
-                page.unroute("**/api/check")
+                page.unroute("**/api/check*")
                 report["connection_check"] = status
+
+                fill_settings(page, provider="openrouter", model="@preset/auto",
+                              key=OPENROUTER_KEY, remember=True)
+                save_settings(page, base)
+                payload = wait_for_state(
+                    base,
+                    bearer,
+                    lambda state: (saved_config(state) or {}).get("provider") == "openrouter"
+                    and (saved_config(state) or {}).get("model") == "@preset/auto",
+                )
+
+                context_zh = browser.new_context(
+                    viewport={"width": 1280, "height": 900}, device_scale_factor=1.5,
+                )
+                context_zh.add_init_script(
+                    "localStorage.setItem('lile-lang','zh'); localStorage.setItem('lile-theme','light')"
+                )
+                page_zh = context_zh.new_page()
+                page_zh.set_default_timeout(20_000)
+                track_page(page_zh)
+                open_settings(page_zh, base, host.token())
+                assert page_zh.evaluate("window.devicePixelRatio") == 1.5
+                assert page_zh.get_by_test_id("provider-model").input_value() == "@preset/auto"
+                page_zh.screenshot(path=str(output / "settings-zh-150.png"), full_page=True)
+                light_background = page_zh.locator(".app-shell").evaluate(
+                    "element => getComputedStyle(element).getPropertyValue('--bg').trim()"
+                )
+                page_zh.set_viewport_size({"width": 390, "height": 844})
+                page_zh.wait_for_timeout(150)
+                narrow_overflow = page_zh.locator(".provider-settings").evaluate(
+                    "element => element.scrollWidth > element.clientWidth"
+                )
+                page_zh.screenshot(path=str(output / "settings-zh-narrow.png"), full_page=True)
+                assert not narrow_overflow, "narrow Chinese provider settings overflow horizontally"
+
+                page.get_by_test_id("settings-section-general").click()
+                page.get_by_test_id("language-en").click()
+                page.get_by_role("button", name="Dark").click()
+                page.get_by_test_id("settings-section-ai").click()
+                dark_background = page.locator(".app-shell").evaluate(
+                    "element => getComputedStyle(element).getPropertyValue('--bg').trim()"
+                )
+                assert dark_background and dark_background != light_background, (
+                    f"English dark theme did not change the app background: {dark_background!r}"
+                )
+                page.screenshot(path=str(output / "settings-en-dark.png"), full_page=True)
+                report["screenshots"] = [
+                    str(output / "settings-zh-150.png"),
+                    str(output / "settings-zh-narrow.png"),
+                    str(output / "settings-en-dark.png"),
+                ]
 
                 assert not external, f"the browser left this machine: {external}"
                 page.screenshot(path=str(output / "provider-settings.png"), full_page=True)
-                context.close()
-                browser.close()
-            # The host holds its data files open, so it stops before the
-            # temporary profile is removed.
-            host.stop()
             report["result"] = "passed"
     except Exception as error:
         report["result"] = "failed"
         report["error"] = f"{type(error).__name__}: {error}"
     finally:
         if host is not None:
-            host.stop()
+            try:
+                host.stop()
+            except Exception as error:
+                report["result"] = "failed"
+                report["stop_error"] = f"{type(error).__name__}: {error}"
+            report["host_stop_history"] = list(host.stop_history)
+        safe_to_clean = host is None or (
+            host.process is None
+            and host.stop_mode in ("not_started", "graceful")
+            and all(item.get("mode") == "graceful" for item in host.stop_history)
+        )
+        if safe_to_clean:
+            try:
+                target = root.resolve()
+                temp_base = Path(tempfile.gettempdir()).resolve()
+                if target.parent != temp_base or not target.name.startswith("lile-settings-ui-"):
+                    raise RuntimeError(f"refusing to clean unexpected temp profile: {target}")
+                shutil.rmtree(target)
+                report["temp_profile_cleaned"] = True
+            except Exception as error:
+                report["result"] = "failed"
+                report["cleanup_error"] = f"{type(error).__name__}: {error}"
+                report["retained_temp_dir"] = str(root)
+        else:
+            report["result"] = "failed"
+            report["retained_temp_dir"] = str(root)
+            report["cleanup_error"] = "host shutdown was not proven graceful"
     (output / "settings-ui-result.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 

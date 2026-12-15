@@ -451,6 +451,49 @@ func TestProviderModelCheckKeepsOpenRouterModelIdentifiersDistinct(t *testing.T)
 	}
 }
 
+func TestProviderKeyAndModelChecksReportDistinctFailures(t *testing.T) {
+	a, _, handler := testApp(t)
+	key := "synthetic-key-model-separation"
+	storeProvider(t, a, provider.Config{
+		Provider: provider.ProviderOpenRouter,
+		Model:    provider.DefaultOpenRouterModel,
+		Key:      key,
+		Remember: true,
+	})
+	calls := make([]string, 0, 2)
+	installCheckTransport(t, func(request *http.Request) (*http.Response, error) {
+		calls = append(calls, request.Method+" "+request.URL.Path)
+		if request.Method == http.MethodGet && strings.HasSuffix(request.URL.Path, "/key") {
+			if request.Header.Get("Authorization") != "Bearer "+key {
+				t.Fatalf("key verification authorization = %q", request.Header.Get("Authorization"))
+			}
+			return jsonResponse(http.StatusUnauthorized, `{"error":"private key detail"}`), nil
+		}
+		if request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/chat/completions") {
+			return jsonResponse(http.StatusBadRequest, `{"error":"private model detail"}`), nil
+		}
+		t.Fatalf("unexpected provider request: %s %s", request.Method, request.URL)
+		return nil, nil
+	})
+
+	keyResponse := request(t, handler, http.MethodPost, "/api/check?mode=key", nil)
+	if keyResponse.Code != http.StatusUnauthorized || checkResponseBody(t, keyResponse)["code"] != "unauthorized" {
+		t.Fatalf("key check failure = %d %s; want unauthorized", keyResponse.Code, keyResponse.Body)
+	}
+	modelResponse := request(t, handler, http.MethodPost, "/api/check", nil)
+	if modelResponse.Code != http.StatusBadRequest || checkResponseBody(t, modelResponse)["code"] != "model" {
+		t.Fatalf("model check failure = %d %s; want model", modelResponse.Code, modelResponse.Body)
+	}
+	for _, secret := range []string{key, "private key detail", "private model detail"} {
+		if strings.Contains(keyResponse.Body.String()+modelResponse.Body.String(), secret) {
+			t.Fatalf("check failure responses exposed %q", secret)
+		}
+	}
+	if len(calls) != 2 || !strings.HasSuffix(calls[0], "/key") || !strings.HasSuffix(calls[1], "/chat/completions") {
+		t.Fatalf("provider calls = %v; want key lookup followed by model completion", calls)
+	}
+}
+
 func TestProviderKeyCheckRejectsNoncanonicalOpenRouterBeforeRequest(t *testing.T) {
 	calls := 0
 	installCheckTransport(t, func(*http.Request) (*http.Response, error) {
