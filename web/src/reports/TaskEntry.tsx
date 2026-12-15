@@ -66,6 +66,7 @@ export interface TaskEntryProps {
   /** Files or folders the request will depend on. */
   hints?: string[];
   testId?: string;
+  runTestId?: string;
 }
 
 export function TaskEntry({
@@ -79,6 +80,7 @@ export function TaskEntry({
   onAddWorkspace,
   hints,
   testId,
+  runTestId,
 }: TaskEntryProps) {
   const c = taskEntryCopy[lang];
   const [touched, setTouched] = useState(false);
@@ -114,7 +116,7 @@ export function TaskEntry({
         />
         <button
           className="primary-button task-entry-run"
-          data-testid={testId ? `${testId}-run` : "task-entry-run"}
+          data-testid={runTestId ?? (testId ? `${testId}-run` : "task-entry-run")}
           onClick={() => run(value)}
           title={c.run}
         >

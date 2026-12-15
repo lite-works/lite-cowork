@@ -751,11 +751,6 @@ function App() {
       /* Keep the local settings shell available. */
     }
   };
-  const revealAI = async () => {
-    const next = !showAIComposer;
-    setShowAIComposer(next);
-    if (next) try { await loadState(true); } catch { /* The AI action reports its own connection issue. */ }
-  };
   // The local report path is a separate, explicit action: it never runs an agent.
   const openLocalReport = () => {
     setShowReports(true);
@@ -1112,7 +1107,6 @@ function App() {
                   {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
                 </div>
               )}
-              <button className="ai-nudge" data-testid="show-ai-task" onClick={() => void revealAI()}><Sparkles size={15}/>{lang === "zh" ? "需要 AI 帮忙？" : "Need AI help?"}<ChevronDown size={15}/></button>
               {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} fileInput={fileInput} addFile={addFile} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
 
               {!showAIComposer && (
@@ -1125,8 +1119,8 @@ function App() {
                   workspace={workspace}
                   onWorkspace={changeWorkspace}
                   onAddWorkspace={addWorkspace}
-                  hints={taskEntryHints}
                   testId="task-entry-home"
+                  runTestId="show-ai-task"
                 />
               )}            </div>
           ) : (

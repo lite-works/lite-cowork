@@ -408,14 +408,29 @@
 }
 
 .task-entry-input {
-  flex: 1;
+  box-sizing: border-box;
+  flex: 1 1 0;
+  width: 0;
   min-width: 0;
+  height: 42px;
   padding: 10px 12px;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
   background: var(--bg);
   color: var(--text);
   font-size: 13.5px;
+}
+
+.task-entry-row > .task-entry-run {
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 42px;
+  height: 42px;
+  margin: 0;
+  padding: 0 12px;
+  border-radius: 10px;
+  white-space: nowrap;
 }
 
 .task-entry-run span {
