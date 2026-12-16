@@ -126,6 +126,22 @@
 .file-first-home .file-first-recent { margin-top: 24px; border: none; border-radius: 0; }
 .file-first-home .file-first-recent > header { padding: 8px 2px; }
 .file-first-home .file-first-recent > button { padding-inline: 5px; min-height: 42px; }
+.sidebar.sidebar-docked .new-task-button svg { color: var(--text); }
+.continue-task { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; margin-top: 18px; padding: 13px 9px; border: 0; border-block: 1px solid var(--line); background: transparent; color: var(--text); }
+.continue-task:hover { background: var(--hover); }
+.continue-task > span { display: grid; min-width: 0; flex: 1; gap: 4px; font-size: 14px; }
+.continue-task small, .continue-task > span > span { font-size: 13px; color: var(--muted); }
+.continue-task > span > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.thread-actions .thread-report-link { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
+.thread-actions .thread-report-link:hover { background: var(--hover); color: var(--text); }
+@media (max-height: 650px) and (min-width: 621px) {
+  .workspace-content .file-first-home { padding-block: 12px 20px; }
+  .file-first-home .hero { margin-bottom: 14px; }
+  .file-first-home .hero-mark { margin-bottom: 6px; }
+  .file-first-home .file-first-actions { margin-bottom: 8px; }
+  .home-ai-heading { margin-block: 14px 8px; }
+  .file-first-home .task-entry { gap: 7px; padding-block: 10px; }
+}
 @media (max-width: 620px) {
   .workspace-content .file-first-home { padding: 18px 15px 32px; }
   .file-first-home .file-first-actions { display: grid; grid-template-columns: 1fr 1fr; }

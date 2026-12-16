@@ -852,11 +852,6 @@ function App() {
     setShowAIComposer(true);
     requestAnimationFrame(() => input.current?.focus());
   };
-  const taskEntryHints = useMemo(() => {
-    const folder = state?.workspaces.find((item) => item.id === workspace)?.name;
-    const attached = files.slice(0, 3);
-    return folder ? [folder, ...attached] : attached;
-  }, [state?.workspaces, workspace, files]);
   const changeAccessMode = async (mode: AccessMode) => {
     const previous = accessMode;
     setAccessMode(mode);
@@ -971,6 +966,20 @@ function App() {
     setSidebarOpen(false);
   };
   const tasks = state?.tasks || [];
+  // Use persisted task metadata only. Never replay a request or restore its output as input.
+  const latestTask = tasks.find((task) => task.engine !== "local" && state?.workspaces.some(w => w.id === task.workspace));
+  const prepareAgain = (task: Task) => {
+    setRepeatOf(task.status === "applied" ? task.id : "");
+    setPrompt(task.prompt);
+    setWorkspace(task.workspace);
+    setEngine(engineForProvider(providerConfig.provider, task.engine === "codex" ? "codex" : "claude"));
+    setSkill(task.skill || "");
+    setFile("");
+    setDrawer(false);
+    setSelected(null);
+    setShowAIComposer(true);
+    requestAnimationFrame(() => input.current?.focus());
+  };
   const searchResults = useMemo(() => {
     const q = search.toLowerCase();
     return {
@@ -1244,6 +1253,18 @@ function App() {
                   runTestId="show-ai-task"
                 />
               )}
+              {latestTask && !showAIComposer && !prompt && (
+                <button className="continue-task" data-testid="continue-task" onClick={() => activateTask(latestTask)}>
+                  <History size={16}/>
+                  <span>
+                    <b>{lang === "zh" ? "继续上次任务" : "Continue last task"}</b>
+                    <span>{state.workspaces.find(w => w.id === latestTask.workspace)?.name} · {taskLabel(latestTask)}</span>
+                  </span>
+                  <small>{latestTask.status === "done" && latestTask.changes.length
+                    ? (lang === "zh" ? "待审核" : "Review changes") : c[latestTask.status]}</small>
+                  <ChevronRight size={16}/>
+                </button>
+              )}
               {recentFiles.length > 0 && (
                 <div className="file-first-recent" data-testid="recent-files">
                   <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
@@ -1273,7 +1294,13 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.engine !== "local" && ["applied", "rejected", "error", "cancelled"].includes(current.status) && (
+                      <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => prepareAgain(current)}>
+                        <RefreshCw size={14}/>
+                        {current.status === "applied" ? (lang === "zh" ? "再做一次" : "Do it again")
+                          : (lang === "zh" ? "编辑后重试" : "Edit and retry")}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
@@ -1414,21 +1441,6 @@ function App() {
                 </div>
                 <div ref={endRef} />
               </div>
-              <div className="thread-report-bar">
-                <button data-testid="open-report-thread" className="secondary-button" onClick={openLocalReport}><BarChart3 size={15}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
-                <TaskEntry
-                  lang={lang}
-                  value={prompt}
-                  onChange={handleType}
-                  onRun={runTaskEntry}
-                  workspaces={state.workspaces}
-                  workspace={workspace}
-                  onWorkspace={changeWorkspace}
-                  onAddWorkspace={addWorkspace}
-                  hints={taskEntryHints}
-                  testId="task-entry-thread"
-                />
-              </div>
               <div className="thread-composer">
                 <Composer
                   c={c}
@@ -1452,6 +1464,9 @@ function App() {
                   compact
                 />
                 <div className="thread-actions">
+                  <button data-testid="open-report-thread" className="thread-report-link" onClick={openLocalReport}>
+                    <BarChart3 size={14}/>{lang === "zh" ? "本地周报" : "Local weekly report"}
+                  </button>
                   {!isTerminal(current.status) && (
                     <button
                       className="stop-button"
