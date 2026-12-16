@@ -68,7 +68,6 @@ namespace LileBrowser
         private readonly List<Stream> dpiIconStreams = new List<Stream>();
         private System.Drawing.Size measuredFrame = System.Drawing.Size.Empty;
         private bool frameMeasured;
-        private System.Drawing.Size minimumWindowSize = System.Drawing.Size.Empty;
         private CoreWebView2Environment appEnvironment;
         private CoreWebView2Environment externalEnvironment;
         private bool settingAddress;
@@ -249,7 +248,9 @@ namespace LileBrowser
             if (width < 0) width = 0;
             if (height < 0) height = 0;
             measuredFrame = new System.Drawing.Size(width, height);
-            frameMeasured = true;
+            // WM_GETMINMAXINFO can arrive before the non-client frame exists.
+            // Never cache that provisional zero for subsequent tracking queries.
+            frameMeasured = width > 0 && height > 0;
             return measuredFrame;
         }
 
@@ -281,10 +282,19 @@ namespace LileBrowser
             return new System.Drawing.Size(width, height);
         }
 
-        private void RefreshWindowMinimum(bool refreshFrame)
+        // Windows asks for the tracking limits before the first frame is fully
+        // laid out. Recheck normal bounds once the real frame and DPI are known.
+        private void FitWorkspaceToMonitor()
         {
-            if (!appMode || !IsHandleCreated) return;
-            minimumWindowSize = ComputeMinimumWindowSize(refreshFrame);
+            if (!appMode || !IsHandleCreated || WindowState != FormWindowState.Normal) return;
+            var area = Screen.FromHandle(Handle).WorkingArea;
+            var minimum = ComputeMinimumWindowSize(true);
+            int width = Math.Min(area.Width, Math.Max(Width, minimum.Width));
+            int height = Math.Min(area.Height, Math.Max(Height, minimum.Height));
+            if (width == Width && height == Height) return;
+            int x = Math.Max(area.Left, Math.Min(Left, area.Right - width));
+            int y = Math.Max(area.Top, Math.Min(Top, area.Bottom - height));
+            SetBounds(x, y, width, height);
         }
 
         // The track size is what Windows uses for a real drag, so the floor is applied here
@@ -294,28 +304,22 @@ namespace LileBrowser
         private void ApplyMinimumTrackSize(ref Message m)
         {
             if (!appMode || !IsHandleCreated || m.LParam == IntPtr.Zero) return;
-            if (minimumWindowSize.IsEmpty) minimumWindowSize = ComputeMinimumWindowSize(false);
-            System.Drawing.Size minimum = minimumWindowSize;
+            // Monitors can have different work areas even at the same DPI.
+            System.Drawing.Size minimum = ComputeMinimumWindowSize(false);
             if (minimum.IsEmpty) return;
             NativeMinMaxInfo info = (NativeMinMaxInfo)System.Runtime.InteropServices.Marshal.PtrToStructure(
                 m.LParam, typeof(NativeMinMaxInfo));
             info.MinTrackSize.X = minimum.Width;
             info.MinTrackSize.Y = minimum.Height;
-            System.Runtime.InteropServices.Marshal.StructureToPtr(info, m.LParam, true);
+            System.Runtime.InteropServices.Marshal.StructureToPtr(info, m.LParam, false);
             m.Result = IntPtr.Zero;
         }
 
         protected override void OnShown(EventArgs e)
         {
             RefreshDpiIcon();
-            RefreshWindowMinimum(true);
+            FitWorkspaceToMonitor();
             base.OnShown(e);
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            RefreshWindowMinimum(true);
         }
 
         protected override void WndProc(ref Message m)
@@ -324,14 +328,11 @@ namespace LileBrowser
             bool displayChanged = m.Msg == WmDisplayChange || m.Msg == WmSettingChange;
             base.WndProc(ref m);
             if (m.Msg == WmGetMinMaxInfo) ApplyMinimumTrackSize(ref m);
-            if (dpiChanged)
+            if (dpiChanged) RefreshDpiIcon();
+            if (appMode && (dpiChanged || displayChanged))
             {
-                RefreshDpiIcon();
-                RefreshWindowMinimum(true);
-            }
-            else if (displayChanged)
-            {
-                RefreshWindowMinimum(false);
+                frameMeasured = false;
+                FitWorkspaceToMonitor();
             }
         }
 
