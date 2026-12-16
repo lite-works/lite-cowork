@@ -153,7 +153,7 @@ select:disabled {
 .app-shell {
   display: flex;
   height: 100vh;
-  min-height: 560px;
+  height: 100dvh;
   overflow: hidden;
   background: var(--bg);
 }
@@ -1147,21 +1147,6 @@ kbd {
   max-width: var(--layout-content-width);
   margin-inline: auto;
 }
-.thread-report-bar {
-  display: grid;
-  width: min(var(--layout-content-width), calc(100% - var(--layout-page-gutter) - var(--layout-page-gutter)));
-  gap: var(--space-3);
-  margin-inline: auto;
-  padding-top: var(--space-3);
-}
-.thread-report-bar > .secondary-button {
-  min-height: var(--control-height);
-  justify-self: start;
-  border-radius: var(--radius-control);
-}
-.thread-report-bar > .task-entry {
-  width: 100%;
-}
 .composer-card.compact .composer-input-wrap {
   padding: 11px 14px 2px;
 }
@@ -2149,10 +2134,13 @@ kbd {
   }
 }
 @media (max-width: 850px) {
+  .app-shell {
+    --layout-toolbar-height: var(--layout-toolbar-height-compact);
+  }
   .artifact-drawer {
     position: absolute;
     right: 0;
-    top: 57px;
+    top: var(--layout-toolbar-height);
     bottom: 0;
     width: 100vw;
     min-width: 0;
@@ -2202,9 +2190,6 @@ kbd {
   }
 }
 @media (max-width: 540px) {
-  .topbar {
-    height: var(--layout-toolbar-height-compact);
-  }
   .breadcrumbs {
     font-size: 10px;
   }
@@ -2948,7 +2933,6 @@ kbd {
     flex-basis: min(288px, 88vw);
   }
   .topbar {
-    height: var(--layout-toolbar-height-compact);
     padding-inline: var(--layout-page-gutter);
   }
   .home-view {
@@ -2965,7 +2949,7 @@ kbd {
   }
   .artifact-drawer.expanded {
     left: 0;
-    top: 58px;
+    top: var(--layout-toolbar-height);
   }
   .internal-panel {
     padding: 16px;
@@ -3594,7 +3578,7 @@ kbd {
   .app-shell:has(.workspace-explorer) > .workspace-explorer {
     position: absolute;
     left: 0;
-    top: var(--layout-toolbar-height-compact);
+    top: var(--layout-toolbar-height);
     right: auto;
     bottom: 0;
     width: min(320px, 88vw);
