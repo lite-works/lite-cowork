@@ -382,6 +382,8 @@ function App() {
     localStorage.setItem("lile.sidebar", open ? "open" : "closed");
   };
   const [selected, setSelected] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<Set<string>>(() => new Set());
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
@@ -924,6 +926,31 @@ function App() {
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   }, [nativeDirty, nativeDocument, lang, modal, openingNativeFile]);
+  const decideChanges = async (task: Task, decision: "apply" | "reject") => {
+    if (reviewing || task.status !== "done" || (decision === "apply" && conflicts.has(task.id))) return;
+    setReviewing(task.id);
+    setError("");
+    try {
+      await api[decision](task.id);
+      await loadState();
+      setConflicts((ids) => {
+        const next = new Set(ids);
+        next.delete(task.id);
+        return next;
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : c.checkFailed;
+      if (decision === "apply" && /workspace changed since review/i.test(message)) {
+        setConflicts((ids) => new Set(ids).add(task.id));
+      } else {
+        setError(message);
+      }
+      // A lost response may follow a successful write. Re-read before another decision.
+      await loadState();
+    } finally {
+      setReviewing(null);
+    }
+  };
   const activateTask = (task: Task) => {
     if (!leaveDocument()) return;
     setRepeatOf("");
@@ -1328,49 +1355,51 @@ function App() {
                     </div>
                   )}
                   {current.changes.length > 0 && (
-                    <div className="change-strip">
+                    <div className="change-strip" aria-busy={reviewing === current.id}>
                       <span>
                         <FileText size={14} />
                         {current.changes.length} {c.changes}
                       </span>
-                      <div>
-                        {current.changes.slice(0, 3).map((change) => (
+                      {current.status === "done" && <p className="review-instructions">
+                        {lang === "zh" ? "先点文件名查看改动。批准后才会写入工作文件夹。" : "Open a file below to review it. Changes are saved only when you approve."}
+                      </p>}
+                      <div className="review-files">
+                        {current.changes.map((change) => (
                           <button
                             key={change.path}
+                            title={change.path}
                             onClick={() => showFile(change.path, true)}
                           >
                             <i className={`change-dot ${change.kind}`} />
                             {change.path}
+                            <small>{lang === "zh" ? ({added:"新增",modified:"修改",deleted:"删除"})[change.kind] : change.kind}</small>
                           </button>
                         ))}
                       </div>
+                      {current.status === "done" && conflicts.has(current.id) && (
+                        <section className="review-conflict" role="alert" data-testid="review-conflict">
+                          <b>{lang === "zh" ? "文件已在外部更改，未覆盖。" : "Files changed outside this task. Nothing was overwritten."}</b>
+                          <p>{lang === "zh" ? "检查当前文件，再拒绝旧建议并按最新内容重新提交。" : "Check the current files, reject this proposal, then start again with the latest version."}</p>
+                          <button onClick={() => { setFile(""); setWorkspaceFile(false); setDrawer(true); }}>
+                            <FolderOpen size={14}/>{lang === "zh" ? "查看当前文件" : "Browse current files"}
+                          </button>
+                        </section>
+                      )}
                       {current.status === "done" ? (
                         <div className="review-actions">
                           <button
                             className="apply-button"
                             data-testid="apply-changes"
-                            onClick={async () => {
-                              try {
-                                await api.apply(current.id);
-                                await loadState();
-                              } catch (e) {
-                                setError(e instanceof Error ? e.message : "Apply failed");
-                              }
-                            }}
+                            disabled={!!reviewing || conflicts.has(current.id)}
+                            onClick={() => void decideChanges(current, "apply")}
                           >
                             <Check size={14} />{c.apply}
                           </button>
                           <button
                             className="reject-button"
                             data-testid="reject-changes"
-                            onClick={async () => {
-                              try {
-                                await api.reject(current.id);
-                                await loadState();
-                              } catch (e) {
-                                setError(e instanceof Error ? e.message : "Reject failed");
-                              }
-                            }}
+                            disabled={!!reviewing}
+                            onClick={() => void decideChanges(current, "reject")}
                           >
                             <X size={14} />{c.reject}
                           </button>

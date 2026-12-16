@@ -95,6 +95,14 @@
 .file-first-home .task-entry-run span { display: none; }
 .sidebar.sidebar-docked .new-task-button { background: var(--hover); border: 1px solid var(--line); color: var(--text); box-shadow: none; }
 .sidebar.sidebar-docked .new-task-button:hover { border-color: var(--line-strong); }
+.change-strip .review-instructions { margin: 7px 0; color: var(--muted); font-size: 13px; }
+.change-strip > .review-files { max-height: 176px; overflow-y: auto; padding: 2px; }
+.change-strip > .review-files button { max-width: 100%; font-size: 12px; padding: 8px 10px; white-space: normal; overflow-wrap: anywhere; text-align: left; }
+.review-files small { font: 12px system-ui; color: var(--muted); }
+.review-conflict { margin: 12px 0; padding: 12px; border-left: 3px solid #ce7b26; background: var(--paper); font-size: 13px; }
+.review-conflict p { margin: 5px 0 10px; }
+.review-conflict button { display: inline-flex; align-items: center; gap: 5px; background: var(--hover); padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; }
+.change-strip .review-actions button:disabled { opacity: .52; cursor: default; }
 .home-ai-heading { display: flex; align-items: center; gap: 8px; margin: 30px 2px 12px; font-size: 14px; font-weight: 600; }
 .home-ai-heading > svg { color: var(--accent); }
 .home-ai-heading > button { background: transparent; color: var(--accent); border: none; margin-left: auto; }
@@ -107,6 +115,10 @@
   box-shadow: 0 4px 18px #1429400a;
 }
 .file-first-home .task-entry:focus-within { border-color: var(--accent); }
+/* Keep Back under the pointer when the textarea loses focus on mousedown. */
+.file-first-home .ai-task-reveal .composer-hints { display: flex; flex-wrap: wrap; }
+.home-ai-heading > button { min-height: 34px; padding-inline: 12px; border-radius: 8px; }
+.home-ai-heading > button:hover { background: var(--hover); }
 .file-first-home .task-entry-input { border: none; background: transparent; padding-inline: 2px; font-size: 16px; }
 .file-first-home .task-entry-input:focus { outline: none; }
 .file-first-home .task-entry-foot { border-top: 1px solid var(--line); padding-top: 10px; }
