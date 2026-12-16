@@ -18,7 +18,7 @@ The optional Docker test runs with the local Linux container engine and a test c
 ## Paid acceptance
 
 ```powershell
-python -B tests/live.py --live --exe build/lile.exe
+python -B tests/live.py --live --exe build/Lite-Cowork.exe
 ```
 
 This opt-in check requires a locally provisioned account with the configured AI service. The account pays for two real tasks. It copies the saved provider settings into a temporary test profile, runs the real Claude Code and Codex executables on separate copies of the CSV, checks the script verification marker and reads the staged report through the CLI. It checks both IDs, the total, unchanged input, exact applied bytes and repeated apply. Temporary directories are deleted on normal exit.

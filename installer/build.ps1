@@ -13,6 +13,12 @@ $build = Join-Path $repo 'build'
 $downloadUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
 $compilerVersion = '7.1.1'
 $compilerSha256 = '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0'
+# The staged core and launcher use branded names so a loose legacy lile.exe is never produced.
+$stagedCore = 'Lite-Cowork.exe'
+$stagedLauncher = 'Lite-Cowork-Launcher.exe'
+$legacyStagedNames = @('lile.exe','lile-launcher.exe')
+# The published output is the setup and its checksum. Nothing else may ship.
+$publishedNames = @('Lite-Cowork-Setup.exe','Lite-Cowork-Setup.exe.sha256')
 $tempRoot = Join-Path ([IO.Path]::GetTempPath()) ('lile-innosetup-' + [guid]::NewGuid().ToString('N'))
 $download = Join-Path $tempRoot 'innosetup.exe'
 $temporaryCompiler = $false
@@ -29,6 +35,28 @@ function Get-Iscc([string] $Root) {
     ) | Where-Object { $_ -and (Test-Path $_) }
     if ($paths.Count) { return $paths[0] }
     return $null
+}
+
+function Assert-PublishedDist {
+    # The publish directory must hold only the setup and its checksum. A loose core
+    # executable, under any name, must never be publishable.
+    if (-not (Test-Path -LiteralPath $out)) { return }
+    $unexpected = @(Get-ChildItem -LiteralPath $out -Force | Where-Object { $_.Name -notin $publishedNames })
+    if ($unexpected.Count) {
+        $names = ($unexpected | ForEach-Object { $_.Name }) -join ', '
+        throw "The published directory contains files other than the setup and its checksum: $names"
+    }
+}
+
+function Assert-StagedCores {
+    foreach ($name in @($stagedCore,$stagedLauncher)) {
+        $path = Join-Path $build $name
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "The staged core payload is missing: $name" }
+    }
+    foreach ($name in $legacyStagedNames) {
+        $path = Join-Path $build $name
+        if (Test-Path -LiteralPath $path) { throw "A legacy loose core is staged in the build directory: $name" }
+    }
 }
 
 try {
@@ -105,7 +133,7 @@ try {
     Push-Location $repo
     try {
         $hostLdflags = "-s -w -X main.version=$Version"
-        go build -trimpath -ldflags $hostLdflags -o (Join-Path $build 'lile.exe') ./cmd/lile
+        go build -trimpath -ldflags $hostLdflags -o (Join-Path $build $stagedCore) ./cmd/lile
         if ($LASTEXITCODE -ne 0) { throw "go build CLI failed with exit code $LASTEXITCODE." }
         $launcherSource = Join-Path $build 'launcher-src'
         New-Item -ItemType Directory -Force -Path $launcherSource | Out-Null
@@ -113,16 +141,26 @@ try {
         $resource = Join-Path $launcherSource 'icon_windows_amd64.syso'
         go run github.com/akavel/rsrc@v0.10.2 -ico (Join-Path $PSScriptRoot 'lile.ico') -arch amd64 -o $resource
         if ($LASTEXITCODE -ne 0) { throw "Building the Windows icon resource failed with exit code $LASTEXITCODE." }
-        go build -trimpath -ldflags '-s -w -H=windowsgui' -o (Join-Path $build 'lile-launcher.exe') ./build/launcher-src
+        go build -trimpath -ldflags '-s -w -H=windowsgui' -o (Join-Path $build $stagedLauncher) ./build/launcher-src
         if ($LASTEXITCODE -ne 0) { throw "go build launcher failed with exit code $LASTEXITCODE." }
     } finally { Pop-Location }
 
+    # Drop stale legacy loose cores so they cannot recur, then require the branded pair.
+    foreach ($name in $legacyStagedNames) {
+        $legacy = Join-Path $build $name
+        if (Test-Path -LiteralPath $legacy) { Remove-Item -LiteralPath $legacy -Force }
+    }
+    Assert-StagedCores
+    Assert-PublishedDist
     & $iscc "/DAppVersion=$Version" "/DRepoRoot=$repo" "/DBuildDir=$build" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'lile.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
     $setup = Join-Path $out 'Lite-Cowork-Setup.exe'
     if (-not (Test-Path $setup)) { throw "ISCC returned success but did not produce $setup." }
     $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $setup
     "$($hash.Hash)  $([IO.Path]::GetFileName($setup))" | Set-Content -Encoding ascii (Join-Path $out 'Lite-Cowork-Setup.exe.sha256')
+    Assert-PublishedDist
+    $checksum = ((Get-Content -LiteralPath (Join-Path $out 'Lite-Cowork-Setup.exe.sha256') -Raw).Trim() -split '\s+')[0].ToUpperInvariant()
+    if ($checksum -ne $hash.Hash) { throw "The published checksum does not match the setup: expected $($hash.Hash), got $checksum" }
     Write-Host "Built $setup"
     Write-Host "SHA256 $($hash.Hash)"
 } finally {

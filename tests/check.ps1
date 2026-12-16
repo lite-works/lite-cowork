@@ -17,6 +17,8 @@ try {
             throw "Installer setup contract is missing: $setting"
         }
     }
+    & pwsh -NoProfile -File (Join-Path $root 'tests/branding.ps1')
+    if ($LASTEXITCODE -ne 0) { throw "The branding and staging contract check failed with exit code $LASTEXITCODE." }
     if (-not $SkipWebBuild) {
         Push-Location web
         try {

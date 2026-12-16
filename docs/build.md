@@ -20,6 +20,12 @@ pwsh -NoProfile -File .\installer\build.ps1 -Version 0.4.0
 
 The build script stages the standalone host, UI, and installer. Inspect its output for the exact artifact path and digest. Do not assume that app-suite packages or business workers are part of the core installer.
 
+## Staged artifacts and published output
+
+The build stages exactly two standalone executables, `build/Lite-Cowork.exe` and `build/Lite-Cowork-Launcher.exe`. These two files are the only standalone executables ever handed off. The installer renames them on install to `lile.exe` and `lile-launcher.exe`, so existing installations, shortcuts and the `lile` CLI name keep working.
+
+A loose core executable is never a deliverable. The published output directory holds exactly `Lite-Cowork-Setup.exe` and `Lite-Cowork-Setup.exe.sha256`, and the checksum must equal the setup bytes. Any other file there, including a legacy `lile.exe` or a branded `Lite-Cowork.exe`, fails the build. `tests/branding.ps1` enforces the same contract across the build directory, the published directory and the candidate archives.
+
 ## Local verification
 
 Run the checks documented by the repository and record their commands and results. For user-path acceptance, install the resulting setup in an isolated per-user profile and follow [G14](GOAL-G14.md). Capture the installer hash, source revision, dirty paths, Windows version, and observed file behavior. A passing unit check does not prove Save As behavior in the installed desktop build.
