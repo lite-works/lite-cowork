@@ -367,6 +367,20 @@ function App() {
   const [drawer, setDrawer] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1180px)").matches);
+  const [pinned, setPinned] = useState(() => localStorage.getItem("lile.sidebar") !== "closed");
+  const docked = wide && pinned;
+  useEffect(() => {
+    const screen = window.matchMedia("(min-width: 1180px)");
+    const update = () => { setWide(screen.matches); setSidebarOpen(false); };
+    screen.addEventListener("change", update);
+    return () => screen.removeEventListener("change", update);
+  }, []);
+  const toggleNavigation = (open: boolean) => {
+    if (!wide) { setSidebarOpen(open); return; }
+    setPinned(open);
+    localStorage.setItem("lile.sidebar", open ? "open" : "closed");
+  };
   const [selected, setSelected] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -894,8 +908,11 @@ function App() {
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() === "k") {
+      if (!event.ctrlKey || event.altKey || event.repeat || event.isComposing) return;
+      if (event.key.toLowerCase() === "o" && !modal) {
+        event.preventDefault();
+        void openNativeFile();
+      } else if (event.key.toLowerCase() === "k") {
         event.preventDefault();
         createThread();
       } else if (event.key === "/") {
@@ -906,7 +923,7 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [nativeDirty, lang]);
+  }, [nativeDirty, nativeDocument, lang, modal, openingNativeFile]);
   const activateTask = (task: Task) => {
     if (!leaveDocument()) return;
     setRepeatOf("");
@@ -1006,7 +1023,7 @@ function App() {
   return (
     <EditorLanguage.Provider value={lang}>
     <div className="app-shell" data-theme={theme}>
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+      <aside className={`sidebar ${docked ? "sidebar-docked" : sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
             <img className="brand-mark" src="/lite-cowork-icon.png" alt="" />
@@ -1015,7 +1032,7 @@ function App() {
           <button
             className="icon-button mobile-only"
             aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
-            onClick={() => setSidebarOpen(false)}
+            onClick={() => toggleNavigation(false)}
           >
             <X size={17} />
           </button>
@@ -1095,14 +1112,14 @@ function App() {
       )}
       <main className="main-column">
         <header className="topbar">
-          <button
+          {!docked && <button
             className="icon-button mobile-only"
             data-testid="menu" aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen(true)}
+            onClick={() => toggleNavigation(true)}
             aria-label={lang === "zh" ? "菜单" : "Menu"}
           >
             <Menu size={18} />
-          </button>
+          </button>}
           <div className="breadcrumbs">
             <span>{activePanel === "brain" ? c.brain : "Lite Cowork"}</span>
             {activePanel === "workspace" && current && (
@@ -1169,19 +1186,21 @@ function App() {
               <div className="hero">
                 <div className="hero-mark"><img className="brand-mark" src="/lite-cowork-icon.png" alt="" /></div>
                 <h1>{lang === "zh" ? "从一个文件开始" : "Start with a file"}</h1>
-                <p>{lang === "zh" ? "把文件拖到这里，或新建一份文档。" : "Drop a file here or start a new document."}</p>
+                <p>{lang === "zh" ? "拖入文件即可在本地编辑，无需配置 AI。" : "Drop a file to edit locally. No AI setup needed."}</p>
               </div>
               <div className="file-first-actions">
-                <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
+                <button data-testid="open-native-file" className="primary-button" aria-keyshortcuts="Control+O" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}<kbd aria-hidden="true">Ctrl O</kbd></button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
                 <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
-              {recentFiles.length > 0 && !showAIComposer && (
-                <div className="file-first-recent" data-testid="recent-files">
-                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
-                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
-                </div>
-              )}
+              <div className="home-ai-heading">
+                <Sparkles size={16} />
+                {lang === "zh" ? "让 AI 处理文件" : "Ask AI to work on files"}
+                {showAIComposer && <button onClick={() => {
+                  setShowAIComposer(false);
+                  requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".file-first-home .task-entry-input")?.focus());
+                }}>{lang === "zh" ? "返回" : "Back"}</button>}
+              </div>
               {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} fileInput={fileInput} addFile={addFile} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
 
               {!showAIComposer && (
@@ -1197,7 +1216,14 @@ function App() {
                   testId="task-entry-home"
                   runTestId="show-ai-task"
                 />
-              )}            </div>
+              )}
+              {recentFiles.length > 0 && (
+                <div className="file-first-recent" data-testid="recent-files">
+                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
+                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="thread-view">
               <div className="thread-scroll">
