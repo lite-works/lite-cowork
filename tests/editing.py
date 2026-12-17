@@ -232,6 +232,61 @@ def ensure_english(page: Page) -> None:
         page.locator(".file-first-home .hero h1", has_text="Start with a file").wait_for(timeout=5_000)
 
 
+
+ORIGINAL_LAYOUT_SENTINEL = "Lile Preview"
+
+
+def wait_original_layout_render(page: Page, kind: str, timeout_ms: int = 30_000) -> str:
+    """Wait until the original-layout pane has rendered the fixture, not a blank iframe."""
+    body = page.frame_locator(".original-layout iframe").locator("body")
+    deadline = time.monotonic() + timeout_ms / 1000
+    last = ""
+    while time.monotonic() < deadline:
+        try:
+            last = body.inner_text(timeout=1_000)
+        except Exception:
+            last = ""
+        if ORIGINAL_LAYOUT_SENTINEL in last:
+            return last
+        time.sleep(0.15)
+    raise AssertionError(
+        f"original-layout iframe never rendered the fixture for {kind}; last body was {last[:200]!r}"
+    )
+
+
+def check_original_layout(page: Page, output: Path, kind: str, marker: str, run: Locator) -> dict:
+    """The compare pane must show the original document, and the draft must survive toggling it."""
+    rendered = wait_original_layout_render(page, kind)
+    page.screenshot(path=str(output / f"edit-{kind}-settled.png"), full_page=True)
+
+    toggle = page.get_by_role("button", name="Original layout", exact=True)
+    assert toggle.count() == 1, "expected exactly one Original layout toggle"
+    assert toggle.get_attribute("aria-pressed") == "true", "Original layout should start pressed"
+    toggle.click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('.original-layout').length === 0", timeout=15_000
+    )
+    hidden_text = locator_text(run)
+    assert marker in hidden_text, "draft text was lost after hiding the original layout"
+    page.screenshot(path=str(output / f"edit-{kind}-original-off.png"), full_page=True)
+
+    toggle.click()
+    page.wait_for_function(
+        "() => document.querySelectorAll('.original-layout').length === 1", timeout=15_000
+    )
+    restored = wait_original_layout_render(page, kind)
+    restored_text = locator_text(run)
+    assert marker in restored_text, "draft text was lost after restoring the original layout"
+    page.screenshot(path=str(output / f"edit-{kind}-original-on.png"), full_page=True)
+    return {
+        "rendered_before_capture": True,
+        "iframe_text_sample": " ".join(rendered.split())[:120],
+        "hidden_kept_draft": True,
+        "restored_kept_draft": True,
+        "restored_iframe_text_sample": " ".join(restored.split())[:120],
+    }
+
+
 def run_case(
     page: Page,
     workspace: Path,
@@ -248,6 +303,7 @@ def run_case(
     original_hash = sha256(source_path)
     open_file(page, source_name)
     original_pdf_canvas_hash = None
+    original_layout: dict[str, object] = {}
     if kind == "pdf":
         original_canvas = page.locator(".pdf-page canvas")
         original_pdf_canvas_hash = hashlib.sha256(canvas_data_url(original_canvas).encode("ascii")).hexdigest()
@@ -261,6 +317,7 @@ def run_case(
         page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
         assert marker in locator_text(run)
         page.screenshot(path=str(output / "edit-docx.png"), full_page=True)
+        original_layout = check_original_layout(page, output, "docx", marker, run)
     elif kind == "pptx":
         page.locator('[data-testid="office-document-editor"][data-office-kind="pptx"]').wait_for(state="visible")
         slide = page.get_by_test_id("office-slide").first
@@ -269,6 +326,7 @@ def run_case(
         page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
         assert marker in locator_text(run)
         page.screenshot(path=str(output / "edit-pptx.png"), full_page=True)
+        original_layout = check_original_layout(page, output, "pptx", marker, run)
     elif kind == "xlsx":
         page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
         cell = page.get_by_test_id("office-cell-A1")
@@ -349,6 +407,7 @@ def run_case(
         "copy_sha256": sha256(copied_path),
         "original_unchanged": True,
         "reopened_in_ui": True,
+        "original_layout": original_layout,
     }
 
 
