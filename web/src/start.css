@@ -132,8 +132,6 @@
 .continue-task > span { display: grid; min-width: 0; flex: 1; gap: 4px; font-size: 14px; }
 .continue-task small, .continue-task > span > span { font-size: 13px; color: var(--muted); }
 .continue-task > span > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.thread-actions .thread-report-link { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-size: 12px; }
-.thread-actions .thread-report-link:hover { background: var(--hover); color: var(--text); }
 @media (max-height: 650px) and (min-width: 621px) {
   .workspace-content .file-first-home { padding-block: 12px 20px; }
   .file-first-home .hero { margin-bottom: 14px; }

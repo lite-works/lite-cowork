@@ -21,7 +21,7 @@
 }
 .office-editor-kind {
   color: var(--muted);
-  font: 700 9px/1 var(--mono);
+  font: 600 12px/1.4 var(--mono);
   letter-spacing: .1em;
 }
 .office-editor-hint,

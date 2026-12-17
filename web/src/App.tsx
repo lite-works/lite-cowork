@@ -1696,11 +1696,8 @@ function App() {
                   onAddWorkspace={addWorkspace}
                   compact
                 />
-                <div className="thread-actions">
-                  <button data-testid="open-report-thread" className="thread-report-link" onClick={openLocalReport}>
-                    <BarChart3 size={14}/>{lang === "zh" ? "本地周报" : "Local weekly report"}
-                  </button>
-                  {!isTerminal(current.status) && (
+                {!isTerminal(current.status) && (
+                  <div className="thread-actions">
                     <button
                       className="stop-button"
                       onClick={async () => {
@@ -1719,9 +1716,8 @@ function App() {
                       <Square size={13} fill="currentColor" />
                       {c.stop}
                     </button>
-                  )}
-
-                </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
