@@ -1573,7 +1573,19 @@ kbd {
   height: auto !important;
   box-shadow: 0 3px 16px #2222;
 }
+.office-rendering {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: var(--side);
+  color: var(--muted);
+  font-size: 14px;
+  pointer-events: none;
+}
 .office-viewer {
+  position: relative;
   min-height: 360px;
   background: #f0efeb;
 }

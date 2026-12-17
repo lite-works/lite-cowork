@@ -309,11 +309,11 @@
   color: var(--writing-muted);
   background: color-mix(in srgb, var(--writing-side) 52%, var(--writing-paper));
   border-top: 1px solid color-mix(in srgb, var(--writing-line) 80%, transparent);
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .writing-editor-footer > span:last-child {
-  white-space: nowrap;
+  text-align: end;
 }
 
 @media (max-width: 580px) {
@@ -371,7 +371,7 @@
 
   .writing-editor-footer {
     padding: 0 10px;
-    font-size: 8px;
+    font-size: 12px;
   }
 }
 

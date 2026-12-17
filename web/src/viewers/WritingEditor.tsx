@@ -590,7 +590,7 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
       setSelectedText(replacement);
     }}/></div>}
     <div className="writing-editor-footer">
-      <span>{isMarkdown ? 'Markdown' : extensionOf(path).toUpperCase() || t('Plain text', '纯文本')} · {t('Editing a copy', '编辑副本')}</span>
+      <span>{isMarkdown ? 'Markdown' : extensionOf(path).toUpperCase() || t('Plain text', '纯文本')}</span>
       <span>⌘/Ctrl Z {t('Undo', '撤销')} <span className="writing-editor-separator">·</span> ⌘/Ctrl Shift P {t('Preview', '预览')}</span>
     </div>
   </section>;
