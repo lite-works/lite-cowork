@@ -1316,8 +1316,8 @@ function App() {
                 }}
               >
                 <Folder size={15} />
-                <span title={workspace === w.id ? w.path : undefined}>
-                  {workspace === w.id && w.path ? w.path : w.name}
+                <span title={w.path}>
+                  {w.name || w.path}
                 </span>
                 {workspace === w.id && <span className="project-dot" />}
               </button>

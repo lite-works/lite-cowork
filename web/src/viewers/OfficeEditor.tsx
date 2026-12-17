@@ -265,7 +265,7 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       if (!runs.length) continue;
       blocks.push({
         id: `${path}:${paragraphIndex}`,
-        title: t => `${path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
+        title: t => `${path === 'word/document.xml' ? t('Body', '正文') : path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
         runs,
       });
     }
@@ -504,7 +504,7 @@ function TextDocumentEditor({
     </div>
     {blocks.length ? <div className="office-text-blocks">
       {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
-        <header><span>{block.title(t)}</span><small>{block.runs.length} {t('runs', '段文字')}</small></header>
+        <header><span>{block.title(t)}</span>{block.runs.length > 1 && <small>{block.runs.length} {t('segments', '段文字')}</small>}</header>
         {block.runs.length > 1 && <div className="office-reading" role="group" aria-label={t('Text in context', '上下文')}>
           {block.runs.map(run => <span key={run.id}>
             {kind === 'pptx' && run.startsLine && run !== block.runs[0] && <br/>}

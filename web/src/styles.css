@@ -814,12 +814,12 @@ kbd {
   margin: 1px 0 8px;
 }
 .request-meta b {
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 600;
 }
 .request-meta span {
   color: var(--soft);
-  font-size: 9px;
+  font-size: 13px;
 }
 .request-copy p {
   font-size: 14px;
@@ -836,7 +836,7 @@ kbd {
   border-radius: 5px;
   padding: 4px 7px;
   color: var(--accent);
-  font-size: 9px;
+  font-size: 13px;
 }
 .agent-card {
   margin: 22px 0 0 39px;
@@ -909,7 +909,7 @@ kbd {
 .live-line {
   padding: 10px 13px;
   border-top: 1px solid var(--line);
-  font-size: 10px;
+  font-size: 13px;
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -1106,7 +1106,7 @@ kbd {
   padding: 10px 13px;
   background: #fbefed;
   color: #a05248;
-  font-size: 11px;
+  font-size: 13px;
   display: flex;
   gap: 6px;
   border-top: 1px solid #f0d8d3;
@@ -1117,7 +1117,7 @@ kbd {
   background: color-mix(in srgb, var(--side) 65%, transparent);
 }
 .change-strip > span {
-  font-size: 9px;
+  font-size: 13px;
   color: var(--muted);
   display: flex;
   align-items: center;
@@ -1142,7 +1142,7 @@ kbd {
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font: 9px var(--mono);
+  font: 13px var(--mono);
 }
 .change-dot {
   width: 6px;
@@ -1166,12 +1166,12 @@ kbd {
   background: #3a4937;
   color: #fff;
   padding: 6px 9px;
-  font-size: 9px;
+  font-size: 13px;
 }
 .change-strip > .review-actions { display: flex; align-items: center; gap: 8px; margin: 9px 0 0; }
-.change-strip > .review-actions button { max-width: none; white-space: nowrap; font-family: inherit; font-size: 11px; font-weight: 600; }
+.change-strip > .review-actions button { max-width: none; white-space: nowrap; font-family: inherit; font-size: 13px; font-weight: 600; }
 .change-strip > .review-actions .reject-button { display: flex; align-items: center; gap: 5px; border: 1px solid var(--line-strong); border-radius: 5px; padding: 6px 9px; background: transparent; color: var(--muted); }
-.review-result { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; color: var(--accent); font-size: 11px; }
+.review-result { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; color: var(--accent); font-size: 13px; }
 .review-result.rejected { color: var(--muted); }
 .thread-composer {
   border-top: 1px solid var(--line);
@@ -1401,7 +1401,7 @@ kbd {
   flex: none;
 }
 .file-name span {
-  font: 9px var(--mono);
+  font: 13px var(--mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

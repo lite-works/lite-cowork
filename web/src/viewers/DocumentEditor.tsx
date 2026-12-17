@@ -123,6 +123,8 @@ export function DocumentEditor({
   const [confirmedOverwrite, setConfirmedOverwrite] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [showOriginal, setShowOriginal] = useState(true);
+  const canCompare = editing && (kind === 'docx' || kind === 'pptx');
   const [officePending, setOfficePending] = useState(false);
   const officeFlushRef = useRef<(() => Promise<Uint8Array>) | null>(null);
   const dirty = !sameValue(value, baseValue) || officePending;
@@ -136,6 +138,7 @@ export function DocumentEditor({
     setValue(initialValue(source, kind));
     setCopyName(controlName(path, kind, readOnly));
     setEditing(opensInEditor(draft, readOnly, kind));
+    setShowOriginal(true);
     setConfirmedOverwrite(false);
     setError('');
   }, [source, path, kind, readOnly, draft]);
@@ -273,14 +276,21 @@ export function DocumentEditor({
         {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>{t('Edit', '编辑')}</button>}
         <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
       </div> : <div className="document-editor-actions">
+        {canCompare && <button type="button" className="document-button" aria-pressed={showOriginal} onClick={() => setShowOriginal(open => !open)}>
+          {t('Original layout', '原始版式')}
+        </button>}
         {!saveAs && <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>}
         <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
         <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>{t('Discard', '放弃')}</button>
       </div>}
     </div>
     {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{visibleError}</div>}
-    <div className="document-editor-content">
-      {editing ? <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening editor…', '正在打开编辑器…')}</div>}>{editorContent()}</Suspense> : viewer}
+    <div className={canCompare && showOriginal ? 'document-editor-content comparing' : 'document-editor-content'}>
+      {canCompare && showOriginal && <section className="original-layout">
+        <header>{t('Original file · Edits appear on save', '原文件 · 保存后显示更改')}</header>
+        <Suspense fallback={<div className="viewer-loading">{t('Opening preview…', '正在打开预览…')}</div>}>{viewer}</Suspense>
+      </section>}
+      {editing ? <Suspense key="editor" fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening editor…', '正在打开编辑器…')}</div>}>{editorContent()}</Suspense> : viewer}
     </div>
   </div>;
 }

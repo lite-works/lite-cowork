@@ -34,7 +34,7 @@ export const taskChips: Record<TaskEntryLanguage, TaskChip[]> = {
 
 export const taskEntryCopy = {
   zh: {
-    placeholder: "例如，把 note.md 里的“待定”改成“已确认”",
+    placeholder: "例如，整理本周会议记录",
     run: "下一步",
     folder: "工作文件夹",
     addFolder: "添加文件夹",
@@ -43,7 +43,7 @@ export const taskEntryCopy = {
     empty: "先写一句要做的事。",
   },
   en: {
-    placeholder: "Change “pending” to “checked” in note.md",
+    placeholder: "Summarize the meeting notes",
     run: "Continue",
     folder: "Work folder",
     addFolder: "Add folder",
