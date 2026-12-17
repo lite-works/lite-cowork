@@ -41,6 +41,7 @@ type Task struct {
 	Error     string             `json:"error,omitempty"`
 	Changes   []workspace.Change `json:"changes"`
 	Report    json.RawMessage    `json:"report,omitempty"`
+	Billing   []provider.Billing `json:"billing,omitempty"`
 }
 type Event struct {
 	Seq  int64  `json:"seq"`
@@ -468,6 +469,14 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 	emit := func(kind, text string) {
 		if recordErr != nil || text == "" {
 			return
+		}
+		if kind == "billing" {
+			// The billing event of one upstream call belongs to this task.
+			// It holds the reported cost and the generation identifier only.
+			var record provider.Billing
+			if json.Unmarshal([]byte(text), &record) == nil && record.Call > 0 {
+				t.Billing = append(t.Billing, record)
+			}
 		}
 		_, recordErr = a.db.Exec("INSERT INTO events(task,type,text) VALUES(?,?,?)", t.ID, kind, redact(text))
 	}

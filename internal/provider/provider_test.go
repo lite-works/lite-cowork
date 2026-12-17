@@ -212,7 +212,7 @@ func TestEndpoint(t *testing.T) {
 		t.Fatalf("normalize: %v", err)
 	}
 	cases := map[string]string{
-		EngineCodex:  "https://openrouter.ai/api/v1/responses",
+		EngineCodex:  "https://openrouter.ai/api/v1/chat/completions",
 		EngineClaude: "https://openrouter.ai/api/v1/messages",
 		"":           "https://openrouter.ai/api/v1/chat/completions",
 	}

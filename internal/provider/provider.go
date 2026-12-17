@@ -220,7 +220,7 @@ func (c Config) Endpoint(engine string) string {
 	}
 	protocol := c.Protocol
 	if provider == ProviderOpenRouter {
-		protocol = engineProtocol(engine)
+		protocol = c.ProtocolFor(engine)
 	}
 	path := endpointPath(protocol)
 	if path == "" {
@@ -269,15 +269,28 @@ func (c Config) Authorize(r *http.Request) {
 	}
 }
 
-func engineProtocol(engine string) string {
-	switch strings.ToLower(strings.TrimSpace(engine)) {
-	case EngineCodex:
-		return ProtocolResponses
-	case EngineClaude:
-		return ProtocolMessages
-	default:
-		return ProtocolChat
+// ProtocolFor returns the wire protocol the destination speaks for the given
+// engine.
+//
+// The standard native OpenRouter destination serves the Codex engine with the
+// chat protocol, because only its chat completions report the cost and the
+// generation identifier of a call, and the Claude engine with the messages
+// protocol. Every other destination always speaks the protocol it was
+// configured with.
+func (c Config) ProtocolFor(engine string) string {
+	provider := strings.ToLower(strings.TrimSpace(c.Provider))
+	if provider == "" {
+		provider = ProviderOpenRouter
 	}
+	if provider == ProviderOpenRouter {
+		switch strings.ToLower(strings.TrimSpace(engine)) {
+		case EngineClaude:
+			return ProtocolMessages
+		default:
+			return ProtocolChat
+		}
+	}
+	return c.Protocol
 }
 
 // resolveProtocol returns the protocol of a destination. A requested protocol

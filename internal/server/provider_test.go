@@ -700,7 +700,7 @@ func TestTaskRunReceivesProviderConfiguration(t *testing.T) {
 	if run.Provider.BaseURL != "https://openrouter.ai/api/v1" {
 		t.Fatalf("captured base = %q", run.Provider.BaseURL)
 	}
-	if endpoint := run.Provider.Endpoint("codex"); endpoint != "https://openrouter.ai/api/v1/responses" {
+	if endpoint := run.Provider.Endpoint("codex"); endpoint != "https://openrouter.ai/api/v1/chat/completions" {
 		t.Fatalf("captured endpoint = %q", endpoint)
 	}
 }

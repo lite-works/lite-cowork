@@ -131,7 +131,12 @@ func (t Task) Run(ctx context.Context) error {
 	}
 	t.Emit("tool", "Starting "+t.Engine)
 	p := &gateway.Proxy{Engine: t.Engine, Model: cfg.Model, Key: cfg.Key, Provider: cfg}
+	billing := &billingLog{}
+	p.OnBilling = billing.add
 	err = t.stream(ctx, id, p)
+	// The billing metadata of every call is reported as its own event. The
+	// event holds the reported cost and the generation identifier only.
+	EmitBilling(t.Emit, billing.snapshot())
 	t.Emit("tool", p.Summary())
 	if err != nil {
 		return err
@@ -227,7 +232,15 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	}
 	enc := json.NewEncoder(in)
 	var mu sync.Mutex
-	send := func(v gateway.Response) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(v) }
+	closed := false
+	send := func(v gateway.Response) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return errors.New("the task output is closed")
+		}
+		return enc.Encode(v)
+	}
 	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": p.Model, "prompt": t.Prompt}); err != nil {
 		cancel()
 	}
@@ -236,7 +249,7 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	s := agent.Stream{Emit: t.Emit}
 	var agentErr string
 	var total int
-	workers := make(chan struct{}, 12)
+	requests := newModelRequests(12)
 	for reader.Scan() {
 		total += len(reader.Bytes())
 		if total > 128<<20 {
@@ -253,10 +266,8 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		}
 		switch {
 		case frame.ID > 0:
-			select {
-			case workers <- struct{}{}:
-				go func(r gateway.Request) { defer func() { <-workers }(); p.Serve(ctx, r, send) }(frame.Request)
-			default:
+			r := frame.Request
+			if !requests.serve(ctx, p, r, send) {
 				_ = send(gateway.Response{ID: frame.ID, Code: 429, End: true})
 			}
 		case frame.Out != "":
@@ -268,6 +279,14 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	if reader.Err() != nil {
 		cancel()
 	}
+	// The task stopped, so no further response reaches it. A pending request
+	// stops instead of waiting for a pipe that nobody reads.
+	mu.Lock()
+	closed = true
+	mu.Unlock()
+	// The accepted requests are drained before the billing snapshot is taken,
+	// so the record of a concurrent call is never lost.
+	requests.drain()
 	_ = in.Close()
 	err = errors.Join(err, reader.Err(), c.Wait())
 	if s.Failed != "" {

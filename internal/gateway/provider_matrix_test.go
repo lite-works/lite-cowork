@@ -224,10 +224,13 @@ func assertCredentialOnlyInAuthHeaders(t *testing.T, where string, header http.H
 	}
 }
 
-// The standard OpenRouter destination serves the Codex engine with the
-// responses protocol on its pinned address.
-func TestProviderMatrixOpenRouterCodexResponses(t *testing.T) {
-	transport := &recordingTransport{}
+// The standard OpenRouter destination serves the Codex engine with the chat
+// protocol on its pinned address and answers the agent with the event stream
+// of the responses protocol.
+func TestProviderMatrixOpenRouterCodexChatBridge(t *testing.T) {
+	transport := &recordingTransport{respond: func(*http.Request) (int, string, string) {
+		return http.StatusOK, "text/event-stream", openRouterCodexChatStream
+	}}
 	installTransport(t, transport)
 	p := newFixtureProxy(t, provider.Config{
 		Provider: provider.ProviderOpenRouter,
@@ -239,8 +242,8 @@ func TestProviderMatrixOpenRouterCodexResponses(t *testing.T) {
 	if upstream.method != http.MethodPost {
 		t.Fatalf("the model call used %s instead of POST", upstream.method)
 	}
-	if upstream.url != "https://openrouter.ai/api/v1/responses" {
-		t.Fatalf("the model call went to %s instead of the pinned OpenRouter responses address", upstream.url)
+	if upstream.url != "https://openrouter.ai/api/v1/chat/completions" {
+		t.Fatalf("the model call went to %s instead of the pinned OpenRouter chat address", upstream.url)
 	}
 	if got := upstream.header.Get("Authorization"); got != "Bearer "+fixtureKey {
 		t.Fatalf("the bearer credential header is %q", got)
@@ -252,9 +255,23 @@ func TestProviderMatrixOpenRouterCodexResponses(t *testing.T) {
 	if body["model"] != provider.DefaultOpenRouterModel {
 		t.Fatalf("the forwarded model is %v instead of %s", body["model"], provider.DefaultOpenRouterModel)
 	}
+	if _, ok := body["messages"].([]any); !ok {
+		t.Fatalf("the forwarded body is not a chat request: %s", upstream.body)
+	}
+	if _, ok := body["input"]; ok {
+		t.Fatalf("the responses body was forwarded to the chat destination: %s", upstream.body)
+	}
 	assertNoCredential(t, "the outbound address", upstream.url)
 	if result.code >= 400 {
 		t.Fatalf("the gateway answered %d: %s", result.code, result.body)
+	}
+	if result.content != "text/event-stream" {
+		t.Fatalf("the content type of the answer is %q", result.content)
+	}
+	for _, want := range []string{"response.created", "response.output_text.delta", "pong", "response.completed"} {
+		if !strings.Contains(result.body, want) {
+			t.Fatalf("the event stream does not carry %q: %s", want, result.body)
+		}
 	}
 }
 
@@ -857,7 +874,7 @@ func TestProviderNormalizeEndpointAndSupport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the openrouter default was rejected: %v", err)
 	}
-	if got := router.Endpoint(provider.EngineCodex); got != "https://openrouter.ai/api/v1/responses" {
+	if got := router.Endpoint(provider.EngineCodex); got != "https://openrouter.ai/api/v1/chat/completions" {
 		t.Fatalf("the codex endpoint of openrouter is %q", got)
 	}
 	if got := router.Endpoint(provider.EngineClaude); got != "https://openrouter.ai/api/v1/messages" {
