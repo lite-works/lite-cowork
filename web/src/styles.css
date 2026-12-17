@@ -3235,15 +3235,16 @@ kbd {
 .provider-confirm {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 10px;
   flex-wrap: wrap;
-  padding: 8px;
+  padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--bg);
-  color: var(--muted);
-  font-size: 9px;
+  color: var(--text);
+  font-size: 13px;
   line-height: 1.5;
+  scroll-margin-block: 16px;
 }
 .provider-confirm span {
   flex: 1;
@@ -3251,14 +3252,20 @@ kbd {
 }
 .provider-confirm .secondary-button {
   width: auto;
-  height: 27px;
-  font-size: 9px;
+  min-height: 38px;
+  height: auto;
+  padding: 8px 14px;
+  font-size: 13px;
+}
+.provider-confirm [data-testid="clear-key-confirm-yes"] {
+  color: var(--danger);
 }
 
 /* Settings workspace */
 .modal-card:has(.settings-layout) {
   width: min(980px, 100%);
-  height: min(760px, 88vh);
+  max-height: 90vh;
+  height: min(832px, 90vh);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -3518,6 +3525,7 @@ kbd {
 }
 .provider-actions {
   gap: 8px;
+  scroll-margin-block: 16px;
 }
 .provider-actions .primary-button,
 .provider-actions .secondary-button {

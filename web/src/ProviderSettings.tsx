@@ -206,6 +206,15 @@ export function ProviderSettings({
   const [key, setKey] = useState("");
   const [reveal, setReveal] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirmRemove) {
+      confirmation.current?.scrollIntoView({ block: "nearest" });
+    } else if (status) {
+      actions.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [confirmRemove, status]);
   const destination = destinationOf(config);
   const lastDestination = useRef(destination);
 
@@ -593,7 +602,7 @@ export function ProviderSettings({
         </p>
       )}
 
-      <div className="provider-actions">
+      <div className="provider-actions" ref={actions}>
         <button
           type="button"
           className="primary-button provider-save"
@@ -651,7 +660,7 @@ export function ProviderSettings({
         </button>
       </div>
       {confirmRemove && (
-        <div className="provider-confirm" data-testid="clear-key-confirm">
+        <div className="provider-confirm" data-testid="clear-key-confirm" ref={confirmation}>
           <span>{c.removeConfirm}</span>
           <button
             type="button"

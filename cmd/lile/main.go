@@ -279,6 +279,11 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// net/http waits over five seconds before treating a browser preconnect
+// as idle. Allow for polling while staying below the Windows 10s stop wait.
+const shutdownGrace = 7 * time.Second
+
 func command() error {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -400,7 +405,7 @@ func command() error {
 				}
 			}
 			<-ctx.Done()
-			shutdown, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+			shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
 			defer cancel()
 			return host.Shutdown(shutdown)
 		}
