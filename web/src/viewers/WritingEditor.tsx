@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type SyntheticEvent } from 'react';
-import { defaultKeymap, history as markdownHistory, historyKeymap, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
+import { defaultKeymap, history as markdownHistory, historyKeymap, invertedEffects, redo, redoDepth, undo, undoDepth } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { Table } from '@lezer/markdown';
-import { Annotation, Compartment, EditorSelection, EditorState, StateField, Transaction } from '@codemirror/state';
+import { Annotation, Compartment, EditorSelection, EditorState, StateField, Text, Transaction } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
@@ -29,6 +29,31 @@ const HISTORY_LIMIT = 100;
 const externalMarkdownChange = Annotation.define<boolean>();
 const markdownStyleCompartment = new Compartment();
 const markdownLineSeparatorCompartment = new Compartment();
+
+// With a CRLF facet, CodeMirror can receive a browser paste as one line
+// containing literal LFs. Restore logical lines before Markdown parses them.
+const markdownInputLines = EditorState.transactionFilter.of(tr => {
+  if (!tr.docChanged || tr.startState.lineBreak === '\n' || !tr.isUserEvent('input')) return tr;
+  const changes: { from: number; to: number; insert: Text }[] = [];
+  let replacesDocument = false;
+  tr.changes.iterChanges((from, to, start, end, inserted) => {
+    const lines = inserted.toJSON();
+    if (!lines.some(line => line.includes('\n'))) return;
+    changes.push({ from: start, to: end, insert: Text.of(lines.flatMap(line => line.split('\n'))) });
+    replacesDocument = from === 0 && to === tr.startState.doc.length;
+  });
+  if (!changes.length) return tr;
+  return [tr, {
+    sequential: true, changes, selection: tr.newSelection,
+    // A complete replacement adopts the pasted line endings. Partial
+    // edits retain the surrounding file's separator.
+    effects: replacesDocument ? markdownLineSeparatorCompartment.reconfigure(EditorState.lineSeparator.of('\n')) : [],
+  }];
+});
+
+const markdownSeparatorHistory = invertedEffects.of(tr =>
+  tr.startState.lineBreak === tr.state.lineBreak ? [] :
+    [markdownLineSeparatorCompartment.reconfigure(EditorState.lineSeparator.of(tr.startState.lineBreak))]);
 const markdownSyntaxNodes = new Set([
   'HeaderMark', 'ListMark', 'QuoteMark', 'LinkMark', 'CodeMark',
   'EmphasisMark', 'StrongEmphasisMark',
@@ -425,6 +450,8 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
         ...defaultKeymap,
       ]),
       markdownLineSeparatorCompartment.of(EditorState.lineSeparator.of(detectLineSeparator(text))),
+      markdownInputLines,
+      markdownSeparatorHistory,
       markdownStyleCompartment.of(rawSource ? [] : [markdownDecorationField]),
       EditorView.contentAttributes.of({ 'aria-label': `${markdownProps.current.path} text content` }),
       EditorView.updateListener.of(update => {

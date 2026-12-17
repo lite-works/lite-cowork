@@ -175,6 +175,21 @@ def select_workspace(page: Page, name: str) -> None:
     )
 
 
+def assert_editor_document(page: Page, expected: str, label: str) -> None:
+    """Check this short fixture's logical lines and styling before and after reopening."""
+    lines = page.locator(".writing-editor-codemirror .cm-line").evaluate_all(
+        """rows => rows.map(row => ({
+            text: row.textContent,
+            heading: Array.from(row.classList).some(name => name.startsWith('cm-markdown-heading-'))
+        }))"""
+    )
+    # Joining text alone hides the bug where literal LFs sit inside a single heading.
+    if [line["text"] for line in lines] != expected.split("\n"):
+        raise AssertionError(f"{label}: unexpected Markdown lines: {lines!r}")
+    if [i for i, line in enumerate(lines) if line["heading"]] != [0]:
+        raise AssertionError(f"{label}: expected only the first line to be a heading: {lines!r}")
+
+
 def type_replacement(page: Page, text: str) -> None:
     page.locator(".writing-editor").wait_for(state="visible", timeout=15_000)
     editor = page.locator(".writing-editor-codemirror .cm-content[contenteditable]")
@@ -182,8 +197,7 @@ def type_replacement(page: Page, text: str) -> None:
     editor.click()
     page.keyboard.press("Control+a")
     page.keyboard.insert_text(text)
-    if text.strip() not in editor.inner_text():
-        raise AssertionError(f"live CodeMirror editor did not receive the replacement text: {editor.inner_text()!r}")
+    assert_editor_document(page, text, "live CodeMirror editor")
 
 
 def wait_for_bytes(path: Path, expected: str, timeout: float = 10.0) -> None:
@@ -312,9 +326,7 @@ def main() -> int:
                         if persisted_mode != "full":
                             raise AssertionError(f"access mode after restart was {persisted_mode!r}, expected 'full'")
                         open_notes(page, output)
-                        editor_text = page.locator(".writing-editor-codemirror .cm-content[contenteditable]").inner_text()
-                        if "Updated by the authenticated Full mode UI save." not in editor_text or "durable-note-42" not in editor_text:
-                            raise AssertionError(f"reopened note did not show saved text: {editor_text!r}")
+                        assert_editor_document(page, UPDATED_TEXT, "reopened note")
                         page.locator("[data-editor-action='preview']").click()
                         preview_text = page.locator(".writing-editor-preview").inner_text()
                         if "Updated by the authenticated Full mode UI save." not in preview_text or "durable-note-42" not in preview_text:

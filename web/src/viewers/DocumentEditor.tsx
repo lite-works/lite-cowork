@@ -82,8 +82,11 @@ async function responseError(response: Response) {
 }
 
 function controlName(input: string, kind: string, readOnly: boolean) {
-  const fallback = `${stem(baseName(input))}-${readOnly ? 'copy' : 'edited'}.${kind}`;
-  return fallback;
+  const name = stem(baseName(input));
+  const suffix = readOnly ? 'copy' : 'edited';
+  const previous = new RegExp(`-${suffix}(?:-([0-9]{1,8}))?$`, 'i').exec(name);
+  const next = previous ? `${name.slice(0, previous.index)}-${suffix}-${Number(previous[1] ?? 1) + 1}` : `${name}-${suffix}`;
+  return `${next}.${kind}`;
 }
 
 export function DocumentEditor({

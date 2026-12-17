@@ -114,6 +114,9 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
     {!open ? <button data-testid="suggest-open" type="button" onClick={() => setOpen(true)}>
       <Sparkles size={14}/>{explain ? t('Explain formula', '解释公式') : t('Suggest an edit', 'AI 修改建议')}
     </button> : <>
+      {proposal !== null && <div className="selection-request">
+        <strong>{t('Your request', '你的要求')}</strong> {instruction.trim()}
+      </div>}
       <div className="selection-compare">
         <div><strong>{t('Current selection', '当前选区')}</strong><p>{preview?.before ?? selection}</p></div>
         {proposal !== null && <div role="status"><strong>{explain ? t('Explanation', '解释') : t('Proposed edit', '建议修改')}</strong><p>{preview?.after ?? proposal}</p></div>}

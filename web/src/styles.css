@@ -3440,6 +3440,12 @@ kbd {
 }
 .provider-settings .credential-status small {
   font-size: 12px;
+  color: var(--muted);
+}
+.provider-settings .provider-note,
+.provider-settings .settings-input::placeholder {
+  color: var(--muted);
+  opacity: 1;
 }
 .configured-hint {
   margin-top: -11px;

@@ -22,6 +22,9 @@
 }
 .selection-assist button:hover { background: var(--hover); }
 .selection-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.selection-request { overflow-wrap: anywhere; max-height: 5em; overflow: auto; line-height: 1.5; }
+.selection-request strong { margin-inline-end: 6px; }
+.selection-actions button { min-height: 36px; padding-inline: 14px; }
 .selection-actions button:first-child { background: #205caf; color: white; }
 .selection-actions button:disabled { opacity: .6; cursor: default; }
 .selection-assist label, .selection-assist input { display: block; width: 100%; }
@@ -34,6 +37,6 @@
 .selection-compare > div { padding: 10px 12px; border-radius: 10px; background: var(--paper); border: 1px solid var(--line); }
 .selection-compare mark { color: inherit; background: rgba(230, 113, 76, .23); text-decoration: line-through; text-decoration-thickness: 1px; }
 .selection-compare [role=status] mark { background: rgba(47, 175, 122, .24); text-decoration: none; }
-.selection-compare p { line-height: 1.55; }
+.selection-compare p { font-size: 15px; line-height: 1.55; }
 .selection-assist { grid-template-columns: minmax(0, 1fr); }
 .selection-assist .selection-compare { align-items: stretch; }
