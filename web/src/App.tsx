@@ -10,7 +10,6 @@ import {
   useState,
 } from "react";
 import {
-  Activity,
   BarChart3,
   Maximize2,
   Minimize2,
@@ -57,6 +56,7 @@ import {
   type ProviderConfig,
 } from "./provider";
 import "./start.css";
+import { TaskUsage } from "./TaskUsage";
 import type { AppState, EventItem, Task } from "./types";
 import { standalone, type NativeDocument, type RecentDocument } from "./standalone";
 const FileViewer = lazy(() =>
@@ -379,7 +379,23 @@ function App() {
   const [explorerOpen, setExplorerOpen] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1180px)").matches);
+  const [pinned, setPinned] = useState(() => localStorage.getItem("lile.sidebar") !== "closed");
+  const docked = wide && pinned;
+  useEffect(() => {
+    const screen = window.matchMedia("(min-width: 1180px)");
+    const update = () => { setWide(screen.matches); setSidebarOpen(false); };
+    screen.addEventListener("change", update);
+    return () => screen.removeEventListener("change", update);
+  }, []);
+  const toggleNavigation = (open: boolean) => {
+    if (!wide) { setSidebarOpen(open); return; }
+    setPinned(open);
+    localStorage.setItem("lile.sidebar", open ? "open" : "closed");
+  };
   const [selected, setSelected] = useState<string | null>(null);
+  const [reviewing, setReviewing] = useState<string | null>(null);
+  const [conflicts, setConflicts] = useState<Set<string>>(() => new Set());
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
@@ -399,7 +415,8 @@ function App() {
   const [file, setFile] = useState("");
   const [workspaceFile, setWorkspaceFile] = useState(false);
   const [search, setSearch] = useState("");
-  const [showTools, setShowTools] = useState(false);
+  const [toolsTask, setToolsTask] = useState<string | null>(null);
+  const showTools = selected !== null && toolsTask === selected;
   const [suggestions, setSuggestions] = useState<"files" | "skills" | null>(
     null,
   );
@@ -1076,8 +1093,11 @@ function App() {
         setModal(null);
         return;
       }
-      if (!event.ctrlKey || event.altKey) return;
-      if (event.key.toLowerCase() === "k") {
+      if (!event.ctrlKey || event.altKey || event.repeat || event.isComposing) return;
+      if (event.key.toLowerCase() === "o" && !modal) {
+        event.preventDefault();
+        void openNativeFile();
+      } else if (event.key.toLowerCase() === "k") {
         event.preventDefault();
         createThread();
       } else if (event.key === "/") {
@@ -1088,7 +1108,32 @@ function App() {
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [nativeDirty, lang, modal]);
+  }, [nativeDirty, workspaceDocumentDirty, nativeDocument, lang, modal, openingNativeFile]);
+  const decideChanges = async (task: Task, decision: "apply" | "reject") => {
+    if (reviewing || task.status !== "done" || (decision === "apply" && conflicts.has(task.id))) return;
+    setReviewing(task.id);
+    setError("");
+    try {
+      await api[decision](task.id);
+      await loadState();
+      setConflicts((ids) => {
+        const next = new Set(ids);
+        next.delete(task.id);
+        return next;
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : c.checkFailed;
+      if (decision === "apply" && /workspace changed since review/i.test(message)) {
+        setConflicts((ids) => new Set(ids).add(task.id));
+      } else {
+        setError(message);
+      }
+      // A lost response may follow a successful write. Re-read before another decision.
+      await loadState();
+    } finally {
+      setReviewing(null);
+    }
+  };
   const activateTask = (task: Task) => {
     if (!leaveDocument()) return;
     setRepeatOf("");
@@ -1117,6 +1162,20 @@ function App() {
   const drawerChanges = (current?.changes || []).filter((change) =>
     change.path.toLowerCase().includes(drawerQuery),
   );
+  // Use persisted task metadata only. Never replay a request or restore its output as input.
+  const latestTask = tasks.find((task) => task.engine !== "local" && state?.workspaces.some(w => w.id === task.workspace));
+  const prepareAgain = (task: Task) => {
+    setRepeatOf(task.status === "applied" ? task.id : "");
+    setPrompt(task.prompt);
+    setWorkspace(task.workspace);
+    setEngine(engineForProvider(providerConfig.provider, task.engine === "codex" ? "codex" : "claude"));
+    setSkill(task.skill || "");
+    setFile("");
+    setDrawer(false);
+    setSelected(null);
+    setShowAIComposer(true);
+    requestAnimationFrame(() => input.current?.focus());
+  };
   const searchResults = useMemo(() => {
     const q = search.toLowerCase();
     return {
@@ -1196,7 +1255,7 @@ function App() {
   return (
     <EditorLanguage.Provider value={lang}>
     <div className="app-shell" data-theme={theme}>
-      <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+      <aside className={`sidebar ${docked ? "sidebar-docked" : sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
             <img className="brand-mark" src="/lite-cowork-icon.png" alt="" />
@@ -1205,7 +1264,7 @@ function App() {
           <button
             className="icon-button mobile-only"
             aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
-            onClick={() => setSidebarOpen(false)}
+            onClick={() => toggleNavigation(false)}
           >
             <X size={17} />
           </button>
@@ -1289,14 +1348,14 @@ function App() {
       )}
       <main className="main-column">
         <header className="topbar">
-          <button
+          {!docked && <button
             className="icon-button mobile-only"
             data-testid="menu" aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen(true)}
+            onClick={() => toggleNavigation(true)}
             aria-label={lang === "zh" ? "菜单" : "Menu"}
           >
             <Menu size={18} />
-          </button>
+          </button>}
           <div className="breadcrumbs">
             <span>{activePanel === "brain" ? c.brain : "Lite Cowork"}</span>
             {activePanel === "workspace" && current && (
@@ -1405,19 +1464,21 @@ function App() {
               <div className="hero">
                 <div className="hero-mark"><img className="brand-mark" src="/lite-cowork-icon.png" alt="" /></div>
                 <h1>{lang === "zh" ? "从一个文件开始" : "Start with a file"}</h1>
-                <p>{lang === "zh" ? "把文件拖到这里，或新建一份文档。" : "Drop a file here or start a new document."}</p>
+                <p>{lang === "zh" ? "拖入文件即可在本地编辑，无需配置 AI。" : "Drop a file to edit locally. No AI setup needed."}</p>
               </div>
               <div className="file-first-actions">
-                <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
+                <button data-testid="open-native-file" className="primary-button" aria-keyshortcuts="Control+O" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}<kbd aria-hidden="true">Ctrl O</kbd></button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
                 <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
-              {recentFiles.length > 0 && !showAIComposer && (
-                <div className="file-first-recent" data-testid="recent-files">
-                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
-                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
-                </div>
-              )}
+              <div className="home-ai-heading">
+                <Sparkles size={16} />
+                {lang === "zh" ? "让 AI 处理文件" : "Ask AI to work on files"}
+                {showAIComposer && <button onClick={() => {
+                  setShowAIComposer(false);
+                  requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".file-first-home .task-entry-input")?.focus());
+                }}>{lang === "zh" ? "返回" : "Back"}</button>}
+              </div>
               {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} attachment={activeComposerAttachment} onSelectAttachment={selectComposerAttachment} onRemoveAttachment={clearComposerAttachment} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
 
               {!showAIComposer && (
@@ -1433,7 +1494,26 @@ function App() {
                   testId="task-entry-home"
                   runTestId="show-ai-task"
                 />
-              )}            </div>
+              )}
+              {latestTask && !showAIComposer && !prompt && (
+                <button className="continue-task" data-testid="continue-task" onClick={() => activateTask(latestTask)}>
+                  <History size={16}/>
+                  <span>
+                    <b>{lang === "zh" ? "继续上次任务" : "Continue last task"}</b>
+                    <span>{state.workspaces.find(w => w.id === latestTask.workspace)?.name} · {taskLabel(latestTask)}</span>
+                  </span>
+                  <small>{latestTask.status === "done" && latestTask.changes.length
+                    ? (lang === "zh" ? "待审核" : "Review changes") : c[latestTask.status]}</small>
+                  <ChevronRight size={16}/>
+                </button>
+              )}
+              {recentFiles.length > 0 && !showAIComposer && (
+                <div className="file-first-recent" data-testid="recent-files">
+                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
+                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
+                </div>
+              )}
+            </div>
           ) : (
             <div className="thread-view">
               <div className="thread-scroll">
@@ -1456,7 +1536,13 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.engine !== "local" && ["applied", "rejected", "error", "cancelled"].includes(current.status) && (
+                      <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => prepareAgain(current)}>
+                        <RefreshCw size={14}/>
+                        {current.status === "applied" ? (lang === "zh" ? "再做一次" : "Do it again")
+                          : (lang === "zh" ? "编辑后重试" : "Edit and retry")}
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
@@ -1468,7 +1554,7 @@ function App() {
                         <Command size={14} />
                       )}
                     </div>
-                    <div className="agent-status">
+                    <div className="agent-status" role="status">
                       <b>
                         {current.engine === "claude" ? "Claude Code" : "Codex"}
                       </b>
@@ -1477,14 +1563,22 @@ function App() {
                         {c[current.status] || current.status}
                       </span>
                     </div>
-                    <button
-                      className="more-button"
-                      title={c.events}
-                      onClick={() => setShowTools((v) => !v)}
-                    >
-                      <Activity size={16} />
-                    </button>
-
+                    {tools.length > 0 && (
+                      <button
+                        className="tool-toggle"
+                        aria-expanded={showTools}
+                        onClick={() => setToolsTask(showTools ? null : current.id)}
+                      >
+                        <Wrench size={13} />
+                        {c.toolDetails}
+                        <span>{tools.length}</span>
+                        {showTools ? (
+                          <ChevronDown size={13} />
+                        ) : (
+                          <ChevronRight size={13} />
+                        )}
+                      </button>
+                    )}
                   </div>
                   {current.status === "running" ||
                   current.status === "queued" ? (
@@ -1497,22 +1591,8 @@ function App() {
                       {current.status === "queued" ? c.queued : c.running}
                     </div>
                   ) : null}
-                  {tools.length > 0 && (
+                  {tools.length > 0 && showTools && (
                     <div className="tool-events">
-                      <button
-                        className="tool-toggle"
-                        onClick={() => setShowTools((v) => !v)}
-                      >
-                        <Wrench size={13} />
-                        {c.toolDetails}
-                        <span>{tools.length}</span>
-                        {showTools ? (
-                          <ChevronDown size={13} />
-                        ) : (
-                          <ChevronRight size={13} />
-                        )}
-                      </button>
-                      {showTools && (
                         <div className="tool-list">
                           {tools.map((item) => (
                             <div key={item.seq} className="tool-event">
@@ -1521,7 +1601,6 @@ function App() {
                             </div>
                           ))}
                         </div>
-                      )}
                     </div>
                   )}
                   {output && (
@@ -1538,60 +1617,59 @@ function App() {
                     </div>
                   )}
                   {current.changes.length > 0 && (
-                    <div className="change-strip">
+                    <div className="change-strip" aria-busy={reviewing === current.id}>
                       <span>
                         <FileText size={14} />
                         {current.changes.length} {c.changes}
                       </span>
-                      <div>
-                        {current.changes.slice(0, 3).map((change) => (
+                      {current.status === "done" && <p className="review-instructions">
+                        {lang === "zh" ? "先点文件名查看改动。批准后才会写入工作文件夹。" : "Open a file below to review it. Changes are saved only when you approve."}
+                      </p>}
+                      <div className="review-files">
+                        {current.changes.map((change) => (
                           <button
                             key={change.path}
+                            title={change.path}
                             onClick={() => showFile(change.path, true)}
                           >
                             <i className={`change-dot ${change.kind}`} />
                             {change.path}
+                            <small>{lang === "zh" ? ({added:"新增",modified:"修改",deleted:"删除"})[change.kind] : change.kind}</small>
                           </button>
                         ))}
                       </div>
+                      {current.status === "done" && conflicts.has(current.id) && (
+                        <section className="review-conflict" role="alert" data-testid="review-conflict">
+                          <b>{lang === "zh" ? "文件已在外部更改，未覆盖。" : "Files changed outside this task. Nothing was overwritten."}</b>
+                          <p>{lang === "zh" ? "检查当前文件，再拒绝旧建议并按最新内容重新提交。" : "Check the current files, reject this proposal, then start again with the latest version."}</p>
+                          <button onClick={() => { setFile(""); setWorkspaceFile(false); setDrawer(true); }}>
+                            <FolderOpen size={14}/>{lang === "zh" ? "查看当前文件" : "Browse current files"}
+                          </button>
+                        </section>
+                      )}
                       {current.status === "done" ? (
                         <div className="review-actions">
                           <button
                             className="apply-button"
                             data-testid="apply-changes"
-                            onClick={async () => {
-                              try {
-                                await api.apply(current.id);
-                                await loadState();
-                              } catch (e) {
-                                setError(e instanceof Error ? e.message : "Apply failed");
-                              }
-                            }}
+                            disabled={!!reviewing || conflicts.has(current.id)}
+                            onClick={() => void decideChanges(current, "apply")}
                           >
                             <Check size={14} />{c.apply}
                           </button>
                           <button
                             className="reject-button"
                             data-testid="reject-changes"
-                            onClick={async () => {
-                              try {
-                                await api.reject(current.id);
-                                await loadState();
-                              } catch (e) {
-                                setError(e instanceof Error ? e.message : "Reject failed");
-                              }
-                            }}
+                            disabled={!!reviewing}
+                            onClick={() => void decideChanges(current, "reject")}
                           >
                             <X size={14} />{c.reject}
                           </button>
                         </div>
-                      ) : current.status === "applied" ? (
-                        <span className="review-result"><Check size={14} />{c.applied}</span>
-                      ) : current.status === "rejected" ? (
-                        <span className="review-result rejected"><X size={14} />{c.rejected}</span>
                       ) : null}
                     </div>
                   )}
+                  <TaskUsage key={current.id} task={current} events={currentEvents} lang={lang} />
                 </div>
                 <div ref={endRef} />
               </div>
@@ -1619,6 +1697,9 @@ function App() {
                   compact
                 />
                 <div className="thread-actions">
+                  <button data-testid="open-report-thread" className="thread-report-link" onClick={openLocalReport}>
+                    <BarChart3 size={14}/>{lang === "zh" ? "本地周报" : "Local weekly report"}
+                  </button>
                   {!isTerminal(current.status) && (
                     <button
                       className="stop-button"

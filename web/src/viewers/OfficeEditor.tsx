@@ -187,7 +187,22 @@ export function OfficeDocumentEditor({
   </div>;
 }
 
-type TextRun = { id: string; value: string };
+type TextRun = { id: string; value: string; bold: boolean; italic: boolean; startsLine: boolean };
+
+function readRun(node: Element, id: string): TextRun {
+  const run = node.parentElement;
+  const properties = run && directChild(run, 'rPr');
+  const enabled = (name: string) => {
+    if (!properties) return false;
+    const flag = directChild(properties, name);
+    const value = flag ? flag.getAttribute('w:val') ?? '1' : properties.getAttribute(name);
+    return value === '1' || value === 'true' || value === 'on';
+  };
+  return {
+    id, value: node.textContent || '', bold: enabled('b'), italic: enabled('i'),
+    startsLine: !run?.previousElementSibling || ['pPr', 'br'].includes(run.previousElementSibling.localName),
+  };
+}
 type TextBlock = { id: string; title: (translate: ReturnType<typeof useEditorText>) => string; runs: TextRun[] };
 type TextModel = { type: 'texts'; blocks: TextBlock[] };
 type Cell = { address: string; type: string; value: string; formula: string | null };
@@ -226,10 +241,7 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
     if (!entry) continue;
     const document = parseXml(await entry.async('string'));
     if (kind === 'pptx') {
-      const runs = allElements(document, 't').map((node, index) => ({
-        id: `${path}:${index}`,
-        value: node.textContent || '',
-      }));
+      const runs = allElements(document, 't').map((node, index) => readRun(node, path + ':' + index));
       const slideNumber = paths.indexOf(path) + 1;
       blocks.push({
         id: path,
@@ -245,7 +257,7 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       while (paragraph && paragraph.localName !== 'p') paragraph = paragraph.parentElement;
       if (!paragraph) return;
       const runs = groupedRuns.get(paragraph) || [];
-      runs.push({ id: `${path}:${runIndex}`, value: node.textContent || '' });
+      runs.push(readRun(node, path + ':' + runIndex));
       groupedRuns.set(paragraph, runs);
     });
     for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex += 1) {
@@ -478,26 +490,43 @@ function TextDocumentEditor({
 }) {
   const t = useEditorText();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const [activeRun, setActiveRun] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   // Keep unsaved keystrokes visible while a previous edit is being serialized.
   const runCount = blocks.reduce((count, block) => count + block.runs.length, 0);
   const pathFor = (id: string) => id.slice(0, id.lastIndexOf(':'));
   return <div className={`office-text-editor office-text-editor-${kind}`}>
-    <div className="office-content-summary"><span>{blocks.length} {t('paragraphs', '个文本段落')}</span><i>·</i><span>{runCount} {t('text runs', '个文字片段')}</span><span className="office-content-note">{t('Edit each section to keep its formatting', '逐段编辑会保留字体、位置和格式设置')}</span></div>
+    <div className="office-content-summary">
+      <span>{blocks.length} {kind === 'pptx' ? t('slides', '张幻灯片') : t('paragraphs', '个文本段落')}</span>
+      <i>·</i><span>{runCount} {t('text segments', '个文字片段')}</span>
+      <span className="office-content-note">{t('Text view · Original layout stays in the file', '文本视图 · 原始版式保留在文件中')}</span>
+    </div>
     {blocks.length ? <div className="office-text-blocks">
       {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
         <header><span>{block.title(t)}</span><small>{block.runs.length} {t('runs', '段文字')}</small></header>
+        {block.runs.length > 1 && <div className="office-reading" role="group" aria-label={t('Text in context', '上下文')}>
+          {block.runs.map(run => <span key={run.id}>
+            {kind === 'pptx' && run.startsLine && run !== block.runs[0] && <br/>}
+            <button type="button"
+              className={activeRun === run.id ? 'active' : undefined}
+              title={t('Go to text segment', '定位到文字片段')}
+              style={{ fontWeight: run.bold ? 700 : 400, fontStyle: run.italic ? 'italic' : 'normal' }}
+              onClick={() => fields.current.get(run.id)?.focus()}
+            >{(drafts[run.id] ?? run.value) || '…'}</button>
+          </span>)}
+        </div>}
         <div className="office-text-runs">
           {block.runs.map((run, runIndex) => <div className="office-text-run" key={run.id}>
             <span className="office-run-index">{String(runIndex + 1).padStart(2, '0')}</span>
             <textarea
+              ref={field => { if (field) fields.current.set(run.id, field); else fields.current.delete(run.id); }}
               data-testid="office-text-run"
               aria-label={`${block.title(t)} ${t('Text', '文字')} ${runIndex + 1}`}
               value={drafts[run.id] ?? run.value}
               onFocus={() => setActiveRun(run.id)}
               readOnly={readOnly}
-              rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
+              rows={Math.min(4, Math.max(1, Math.ceil(((drafts[run.id] ?? run.value).length || 1) / 54)))}
               placeholder={t('Enter text', '空白文字片段')}
               onChange={(event) => {
                 const next = event.target.value;
