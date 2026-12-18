@@ -1,3 +1,11 @@
+"""Home and thread layout checks for the Lite Cowork shell.
+
+The local weekly report panel is no longer part of core, so the shell must
+offer no report shortcut on Home or inside a thread. The default action of
+every composer keeps its circular up arrow and Enter sends the request.
+The report service itself stays covered by the suite under tests/reports/.
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -6,11 +14,15 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
+import time
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests" / "reports"))
 
 from app_harness import LocalApp
+
+REPORT_LABELS = ("Local weekly report", "本地周报")
 
 
 def launch_browser(playwright):
@@ -63,6 +75,46 @@ def measure(page) -> dict[str, float | int | bool]:
     )
 
 
+def measure_action(page, selector: str) -> dict[str, object]:
+    """Describe one action button: its rendered shape and its glyph."""
+    return page.evaluate(
+        """(selector) => {
+          const button = document.querySelector(selector);
+          if (!button) throw new Error('the action button is missing: ' + selector);
+          const box = button.getBoundingClientRect();
+          const radius = Number.parseFloat(getComputedStyle(button).borderTopLeftRadius) || 0;
+          const glyphs = Array.from(button.querySelectorAll('svg'))
+            .map((node) => String(node.getAttribute('class') || ''));
+          return {
+            width: box.width,
+            height: box.height,
+            radius: radius,
+            circular: Math.abs(radius * 2 - box.width) <= 1.5 && Math.abs(box.width - box.height) <= 1.5,
+            upArrow: glyphs.some((value) => value.includes('arrow-up') && !value.includes('arrow-up-right')),
+            square: glyphs.some((value) => value.includes('square')),
+            stop: button.classList.contains('stop-button'),
+            label: button.getAttribute('aria-label') || '',
+          };
+        }""",
+        selector,
+    )
+
+
+def report_shortcuts(page) -> dict[str, int]:
+    """Count every trace of the retired local weekly report panel."""
+    return page.evaluate(
+        """(labels) => ({
+          openReport: document.querySelectorAll('[data-testid="open-report"]').length,
+          openReportThread: document.querySelectorAll('[data-testid="open-report-thread"]').length,
+          reportTestIds: document.querySelectorAll('[data-testid^="report-"]').length,
+          reportPanel: document.querySelectorAll('[data-testid="report-panel"]').length,
+          reportLabels: Array.from(document.querySelectorAll('button, a, [role="button"]'))
+            .filter((node) => labels.some((label) => (node.textContent || '').includes(label))).length,
+        })""",
+        list(REPORT_LABELS),
+    )
+
+
 def check_metrics(metrics: dict[str, float | int | bool], narrow: bool) -> None:
     minimum_input = 120 if narrow else 400
     maximum_send = 150 if narrow else 100
@@ -75,6 +127,29 @@ def check_metrics(metrics: dict[str, float | int | bool], narrow: bool) -> None:
     assert metrics["aiNudgeCount"] == 0, f"redundant AI nudge remains: {metrics}"
     assert metrics["homeHintsCount"] == 0, f"raw home file hints remain: {metrics}"
     assert metrics["showAiTaskCount"] == 1, f"compatibility selector count changed: {metrics}"
+
+
+def check_default_action(action: dict[str, object], name: str) -> None:
+    assert action["circular"], f"{name} is not a circular button: {action}"
+    assert action["upArrow"], f"{name} does not show the up arrow: {action}"
+    assert not action["square"], f"{name} shows the stop square instead of the arrow: {action}"
+    assert not action["stop"], f"{name} is the stop control: {action}"
+
+
+def check_no_report_shortcut(shortcuts: dict[str, int], surface: str) -> None:
+    remaining = {name: count for name, count in shortcuts.items() if count}
+    assert not remaining, f"{surface} still offers the retired report panel: {remaining}"
+
+
+def wait_for_terminal(app, task_id: str, timeout: float = 60.0) -> dict[str, object]:
+    """Wait until the seeded task stops running, so the composer is idle."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for task in app.state().get("tasks", []):
+            if str(task.get("id")) == task_id and str(task.get("status")) not in ("queued", "running"):
+                return task
+        time.sleep(0.5)
+    raise AssertionError(f"the seeded task never reached a terminal state: {task_id}")
 
 
 def main() -> int:
@@ -98,6 +173,17 @@ def main() -> int:
             assert workspace_id, f"workspace did not register: {registered}"
             token = app.browser_token()
 
+            # A finished thread gives the browser a real place to open. The
+            # task fails without an AI service, so it needs no provider.
+            seeded = app.call("tasks", {
+                "workspace": workspace_id,
+                "engine": "codex",
+                "prompt": "Report removal guard thread",
+            })
+            seeded_id = str(seeded.get("id", ""))
+            assert seeded_id, f"the guard thread did not start: {seeded}"
+            wait_for_terminal(app, seeded_id)
+
             with sync_playwright() as playwright:
                 browser = launch_browser(playwright)
                 context = browser.new_context(viewport={"width": 1440, "height": 1050}, device_scale_factor=1)
@@ -107,16 +193,56 @@ def main() -> int:
                 page = context.new_page()
                 page_errors: list[str] = []
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
+                submitted: list[dict[str, object]] = []
+
+                def state_route(route):
+                    """Report the app as ready so Enter reaches the composer."""
+                    payload = app.state()
+                    payload["ready"] = True
+                    tasks = list(payload.get("tasks", []))
+                    known = {str(item.get("id")) for item in tasks}
+                    for item in submitted:
+                        if str(item.get("id")) not in known:
+                            tasks.append(item)
+                            known.add(str(item.get("id")))
+                    payload["tasks"] = tasks
+                    route.fulfill(json=payload)
+
+                def tasks_route(route):
+                    body = route.request.post_data_json or {}
+                    record = {
+                        "id": str(uuid.uuid4()),
+                        "workspace": body.get("workspace", ""),
+                        "prompt": body.get("prompt", ""),
+                        "engine": body.get("engine", ""),
+                        "skill": body.get("skill", ""),
+                        "status": "queued",
+                        "created": "2026-12-18T12:00:00Z",
+                        "changes": [],
+                        "repeatOf": body.get("repeatOf", ""),
+                    }
+                    submitted.append(record)
+                    route.fulfill(json=record)
+
+                def events_route(route):
+                    route.fulfill(status=200, headers={"Content-Type": "text/event-stream"}, body="")
+
+                page.route("**/api/state*", state_route)
+                page.route("**/api/tasks", tasks_route)
+                page.route("**/api/tasks/*/events", events_route)
+
                 page.goto(f"{app.base_url}/#local={token}", wait_until="networkidle", timeout=30_000)
                 page.locator(".app-shell").wait_for(state="visible", timeout=20_000)
                 page.get_by_test_id("task-entry-home-input").wait_for(state="visible", timeout=10_000)
+                page.get_by_role("heading", name="Start with a file").wait_for(state="visible", timeout=10_000)
                 folder = page.get_by_test_id("task-entry-home-folder")
                 if folder.count():
                     folder.select_option(workspace_id)
 
                 page.get_by_test_id("open-native-file").wait_for(state="visible")
                 page.get_by_test_id("new-native-draft").wait_for(state="visible")
-                page.get_by_test_id("open-report").wait_for(state="visible")
+                home_shortcuts = report_shortcuts(page)
+                check_no_report_shortcut(home_shortcuts, "the Home view")
 
                 desktop = measure(page)
                 check_metrics(desktop, narrow=False)
@@ -142,11 +268,18 @@ def main() -> int:
                 check_metrics(chinese_narrow, narrow=True)
                 chinese_image = args.output_dir / "report-home-390x844-zh.png"
                 page.screenshot(path=str(chinese_image), full_page=True)
+                check_no_report_shortcut(report_shortcuts(page), "the Home view in Chinese")
+
+                page.set_viewport_size({"width": 1440, "height": 1050})
+                page.wait_for_timeout(100)
 
                 page.get_by_test_id("task-entry-home-input").fill("Summarize the ledger")
                 page.get_by_test_id("show-ai-task").click()
                 page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
                 assert page.locator(".ai-task-reveal").count() == 1
+                home_action = measure_action(page, ".ai-task-reveal .composer-right .send-button")
+                check_default_action(home_action, "the Home composer action")
+                check_no_report_shortcut(report_shortcuts(page), "the Home composer")
 
                 back = page.locator(".home-ai-heading button")
                 assert back.count() == 1, "the AI Back control is missing"
@@ -163,8 +296,40 @@ def main() -> int:
                 page.get_by_test_id("show-ai-task").click()
                 page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
 
-                page.get_by_test_id("open-report").click()
-                page.get_by_test_id("report-panel").wait_for(state="visible", timeout=10_000)
+                # Enter in the task entry hands the request to the composer
+                # without a click, and keeps the text.
+                page.get_by_test_id("task-entry-home-input").wait_for(state="hidden", timeout=5_000)
+                page.locator(".home-ai-heading button").click()
+                page.get_by_test_id("task-entry-home-input").wait_for(state="visible", timeout=5_000)
+                page.get_by_test_id("task-entry-home-input").fill("Enter opens the composer without a click")
+                page.get_by_test_id("task-entry-home-input").press("Enter")
+                page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
+                assert page.locator(".ai-task-reveal textarea").input_value() == (
+                    "Enter opens the composer without a click"
+                ), "Enter in the task entry dropped the prompt"
+
+                # The thread view keeps the same default action and offers no
+                # report shortcut either.
+                thread_row = page.locator(".app-shell > .sidebar .thread-row").first
+                thread_row.wait_for(state="visible", timeout=10_000)
+                thread_row.click()
+                page.locator(".thread-view").wait_for(state="visible", timeout=10_000)
+                thread_shortcuts = report_shortcuts(page)
+                check_no_report_shortcut(thread_shortcuts, "the thread view")
+                thread_action = measure_action(page, ".thread-composer .composer-right .send-button")
+                check_default_action(thread_action, "the thread composer action")
+
+                # Enter in the composer sends exactly one request.
+                message = "Composer Enter sends without a click"
+                page.locator(".thread-composer textarea").fill(message)
+                page.locator(".thread-composer textarea").press("Enter")
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline and not submitted:
+                    page.wait_for_timeout(200)
+                assert len(submitted) == 1, f"Enter sent {len(submitted)} requests instead of one: {submitted}"
+                assert submitted[0]["prompt"] == message, f"the sent prompt changed: {submitted[0]}"
+
+                page.screenshot(path=str(args.output_dir / "thread-default-composer.png"), full_page=True)
                 assert not page_errors, "browser page errors: " + " | ".join(page_errors)
 
                 sidebar_context = browser.new_context(viewport={"width": 1440, "height": 1050}, device_scale_factor=1)
@@ -211,11 +376,24 @@ def main() -> int:
                     "desktop": desktop,
                     "narrow": narrow,
                     "chinese_narrow": chinese_narrow,
+                    "report_shortcuts": {
+                        "home": home_shortcuts,
+                        "thread": thread_shortcuts,
+                    },
+                    "home_action": home_action,
+                    "thread_action": thread_action,
                     "ai_route": "Send to AI opened the existing composer without submitting a model request",
                     "ai_back": "keyboard activation of Back collapsed the composer, kept the prompt and the composer reopened from the task entry",
+                    "entry_enter": "Enter in the task entry opened the composer and kept the prompt",
+                    "composer_enter": "Enter in the thread composer sent exactly one request with the typed prompt",
                     "sidebar": "the wide sidebar collapsed, stayed collapsed after reload and reopened through the menu",
-                    "local_route": "Local weekly report opened the report panel independently",
-                    "screenshots": [str(desktop_image), str(narrow_image), str(chinese_image)],
+                    "local_route": "the local weekly report panel is no longer part of core, so Home and the thread offer no report shortcut",
+                    "screenshots": [
+                        str(desktop_image),
+                        str(narrow_image),
+                        str(chinese_image),
+                        str(args.output_dir / "thread-default-composer.png"),
+                    ],
                 }, ensure_ascii=False))
                 context.close()
                 browser.close()
