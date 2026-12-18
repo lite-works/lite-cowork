@@ -155,14 +155,14 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
     return () => document.removeEventListener('click', guardFileNavigation, true);
   }, [dirty, onDirtyChange]);
   return <section className="file-viewer">
-    <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label={t('Close preview', '关闭预览')}>×</button></header>
+    {(!editableKind || error || payload === null || showBaselineLoading) && <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label={t('Close preview', '关闭预览')}>×</button></header>}
     {error ? <div className="viewer-error" role="alert"><AlertCircle size={16}/>{error}</div>
       : payload === null ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading preview…', '正在加载预览…')}</div>
       : showBaselineLoading ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading original version…', '正在加载原始版本…')}</div>
       : <div className="viewer-scroll">
         {baselineState === 'error' && <div className="viewer-error" role="status">{t('The original version could not be loaded. Showing the staged file without a diff.', '无法加载原始版本。当前显示暂存文件，不提供差异对比。')}</div>}
-        <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div>}>
-          {editableKind ? <DocumentEditor documentId={nativeDocument?.documentId} draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
+        <Suspense fallback={<>{editableKind && <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label={t('Close preview', '关闭预览')}>×</button></header>}<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div></>}>
+          {editableKind ? <DocumentEditor onClose={close} documentId={nativeDocument?.documentId} draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
             isCSV ? <div className="file-preview-stack"><CSVViewer content={text}/>{task && <TextViewer content={text} baseline={baseline} path={path}/>}</div>
               : ext === 'pdf' ? <PDFViewer bytes={bytes}/>
               : ext === 'docx' || ext === 'pptx' ? <OfficeViewer bytes={bytes} kind={ext}/>

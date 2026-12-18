@@ -316,3 +316,20 @@
   .office-sheet-grid th, .office-sheet-grid td { width: 96px; min-width: 96px; }
   .office-sheet-tabs button { min-width: 55px; padding: 0 8px; }
 }
+
+.document-editor-content .office-editor { box-shadow: none; }
+.office-editor .office-editor-topline { background: var(--paper); flex-wrap: wrap; padding-block: 6px; }
+.office-editor .office-editor-kind { letter-spacing: normal; font: 600 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.office-editor :is(.office-content-summary, .office-editor-hint, .office-content-note, .office-run-index, .office-sheet-status) {
+  color: var(--muted);
+  font-size: 13px;
+}
+.office-editor .office-text-blocks { gap: 0; padding-inline: 16px; }
+.office-editor .office-text-block { border: 0; border-radius: 0; border-top: 1px solid var(--line); padding-block: 8px; }
+.office-editor .office-text-block > header { background: transparent; border: 0; font-size: 14px; }
+.office-editor .office-text-block:focus-within > header { color: var(--office-accent); }
+.office-editor .office-text-run textarea { font-size: 16px; line-height: 1.6; }
+.office-editor .office-sheet-grid td input { font-size: 14px; }
+@container (min-width: 801px) {
+  .document-editor-content .original-layout .office-frame iframe { height: max(260px, calc(100dvh - 200px)); }
+}

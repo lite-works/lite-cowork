@@ -381,14 +381,22 @@ function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1180px)").matches);
   const [pinned, setPinned] = useState(() => localStorage.getItem("lile.sidebar") !== "closed");
-  const docked = wide && pinned;
+  const browsing = explorerOpen && activePanel === "workspace";
+  const docked = wide && pinned && !browsing;
   useEffect(() => {
     const screen = window.matchMedia("(min-width: 1180px)");
     const update = () => { setWide(screen.matches); setSidebarOpen(false); };
     screen.addEventListener("change", update);
     return () => screen.removeEventListener("change", update);
   }, []);
+  useEffect(() => {
+    const overlay = window.matchMedia("(max-width: 850px)");
+    const collapse = () => { if (overlay.matches && document.querySelector(".workspace-content.document-open")) setExplorerOpen(false); };
+    overlay.addEventListener("change", collapse);
+    return () => overlay.removeEventListener("change", collapse);
+  }, []);
   const toggleNavigation = (open: boolean) => {
+    if (open && browsing) setExplorerOpen(false);
     if (!wide) { setSidebarOpen(open); return; }
     setPinned(open);
     localStorage.setItem("lile.sidebar", open ? "open" : "closed");
@@ -1015,7 +1023,7 @@ function App() {
       setDrawer(true);
       setExplorerOpen(false);
     } else {
-      setExplorerOpen(true);
+      setExplorerOpen(!window.matchMedia("(max-width: 850px)").matches);
     }
     setSidebarOpen(false);
   };
@@ -1089,6 +1097,7 @@ function App() {
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if (document.querySelector("dialog[open]")) return;
       if (event.key === "Escape" && modal === "search") {
         setModal(null);
         return;
@@ -1357,7 +1366,7 @@ function App() {
             <Menu size={18} />
           </button>}
           <div className="breadcrumbs">
-            <span>{activePanel === "brain" ? c.brain : "Lite Cowork"}</span>
+            <span>{activePanel === "brain" ? c.brain : browsing ? c.files : nativeDocument ? (lang === "zh" ? "文档" : "Document") : current ? c.workspace : docked ? (lang === "zh" ? "主页" : "Home") : "Lite Cowork"}</span>
             {activePanel === "workspace" && current && (
               <>
                 <ChevronRight size={13} />
@@ -1471,6 +1480,13 @@ function App() {
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
                 <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
+              {recentFiles.length > 0 && !showAIComposer && (
+                <div className="file-first-recent" data-testid="recent-files">
+                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
+                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
+                </div>
+              )}
+
               <div className="home-ai-heading">
                 <Sparkles size={16} />
                 {lang === "zh" ? "让 AI 处理文件" : "Ask AI to work on files"}
@@ -1506,12 +1522,6 @@ function App() {
                     ? (lang === "zh" ? "待审核" : "Review changes") : c[latestTask.status]}</small>
                   <ChevronRight size={16}/>
                 </button>
-              )}
-              {recentFiles.length > 0 && !showAIComposer && (
-                <div className="file-first-recent" data-testid="recent-files">
-                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
-                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
-                </div>
               )}
             </div>
           ) : (
@@ -1733,7 +1743,7 @@ function App() {
           onClose={() => setShowReports(false)}
         />
       )}
-      {explorerOpen && activePanel === "workspace" && (
+      {browsing && (
         <WorkspaceFileTree
           lang={lang}
           title={c.files}

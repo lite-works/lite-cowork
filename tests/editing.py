@@ -208,18 +208,45 @@ def wait_for_server_file(base_url: str, token: str, workspace_id: str, filename:
     raise AssertionError(f"saved copy {filename!r} did not appear in workspace files: {last}")
 
 
-def save_copy(page: Page, filename: str) -> None:
-    page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
+def open_copy_dialog(page: Page, filename: str) -> None:
+    """Open the save-copy dialog and check the copy name it offers."""
     name_input = page.get_by_test_id("copy-name")
-    name_input.wait_for(state="visible")
+    if name_input.count():
+        assert not name_input.is_visible(), "the copy name must stay hidden until the save-copy dialog opens"
+    page.get_by_test_id("save-copy").click()
+    name_input.wait_for(state="visible", timeout=10_000)
     actual = name_input.input_value()
     assert actual == filename, f"unexpected save-copy default {actual!r}; expected {filename!r}"
-    page.get_by_test_id("save-copy").click()
+
+
+def cancel_copy_dialog(page: Page) -> None:
+    """Escape closes the dialog and returns the focus to the save-copy button."""
+    page.get_by_test_id("copy-name").wait_for(state="visible", timeout=10_000)
+    page.keyboard.press("Escape")
+    page.get_by_test_id("copy-name").wait_for(state="hidden", timeout=10_000)
+    focused = page.evaluate("() => document.activeElement?.getAttribute('data-testid') || ''")
+    assert focused == "save-copy", f"the focus did not return to the save-copy button: {focused!r}"
+
+
+def confirm_copy_dialog(page: Page, filename: str) -> None:
+    """Confirm the dialog and wait for the saved copy to become the open file."""
+    page.get_by_test_id("confirm-copy").click()
     page.wait_for_function(
         "expected => document.querySelector('.file-viewer-header .file-name span')?.textContent?.trim() === expected",
         arg=filename,
         timeout=15_000,
     )
+
+
+def save_copy(page: Page, filename: str, workspace: Path | None = None) -> None:
+    page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
+    open_copy_dialog(page, filename)
+    # Escape cancels the dialog, creates no file and returns the focus.
+    cancel_copy_dialog(page)
+    if workspace is not None:
+        assert not (workspace / filename).exists(), "cancelling the copy dialog created a file"
+    open_copy_dialog(page, filename)
+    confirm_copy_dialog(page, filename)
 
 
 def ensure_english(page: Page) -> None:
@@ -355,7 +382,7 @@ def run_case(
     else:
         raise ValueError(f"unsupported format: {kind}")
 
-    save_copy(page, copy_name)
+    save_copy(page, copy_name, workspace)
     wait_for_server_file(base_url, token, workspace_id, copy_name)
     copied_path = workspace / copy_name
     if kind == "docx":

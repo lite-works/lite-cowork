@@ -22,7 +22,9 @@ from pypdf import PdfReader
 from playwright.sync_api import sync_playwright
 
 from desktop import ROOT, api_json, reserve_port, wait_server
-from editing import canvas_data_url, ensure_english, launch_browser, make_fixtures, open_file, save_copy
+from editing import (cancel_copy_dialog, canvas_data_url, confirm_copy_dialog,
+                    ensure_english, launch_browser, make_fixtures, open_copy_dialog,
+                    open_file, save_copy)
 
 
 def sha256(value: bytes) -> str:
@@ -116,11 +118,12 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     canvas.click(position={"x": 110, "y": 130})
                     editor.get_by_role("status").filter(has_text=marker).wait_for(timeout=10_000)
                     editor.get_by_role("status").filter(has_text="Page 2").wait_for(timeout=10_000)
-                    save_name = page.get_by_test_id("copy-name")
-                    save_name.wait_for(state="visible", timeout=10_000)
-                    assert save_name.input_value() == "sample-edited.pdf"
-                    page.get_by_test_id("save-copy").click()
-                    page.wait_for_function("() => document.querySelector('.file-viewer-header .file-name span')?.textContent?.trim() === 'sample-edited.pdf'", timeout=15_000)
+                    open_copy_dialog(page, "sample-edited.pdf")
+                    # Escape cancels the dialog, creates no file and returns the focus.
+                    cancel_copy_dialog(page)
+                    assert not (workspace / "sample-edited.pdf").exists(), "cancelling the copy dialog created a file"
+                    open_copy_dialog(page, "sample-edited.pdf")
+                    confirm_copy_dialog(page, "sample-edited.pdf")
                     copied = workspace / "sample-edited.pdf"
                     deadline = time.monotonic() + 12
                     while not copied.is_file() and time.monotonic() < deadline:

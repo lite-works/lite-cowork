@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { AlertCircle, Check, FileText, LoaderCircle, Save, X } from 'lucide-react';
+import { AlertCircle, Check, FileText, LoaderCircle, Save, Undo2, X } from 'lucide-react';
 import { api } from '../api';
 import { useEditorText } from './language';
 import './editor-toolbar.css';
@@ -100,6 +100,7 @@ export function DocumentEditor({
   viewer,
   onSaved,
   onInPlaceSaved,
+  onClose,
   onDirtyChange,
   documentId,
 }: {
@@ -113,6 +114,7 @@ export function DocumentEditor({
   viewer: ReactNode;
   onSaved: (path: string, useWorkspaceFile: boolean) => void;
   onInPlaceSaved: () => void;
+  onClose: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   documentId?: string;
 }) {
@@ -120,6 +122,7 @@ export function DocumentEditor({
   const [editing, setEditing] = useState(() => opensInEditor(draft, readOnly, kind));
   const baseValue = useMemo(() => initialValue(source, kind), [source, kind]);
   const [value, setValue] = useState<EditorValue>(() => initialValue(source, kind));
+  const copyDialog = useRef<HTMLDialogElement>(null);
   const [copyName, setCopyName] = useState(() => controlName(path, kind, readOnly));
   const [accessMode, setAccessMode] = useState<AccessMode>('ask');
   const [accessReady, setAccessReady] = useState(false);
@@ -244,6 +247,7 @@ export function DocumentEditor({
       let unique = desired;
       for (let number = 2; occupied.has(unique.toLowerCase()); number++) unique = `${fileStem}-${number}${ext}`;
       const result = await api.upload(workspace, new File([fileData(finalValue, kind)], unique, { type: mimeFor(kind) }));
+      copyDialog.current?.close();
       onSaved(result.path, true);
     } catch (e) {
       setError(e instanceof Error ? t('Could not save copy', '另存失败') + ' · ' + e.message : t('Could not save copy', '文件副本保存失败。'));
@@ -257,12 +261,21 @@ export function DocumentEditor({
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
+        if (copyDialog.current?.open) return;
         void (saveAs ? saveCopy() : saveInPlace());
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editing, readOnly, saveAs, saveCopy, saveInPlace]);
+
+  const requestCopy = () => {
+    if (saveAs) return void saveCopy();
+    setError('');
+    setCopyName(controlName(path, kind, readOnly));
+    copyDialog.current?.showModal();
+    requestAnimationFrame(() => copyDialog.current?.querySelector('input')?.select());
+  };
 
   const editorContent = () => {
     const update = (next: EditorValue) => setValue(next);
@@ -272,21 +285,37 @@ export function DocumentEditor({
   };
 
   return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
-    <div className="document-editor-toolbar">
-      <div className="document-editor-file"><FileText size={14}/><span>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">{t('Unsaved', '未保存')}</i>}</div>
-      {!saveAs && <label className="document-copy-name"><span>{t('Copy name', '副本文件名')}</span><input data-testid="copy-name" aria-label={t('Copy name', '副本文件名')} value={copyName} onChange={event => setCopyName(event.target.value)}/></label>}
+    <div className="document-editor-toolbar file-viewer-header">
+      <div className="document-editor-file file-name"><FileText size={17}/><span title={path}>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">{t('Unsaved', '未保存')}</i>}</div>
       {!editing ? <div className="document-editor-actions">
         {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>{t('Edit', '编辑')}</button>}
-        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={requestCopy}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
       </div> : <div className="document-editor-actions">
         {canCompare && <button type="button" className="document-button" aria-pressed={showOriginal} onClick={() => setShowOriginal(open => !open)}>
           {t('Original layout', '原始版式')}
         </button>}
         {!saveAs && <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>}
-        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
-        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>{t('Discard', '放弃')}</button>
+        <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={requestCopy}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
+        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><Undo2 size={15}/>{t('Discard', '放弃')}</button>
       </div>}
+      <button className="icon-button" type="button" disabled={saving} onClick={onClose} aria-label={t('Close preview', '关闭预览')}><X size={18}/></button>
     </div>
+    {!saveAs && <dialog className="copy-dialog" ref={copyDialog} aria-labelledby="copy-title"
+      onCancel={event => { if (saving) event.preventDefault(); }}>
+      <form onSubmit={event => { event.preventDefault(); if (copyName.trim()) void saveCopy(); }}>
+        <h2 id="copy-title">{t('Save a copy', '另存副本')}</h2>
+        <label className="document-copy-name">
+          <span>{t('Copy name', '副本文件名')}</span>
+          <input data-testid="copy-name" required disabled={saving} value={copyName} onChange={event => setCopyName(event.target.value)}/>
+        </label>
+        <p>{t('The original stays unchanged. Duplicate names get a number.', '保留原文件。遇到重名时自动添加序号。')}</p>
+        {error && <div className="document-editor-error" role="alert">{visibleError}</div>}
+        <footer>
+          <button type="button" className="document-button" disabled={saving} onClick={() => copyDialog.current?.close()}>{t('Cancel', '取消')}</button>
+          <button type="submit" data-testid="confirm-copy" className="document-button document-primary" disabled={saving || !copyName.trim()}>{saving ? t('Saving…', '保存中…') : t('Save a copy', '另存副本')}</button>
+        </footer>
+      </form>
+    </dialog>}
     {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{visibleError}</div>}
     <div className={canCompare && showOriginal ? 'document-editor-content comparing' : 'document-editor-content'}>
       {canCompare && showOriginal && <section className="original-layout">

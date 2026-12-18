@@ -539,14 +539,27 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
     view.dispatch({ effects: markdownStyleCompartment.reconfigure(sourceMode ? [] : [markdownDecorationField]) });
   }, [isMarkdown, sourceMode]);
 
-  return <section className="writing-editor" aria-label={`${t('Edit', '编辑')} ${path}`}>
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!focused) return;
+    const exit = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || composing.current || event.defaultPrevented) return;
+      if (document.querySelector('dialog[open], [role="dialog"], .modal-card, .search-modal')) return;
+      // CodeMirror handles Escape on a selection before a bubbling listener can see it.
+      event.preventDefault();
+      event.stopPropagation();
+      setFocused(false);
+    };
+    window.addEventListener('keydown', exit, true);
+    return () => window.removeEventListener('keydown', exit, true);
+  }, [focused]);
+
+  return <section className={focused ? 'writing-editor is-focused' : 'writing-editor'} data-selection={Boolean(selectedText) || preview || sourceMode} aria-label={`${t('Edit', '编辑')} ${path}`}>
     <div className="writing-editor-topline">
-      <div className="writing-editor-title">
-        <span className="writing-editor-status" aria-hidden="true" />
-        <span>{t('Focused writing', '安静写作')}</span>
-        <span className="writing-editor-separator">·</span>
-        <span className="writing-editor-path" title={path}>{path}</span>
-      </div>
+      <button type="button" className="document-button" aria-pressed={focused}
+        onMouseDown={event => event.preventDefault()} onClick={() => setFocused(value => !value)}>
+        {focused ? t('Exit focus · Esc', '退出专注 · Esc') : t('Focus mode', '专注写作')}
+      </button>
       <div className="writing-editor-count" aria-live="polite">
         <span>{counts.words.toLocaleString()} {t('words', '词')}</span>
         <span className="writing-editor-separator">·</span>

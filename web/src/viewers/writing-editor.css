@@ -500,3 +500,41 @@
   .writing-editor-codemirror .cm-content { padding: 22px 19px; }
   .writing-editor-codemirror .cm-editor { font-size: 14px; }
 }
+
+.writing-editor .writing-editor-codemirror .cm-editor {
+  font: 17px/1.75 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+}
+.writing-editor .writing-editor-codemirror .cm-content {
+  max-width: 820px;
+  margin-inline: auto;
+  padding-inline: clamp(18px, 4vw, 36px);
+}
+.writing-editor.is-focused[data-selection="false"] .writing-editor-toolbar:not(:focus-within) { display: none; }
+.viewer-scroll:has(.writing-editor) { display: flex; flex-direction: column; }
+.viewer-scroll > .document-editor:has(.writing-editor),
+.document-editor-content:has(> .writing-editor) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.document-editor-content > .writing-editor { flex: 1; border: 0; box-shadow: none; border-radius: 0; }
+.writing-editor .writing-editor-input, .writing-editor .writing-editor-preview {
+  font: 17px/1.75 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  max-width: 820px;
+  margin-inline: auto;
+  padding-inline: clamp(18px, 4vw, 36px);
+}
+.writing-editor .writing-editor-preview-toggle { font-size: 14px; }
+.writing-editor .writing-editor-count { font-size: 13px; font-variant-numeric: tabular-nums; }
+
+@container (max-width: 640px) {
+  .writing-editor .writing-editor-toolbar {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 6px 8px;
+    overflow: visible;
+  }
+  .writing-editor .writing-editor-tool-group { flex-wrap: wrap; }
+  .writing-editor .writing-editor-toolbar-divider { display: none; }
+  .writing-editor .writing-editor-preview-toggle { margin-left: 0; }
+}

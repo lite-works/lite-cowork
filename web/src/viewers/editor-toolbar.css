@@ -64,3 +64,37 @@
   .document-editor-toolbar { grid-template-columns: minmax(0, 1fr); }
   .document-editor-actions { grid-column: 1; grid-row: auto; justify-content: flex-start; }
 }
+
+.document-editor-toolbar.file-viewer-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.document-editor-file.file-name > span { font: 600 15px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif; color: var(--text); }
+.document-editor-toolbar .document-button, .copy-dialog .document-button { font-size: 14px; border-radius: 8px; }
+.document-editor-toolbar .document-muted { border-color: transparent; }
+.document-editor-toolbar .icon-button { grid-column: 3; grid-row: 1; }
+.document-editor-content .original-layout { top: 64px; }
+@container (max-width: 700px) {
+  .document-editor-toolbar.file-viewer-header { grid-template-columns: minmax(0, 1fr) auto; padding: 8px 12px; }
+  .document-editor-toolbar .icon-button { grid-column: 2; }
+  .document-editor-toolbar .document-editor-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
+}
+.copy-dialog {
+  width: min(420px, calc(100% - 32px));
+  margin: auto;
+  padding: 24px;
+  color: var(--text);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: 0 16px 64px #10182026;
+}
+.copy-dialog::backdrop { background: #10182050; }
+.copy-dialog h2 { margin: 0 0 20px; font-size: 20px; }
+.copy-dialog .document-copy-name { display: grid; color: var(--muted); font-size: 14px; }
+.copy-dialog input { width: 100%; padding: 10px; font: inherit; font-size: 16px; border-radius: 8px; outline-color: var(--accent); }
+.copy-dialog p { margin: 8px 0 24px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.copy-dialog footer { display: flex; justify-content: flex-end; gap: 8px; }
+.copy-dialog footer button { min-height: 38px; padding-inline: 16px; }

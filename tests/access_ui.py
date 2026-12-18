@@ -169,10 +169,18 @@ def select_workspace(page: Page, name: str) -> None:
         page.get_by_test_id("menu").click()
     row.first.wait_for(state="visible", timeout=10_000)
     row.first.click()
-    # The selected row carries the selected class; wait for that instead of a fixed delay.
-    page.locator(".project-row.selected").filter(has_text=name).wait_for(
-        state="visible", timeout=10_000
-    )
+    # The explorer must name the workspace that is now open.
+    explorer_name = page.locator(".workspace-explorer .drawer-head b")
+    explorer_name.wait_for(state="visible", timeout=10_000)
+    shown = explorer_name.inner_text().strip()
+    assert shown == name, f"the explorer shows {shown!r} instead of {name!r}"
+    # Close the explorer so the navigation is on screen again, then require a
+    # real, visible selected row for that workspace.
+    page.locator(".workspace-explorer .drawer-collapse").click()
+    selected = page.locator(".project-row.selected").filter(has_text=name)
+    selected.wait_for(state="visible", timeout=10_000)
+    assert selected.count() == 1, f"expected one selected row for {name!r}, found {selected.count()}"
+    assert selected.first.inner_text().strip() == name, "the selected row does not show the workspace name"
 
 
 def assert_editor_document(page: Page, expected: str, label: str) -> None:
