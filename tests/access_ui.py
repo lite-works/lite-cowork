@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 
 from playwright.sync_api import Browser, Page, sync_playwright
 
@@ -25,6 +26,7 @@ from desktop import ROOT, api_json, assert_visible, reserve_port, wait_server
 
 
 UPDATED_TEXT = "# Save check\n\nUpdated by the authenticated Full mode UI save.\n\nRestart marker: durable-note-42.\n"
+NOTE_NAME = "notes.md"
 
 
 def start_host(binary: Path, data_dir: Path, port: int, log_path: Path) -> subprocess.Popen[bytes]:
@@ -86,9 +88,18 @@ def new_page(browser: Browser, base_url: str, token: str) -> tuple[object, Page]
     return context, page
 
 
-def set_full_mode(page: Page) -> None:
+def open_workspace_settings(page: Page) -> None:
     page.get_by_test_id("open-settings").click()
-    page.get_by_role("heading", name="Workspace settings").wait_for()
+    page.get_by_role("heading", name="Workspace settings").wait_for(timeout=15_000)
+    select = page.locator(".access-mode-select")
+    if not select.first.is_visible():
+        # Access mode lives on the Workspace settings section of the modal.
+        page.get_by_test_id("settings-section-workspace").click()
+        select.first.wait_for(state="visible", timeout=10_000)
+
+
+def set_full_mode(page: Page) -> None:
+    open_workspace_settings(page)
     select = page.locator(".access-mode-select")
     select.wait_for(state="visible")
     select.select_option("full")
@@ -102,23 +113,110 @@ def set_full_mode(page: Page) -> None:
     page.locator(".modal-card .modal-head button[aria-label='Close']").click()
 
 
-def open_notes(page: Page) -> None:
+def read_access_mode(page: Page) -> str:
+    open_workspace_settings(page)
+    select = page.locator(".access-mode-select")
+    select.wait_for(state="visible", timeout=10_000)
+    mode = select.input_value()
+    page.locator(".modal-card .modal-head button[aria-label='Close']").click()
+    return mode
+
+
+def browse_files(page: Page) -> None:
     browse = page.get_by_test_id("open-documents")
     if not browse.is_visible():
         page.get_by_test_id("menu").click()
         browse.wait_for(state="visible", timeout=5_000)
     browse.click()
-    file_row = page.locator("button.file-row").filter(has_text="notes.md")
-    file_row.wait_for(state="visible")
-    file_row.click()
-    page.get_by_test_id("edit-document").wait_for(state="visible")
+
+
+def open_notes(page: Page, output: Path | None = None) -> None:
+    browse_files(page)
+    explorer = page.locator(".workspace-explorer")
+    explorer.wait_for(state="visible", timeout=10_000)
+    leaf = explorer.get_by_label(NOTE_NAME, exact=True)
+    leaf.wait_for(state="visible", timeout=10_000)
+    leaf.click()
+    page.locator(".file-viewer-header .file-name span").filter(has_text=NOTE_NAME).wait_for(timeout=10_000)
+    edit = page.get_by_test_id("edit-document")
+    editor = page.locator(".writing-editor")
+    error = page.locator(".file-viewer .viewer-error")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if editor.first.is_visible():
+            # Text documents open straight into the live editor.
+            return
+        if edit.first.is_visible():
+            edit.first.click()
+            continue
+        if error.count() and error.first.is_visible():
+            raise AssertionError(f"file viewer reported an error: {error.first.inner_text()}")
+        time.sleep(0.2)
+    if output is not None:
+        page.screenshot(path=str(output / "failure.png"), full_page=True)
+    raise AssertionError(
+        "the edit-document button never appeared for the opened note; viewer state: "
+        + page.locator(".file-viewer").inner_text()[:400]
+    )
 
 
 def select_workspace(page: Page, name: str) -> None:
-    page.get_by_test_id("menu").click()
+    # The workspace list lives in the docked sidebar. The mobile "menu" toggle
+    # only exists while the sidebar is not docked, so prefer the sidebar row and
+    # fall back to the toggle for narrow layouts.
     row = page.locator(".project-row").filter(has_text=name)
-    row.wait_for(state="visible")
-    row.click()
+    if not row.first.is_visible():
+        page.get_by_test_id("menu").click()
+    row.first.wait_for(state="visible", timeout=10_000)
+    row.first.click()
+    # The explorer must name the workspace that is now open.
+    explorer_name = page.locator(".workspace-explorer .drawer-head b")
+    explorer_name.wait_for(state="visible", timeout=10_000)
+    shown = explorer_name.inner_text().strip()
+    assert shown == name, f"the explorer shows {shown!r} instead of {name!r}"
+    # Close the explorer so the navigation is on screen again, then require a
+    # real, visible selected row for that workspace.
+    page.locator(".workspace-explorer .drawer-collapse").click()
+    selected = page.locator(".project-row.selected").filter(has_text=name)
+    selected.wait_for(state="visible", timeout=10_000)
+    assert selected.count() == 1, f"expected one selected row for {name!r}, found {selected.count()}"
+    assert selected.first.inner_text().strip() == name, "the selected row does not show the workspace name"
+
+
+def assert_editor_document(page: Page, expected: str, label: str) -> None:
+    """Check this short fixture's logical lines and styling before and after reopening."""
+    lines = page.locator(".writing-editor-codemirror .cm-line").evaluate_all(
+        """rows => rows.map(row => ({
+            text: row.textContent,
+            heading: Array.from(row.classList).some(name => name.startsWith('cm-markdown-heading-'))
+        }))"""
+    )
+    # Joining text alone hides the bug where literal LFs sit inside a single heading.
+    if [line["text"] for line in lines] != expected.split("\n"):
+        raise AssertionError(f"{label}: unexpected Markdown lines: {lines!r}")
+    if [i for i, line in enumerate(lines) if line["heading"]] != [0]:
+        raise AssertionError(f"{label}: expected only the first line to be a heading: {lines!r}")
+
+
+def type_replacement(page: Page, text: str) -> None:
+    page.locator(".writing-editor").wait_for(state="visible", timeout=15_000)
+    editor = page.locator(".writing-editor-codemirror .cm-content[contenteditable]")
+    editor.wait_for(state="visible", timeout=15_000)
+    editor.click()
+    page.keyboard.press("Control+a")
+    page.keyboard.insert_text(text)
+    assert_editor_document(page, text, "live CodeMirror editor")
+
+
+def wait_for_bytes(path: Path, expected: str, timeout: float = 10.0) -> None:
+    """Wait until the file holds exactly the expected bytes."""
+    wanted = expected.encode("utf-8")
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.read_bytes() == wanted:
+            return
+        time.sleep(0.1)
+    raise AssertionError(f"{path.name} did not reach the expected bytes: {path.read_bytes()!r}")
 
 
 def main() -> int:
@@ -143,7 +241,7 @@ def main() -> int:
             data_dir = temp / "app-data"
             workspace = temp / "workspace"
             workspace.mkdir()
-            notes = workspace / "notes.md"
+            notes = workspace / NOTE_NAME
             notes.write_text("# Save check\n\nOriginal disposable note.\n", encoding="utf-8")
             port = reserve_port()
             base_url = f"http://127.0.0.1:{port}"
@@ -187,23 +285,38 @@ def main() -> int:
                         context, page = new_page(browser, base_url, browser_token(base_url, bearer))
                         page.on("dialog", lambda dialog: (unexpected_dialogs.append(dialog.message), dialog.dismiss()))
                         select_workspace(page, workspace.name)
-                        page.get_by_test_id("open-settings").click()
-                        page.locator(".access-mode-select").wait_for(state="visible")
-                        if page.locator(".access-mode-select").input_value() != "full":
-                            raise AssertionError("Full mode was not active in a fresh browser session")
-                        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
-                        open_notes(page)
-                        page.get_by_test_id("edit-document").click()
-                        editor = page.locator(".writing-editor-input")
-                        editor.wait_for(state="visible")
-                        editor.fill(UPDATED_TEXT)
-                        page.get_by_test_id("dirty-indicator").wait_for(state="visible")
-                        editor.press("Control+s")
-                        page.get_by_test_id("edit-document").wait_for(state="visible", timeout=10_000)
+                        open_notes(page, output)
+                        type_replacement(page, UPDATED_TEXT)
+                        page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
+                        page.screenshot(path=str(output / "dirty.png"), full_page=True)
+                        page.keyboard.press("Control+s")
+                        # The in-place save keeps the live markdown editor open
+                        # and clears the unsaved marker.
+                        saved = False
+                        deadline = time.monotonic() + 15
+                        while time.monotonic() < deadline:
+                            if not page.locator("[data-testid='dirty-indicator']").first.is_visible():
+                                saved = True
+                                break
+                            time.sleep(0.2)
+                        if not saved:
+                            diagnostics = page.evaluate(
+                                "() => ({error: document.querySelector('.document-editor-error')?.innerText || '',"
+                                "dirty: !!document.querySelector('[data-testid=\"dirty-indicator\"]'),"
+                                "saveDisabled: document.querySelector('[data-testid=\"save-in-place\"]')?.disabled,"
+                                "saveLabel: document.querySelector('[data-testid=\"save-in-place\"]')?.innerText || '',"
+                                "buttons: Array.from(document.querySelectorAll('.document-editor-toolbar button')).map(b => b.getAttribute('data-testid') || b.innerText),"
+                                "editorText: (document.querySelector('.writing-editor-codemirror .cm-content')?.innerText || '').slice(0, 200)})"
+                            )
+                            page.screenshot(path=str(output / "failure-save.png"), full_page=True)
+                            diagnostics["file"] = notes.read_bytes().decode("utf-8", "replace")
+                            raise AssertionError(
+                                f"Ctrl+S did not clear the unsaved marker: {diagnostics}"
+                            )
                         if unexpected_dialogs:
                             raise AssertionError(f"Full-mode Ctrl+S prompted for confirmation: {unexpected_dialogs}")
-                        if notes.read_text(encoding="utf-8") != UPDATED_TEXT:
-                            raise AssertionError("Ctrl+S did not persist the edited note bytes")
+                        wait_for_bytes(notes, UPDATED_TEXT)
+                        page.screenshot(path=str(output / "saved.png"), full_page=True)
                         report["save"] = "Full-mode Ctrl+S saved the disposable note without a confirmation dialog"
                         context.close()
 
@@ -217,18 +330,18 @@ def main() -> int:
 
                         context, page = new_page(browser, base_url, browser_token(base_url, bearer))
                         select_workspace(page, workspace.name)
-                        page.get_by_test_id("open-settings").click()
-                        page.locator(".access-mode-select").wait_for(state="visible")
-                        persisted_mode = page.locator(".access-mode-select").input_value()
+                        persisted_mode = read_access_mode(page)
                         if persisted_mode != "full":
                             raise AssertionError(f"access mode after restart was {persisted_mode!r}, expected 'full'")
-                        page.locator(".modal-card .modal-head button[aria-label='Close']").click()
-                        open_notes(page)
-                        preview_text = page.locator(".md-preview").inner_text()
+                        open_notes(page, output)
+                        assert_editor_document(page, UPDATED_TEXT, "reopened note")
+                        page.locator("[data-editor-action='preview']").click()
+                        preview_text = page.locator(".writing-editor-preview").inner_text()
                         if "Updated by the authenticated Full mode UI save." not in preview_text or "durable-note-42" not in preview_text:
                             raise AssertionError(f"reopened note preview did not show saved text: {preview_text!r}")
-                        if notes.read_text(encoding="utf-8") != UPDATED_TEXT:
+                        if notes.read_bytes() != UPDATED_TEXT.encode("utf-8"):
                             raise AssertionError("saved note bytes changed across the host restart")
+                        page.screenshot(path=str(output / "reopened.png"), full_page=True)
                         report["restart"] = {"mode": persisted_mode, "file_text_verified": True}
                         context.close()
                         report["result"] = "passed"
@@ -240,6 +353,7 @@ def main() -> int:
                     process = None
     except Exception as error:
         report["error"] = f"{type(error).__name__}: {error}"
+        report["traceback"] = traceback.format_exc()
     finally:
         if process is not None:
             stop_host(process)

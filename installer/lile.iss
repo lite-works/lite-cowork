@@ -35,8 +35,8 @@ ChangesEnvironment=no
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#BuildDir}\Lite-Cowork.exe"; DestDir: "{app}"; DestName: "lile.exe"; Flags: ignoreversion
+Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestDir: "{app}"; DestName: "lile-launcher.exe"; Flags: ignoreversion
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs

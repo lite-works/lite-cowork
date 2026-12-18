@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -40,10 +42,29 @@ type Proxy struct {
 	Key, Engine, Model string
 	Provider           provider.Config
 	Requests, Calls    atomic.Int32
+
+	// OnBilling receives the billing metadata of every upstream model call.
+	// The callback runs on the goroutine of the call and must not block.
+	OnBilling func(provider.Billing)
+
+	mu      sync.Mutex
+	records []provider.Billing
 }
 
 var client = &http.Client{Timeout: 150 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 var pkgPath = regexp.MustCompile(`^/[a-zA-Z0-9_@.+%/-]+$`)
+
+// responseCap bounds the number of bytes read from one upstream response.
+// The bytes the task receives and the bytes the billing observer reads are
+// bound by the same limit.
+const responseCap = 64 << 20
+
+// drain reads the rest of a bounded upstream body and discards it. The bytes
+// are still observed by the billing observer, so the cost the provider reports
+// at the end of the stream is not lost when the task stopped reading.
+func drain(reader io.Reader) {
+	_, _ = io.Copy(io.Discard, reader)
+}
 
 // Effective merges the provider settings with the legacy key and model fields
 // and returns the normalized destination the task must use. The credential is
@@ -67,6 +88,7 @@ type plan struct {
 	body     []byte
 	protocol string
 	bridge   bool
+	call     int
 }
 
 // route resolves the upstream request for a task request. The agent of the
@@ -89,7 +111,8 @@ func (p *Proxy) route(c provider.Config, r Request) (plan, error) {
 
 // model resolves a model request of the agent for the configured destination.
 func (p *Proxy) model(c provider.Config, engine string, r Request) (plan, error) {
-	if p.Calls.Add(1) > 24 {
+	call := p.Calls.Add(1)
+	if call > 24 {
 		return plan{}, errors.New("per-task model request limit reached")
 	}
 	task := provider.ProtocolResponses
@@ -98,7 +121,7 @@ func (p *Proxy) model(c provider.Config, engine string, r Request) (plan, error)
 	}
 	// The standard native destination serves the engine of the task, every
 	// other destination serves the protocol it was configured with.
-	destination := c.Protocol
+	destination := c.ProtocolFor(engine)
 	if destination == "" {
 		destination = task
 	}
@@ -120,7 +143,7 @@ func (p *Proxy) model(c provider.Config, engine string, r Request) (plan, error)
 	if err != nil {
 		return plan{}, err
 	}
-	return plan{target: target, body: body, protocol: destination, bridge: bridge}, nil
+	return plan{target: target, body: body, protocol: destination, bridge: bridge, call: int(call)}, nil
 }
 
 // body prepares the upstream request body. It drops the fields that would
@@ -259,21 +282,36 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 		return
 	}
 	typ := resp.Header.Get("Content-Type")
+	// The billing metadata of the call is read from the response while it
+	// travels to the task. The observer never changes the bytes it reads.
+	var body io.Reader = resp.Body
+	if pl.body != nil {
+		observer := provider.NewBillingObserver(pl.protocol)
+		body = io.TeeReader(resp.Body, observer)
+		defer func() { p.record(pl.call, observer.Result()) }()
+	}
 	if pl.bridge {
 		// The Codex client only reads a Responses event stream.
 		typ = "text/event-stream"
 	}
+	// The bounded reader keeps the number of bytes the task may receive. The
+	// same reader finishes the upstream body when the task stopped reading, so
+	// the observer still sees the metadata at the end of the stream.
+	reader := io.LimitReader(body, responseCap)
 	if send(Response{ID: r.ID, Code: resp.StatusCode, Content: typ}) != nil {
+		// The task stopped reading. The upstream body is read to its end, so
+		// the cost the provider reports at the tail is not lost.
+		drain(reader)
 		return
 	}
 	if pl.bridge {
-		p.bridgeStream(resp.Body, c.Model, r.ID, send)
+		p.bridgeStream(reader, c.Model, r.ID, send)
 		return
 	}
-	reader := io.LimitReader(resp.Body, 64<<20)
 	if pl.body == nil && (strings.Contains(typ, "html") || strings.Contains(typ, "json")) {
 		b, err := io.ReadAll(reader)
 		if err != nil {
+			drain(reader)
 			return
 		}
 		b = bytes.ReplaceAll(b, []byte("https://files.pythonhosted.org/"), []byte("http://127.0.0.1:8787/"))
@@ -284,6 +322,9 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 	for {
 		n, err := reader.Read(buf)
 		if n > 0 && send(Response{ID: r.ID, Chunk: buf[:n]}) != nil {
+			// The task stopped reading. The rest of the upstream body is still
+			// read, so the cost at the tail of the stream is not lost.
+			drain(reader)
 			return
 		}
 		if err != nil {
@@ -295,22 +336,65 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 // bridgeStream converts a chat destination stream into the Responses event
 // stream the Codex client expects. The conversion runs beside the transfer,
 // so the client starts receiving events while the upstream is still writing.
+// record keeps the billing metadata of one upstream model call. A call
+// without a reported cost is kept as unknown.
+func (p *Proxy) record(call int, billing provider.Billing) {
+	if call <= 0 {
+		return
+	}
+	billing.Call = call
+	p.mu.Lock()
+	p.records = append(p.records, billing)
+	p.mu.Unlock()
+	if p.OnBilling != nil {
+		p.OnBilling(billing)
+	}
+}
+
+// Billing returns the billing metadata of the upstream model calls of this
+// task in call order.
+func (p *Proxy) Billing() []provider.Billing {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	records := make([]provider.Billing, len(p.records))
+	copy(records, p.records)
+	sort.SliceStable(records, func(i, j int) bool { return records[i].Call < records[j].Call })
+	return records
+}
+
+// bridgeStream converts a chat destination stream into the Responses event
+// stream the Codex client expects. The conversion runs beside the transfer,
+// so the client starts receiving events while the upstream is still writing.
+//
+// The translator owns the upstream body. It reads the rest of the body after
+// the transfer stopped, so the cost the provider reports at the tail of the
+// stream is observed, and it ends before the call returns, so it never
+// outlives the request.
 func (p *Proxy) bridgeStream(body io.Reader, model string, id int, send func(Response) error) {
 	pr, pw := io.Pipe()
+	done := make(chan struct{})
 	go func() {
-		_ = pw.CloseWithError(chatbridge.Translate(body, pw, model))
+		defer close(done)
+		err := chatbridge.Translate(body, pw, model)
+		_ = pw.CloseWithError(err)
+		// The task may have stopped reading. The rest of the upstream body is
+		// read here, so the observer sees the metadata at the end of the stream.
+		drain(body)
 	}()
-	defer pr.Close()
 	buf := make([]byte, 32768)
 	for {
 		n, err := pr.Read(buf)
 		if n > 0 && send(Response{ID: id, Chunk: buf[:n]}) != nil {
-			return
+			break
 		}
 		if err != nil {
-			return
+			break
 		}
 	}
+	// Closing the pipe ends the translator and the upstream body is finished
+	// before the billing record of the call is written.
+	_ = pr.Close()
+	<-done
 }
 func (p *Proxy) Summary() string {
 	return fmt.Sprintf("%d model calls · %d gateway requests", p.Calls.Load(), p.Requests.Load())

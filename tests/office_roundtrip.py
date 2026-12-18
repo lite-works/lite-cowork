@@ -207,6 +207,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 suggest_requests: list[dict[str, object]] = []
                 suggest_responses: list[dict[str, object]] = []
                 saved_docs: dict[str, dict[str, str]] = {}
+                blocked_open_payloads: list[dict[str, object]] = []
 
                 def documents_route(route):
                     nonlocal open_cancel
@@ -215,8 +216,10 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                         if open_cancel:
                             route.fulfill(json={"cancelled": True})
                             return
+                        payload = fixture_bytes[opened_name]
+                        encoded = base64.b64encode(payload).decode("ascii")
                         route.fulfill(json={"documentId": "fixture-" + opened_name, "name": opened_name,
-                                            "content": base64.b64encode(fixture_bytes[opened_name]).decode("ascii"),
+                                            "content": encoded,
                                             "mimeType": "application/vnd.openxmlformats-officedocument"})
                     elif path == "/api/documents/recent":
                         route.fulfill(json={"documents": [{"id": identifier, "name": item["name"]}
@@ -434,11 +437,18 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 blocked = {"protected.xlsx": protected_path.read_bytes(), "damaged.xlsx": b"broken", "legacy.xls": b"legacy"}
                 fixture_bytes.update(blocked)
                 for opened_name in blocked:
-                    page.get_by_test_id("open-native-file").first.click()
-                    expect(page.locator(".viewer-error")).to_be_visible()
+                    with page.expect_response(lambda response: response.url.endswith("/api/documents/open"), timeout=15_000) as opened:
+                        page.get_by_test_id("open-native-file").first.click()
+                    delivered = opened.value.json()
+                    assert delivered.get("name") == opened_name, f"opened unexpected file: {delivered.get('name')}"
+                    assert sha256(base64.b64decode(delivered["content"])) == sha256(blocked[opened_name]), f"wrong bytes delivered for {opened_name}"
+                    expect(page.locator(".file-viewer-header .file-name span").first).to_have_attribute("title", opened_name, timeout=15_000)
+                    expect(page.locator(".viewer-error")).to_be_visible(timeout=15_000)
                     expect(page.get_by_test_id("edit-document")).to_have_count(0)
+                    blocked_open_payloads.append({"name": opened_name, "documentId": delivered["documentId"], "bytes": len(blocked[opened_name]), "sha256": sha256(blocked[opened_name])})
                     page.get_by_role("button", name="Close preview", exact=True).click()
                 report["blocked_formats"] = list(blocked)
+                report["blocked_open_payloads"] = blocked_open_payloads
 
                 originals_after = {name: sha256((fixture_dir / name).read_bytes()) for name in originals}
                 assert originals_after == originals, "one or more original fixture files changed"

@@ -6,16 +6,20 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"lile/internal/provider"
+	"lile/internal/sandbox"
 	"lile/internal/workspace"
 )
 
@@ -329,5 +333,191 @@ func TestHandlerSettingsAcceptsRawKeyWithoutEchoingIt(t *testing.T) {
 	active, err = a.provider.Active()
 	if err != nil || active.Key != key {
 		t.Fatalf("stored key after the rejection = %q, err %v", active.Key, err)
+	}
+}
+
+type taskMultipartPart struct {
+	field    string
+	filename string
+	isFile   bool
+	data     []byte
+}
+
+func postMultipartTask(t *testing.T, h http.Handler, input any, parts ...taskMultipartPart) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	encodedInput, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.WriteField("input", string(encodedInput)); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range parts {
+		if item.isFile {
+			var part io.Writer
+			part, err = writer.CreateFormFile(item.field, item.filename)
+			if err == nil {
+				_, err = part.Write(item.data)
+			}
+		} else {
+			var part io.Writer
+			part, err = writer.CreateFormField(item.field)
+			if err == nil {
+				_, err = part.Write(item.data)
+			}
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/tasks", &body)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.Host = "127.0.0.1"
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	response := httptest.NewRecorder()
+	h.ServeHTTP(response, req)
+	return response
+}
+
+func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
+	a, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	project, err := a.add(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.provider.Save(provider.Config{Provider: "openai", BaseURL: "http://127.0.0.1:11435", Protocol: "chat", Model: "local-model", Auth: "bearer", NoAuth: true}); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(chan sandbox.Task, 2)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	t.Cleanup(func() { releaseOnce.Do(func() { close(release) }) })
+	a.runTask = func(task sandbox.Task, _ context.Context) error {
+		seen <- task
+		<-release
+		return nil
+	}
+	marker := []byte("task-private-attachment-marker-4e6e")
+	firstResponse := postMultipartTask(t, h, Task{Workspace: project.ID, Engine: "codex", Prompt: "read the supplied file"}, taskMultipartPart{field: "attachment", filename: "private.txt", isFile: true, data: marker})
+	if firstResponse.Code != http.StatusOK {
+		t.Fatalf("multipart task = %d %s", firstResponse.Code, firstResponse.Body)
+	}
+	var firstTask Task
+	if err = json.Unmarshal(firstResponse.Body.Bytes(), &firstTask); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(firstResponse.Body.String(), string(marker)) {
+		t.Fatal("task response included attachment bytes")
+	}
+	secondResponse := request(t, h, http.MethodPost, "/api/tasks", Task{Workspace: project.ID, Engine: "codex", Prompt: "no attachment"})
+	if secondResponse.Code != http.StatusOK {
+		t.Fatalf("legacy JSON task = %d %s", secondResponse.Code, secondResponse.Body)
+	}
+	var secondTask Task
+	if err = json.Unmarshal(secondResponse.Body.Bytes(), &secondTask); err != nil {
+		t.Fatal(err)
+	}
+	var received [2]sandbox.Task
+	for i := range received {
+		select {
+		case received[i] = <-seen:
+		case <-time.After(5 * time.Second):
+			t.Fatal("runner did not receive both tasks")
+		}
+	}
+	withAttachment, withoutAttachment := 0, 0
+	for _, task := range received {
+		if task.Attachment != nil {
+			withAttachment++
+			if task.Attachment.Name != "private.txt" || !bytes.Equal(task.Attachment.Bytes, marker) {
+				t.Fatalf("attachment contents/name changed: %+v", task.Attachment)
+			}
+			if !strings.Contains(task.Prompt, "/opt/lile-attachment/private.txt") {
+				t.Fatalf("task brief omitted host attachment location: %q", task.Prompt)
+			}
+		} else {
+			withoutAttachment++
+			if strings.Contains(task.Prompt, "/opt/lile-attachment") {
+				t.Fatal("task without attachment received an attachment location")
+			}
+		}
+	}
+	if withAttachment != 1 || withoutAttachment != 1 {
+		t.Fatalf("attachment task isolation counts: with=%d without=%d", withAttachment, withoutAttachment)
+	}
+	for _, id := range []string{firstTask.ID, secondTask.ID} {
+		var stored string
+		if err = a.db.QueryRow("SELECT info FROM tasks WHERE id=?", id).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(stored, string(marker)) {
+			t.Fatal("attachment bytes were persisted in task row")
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("selected workspace changed: entries=%v err=%v", entries, err)
+	}
+	releaseOnce.Do(func() { close(release) })
+	for _, id := range []string{firstTask.ID, secondTask.ID} {
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			stored, e := a.task(id)
+			if e == nil && stored.Status != "queued" && stored.Status != "running" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("task %s did not finish: %+v err=%v", id, stored, e)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}
+
+func TestTaskMultipartRejectsUnsafeAndAmbiguousInput(t *testing.T) {
+	a, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	project, err := a.add(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		input Task
+		parts []taskMultipartPart
+	}{
+		{name: "traversal", parts: []taskMultipartPart{{field: "attachment", filename: "../private.txt", isFile: true}}},
+		{name: "multiple files", parts: []taskMultipartPart{{field: "attachment", filename: "one.txt", isFile: true}, {field: "attachment", filename: "two.txt", isFile: true}}},
+		{name: "unexpected field", parts: []taskMultipartPart{{field: "other", data: []byte("x")}}},
+		{name: "caller id", input: Task{ID: "a35b1a39-b908-482a-99a6-adc98cff6521"}},
+		{name: "oversized file", parts: []taskMultipartPart{{field: "attachment", filename: "large.bin", isFile: true, data: make([]byte, sandbox.MaxAttachmentBytes+1)}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			input := tc.input
+			input.Workspace = project.ID
+			input.Engine = "codex"
+			input.Prompt = "test"
+			response := postMultipartTask(t, h, input, tc.parts...)
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("invalid multipart request status=%d body=%s", response.Code, response.Body)
+			}
+		})
+	}
+	rows, err := a.tasks()
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("invalid requests queued tasks: %d err=%v", len(rows), err)
 	}
 }

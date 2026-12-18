@@ -1,9 +1,17 @@
 import type { ProviderConfig } from "./provider";
 
-export type Workspace = { id: string; name: string };
+export type Workspace = { id: string; name: string; path?: string };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type Change = { path: string; kind: "added" | "modified" | "deleted" };
+export type BillingRecord = {
+  call?: number;
+  generationId?: string;
+  costUsd?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+};
 export type Task = {
+  billing?: BillingRecord[];
   id: string;
   workspace: string;
   prompt: string;
@@ -36,6 +44,6 @@ export type AppState = {
 };
 export type EventItem = {
   seq: number;
-  type: "status" | "text" | "tool" | "error";
+  type: "status" | "text" | "tool" | "error" | "billing";
   text: string;
 };

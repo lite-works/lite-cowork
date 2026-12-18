@@ -143,6 +143,18 @@ func (m *Manager) handleAPI(w http.ResponseWriter, r *http.Request, next http.Ha
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		// The request body carries nothing the host needs, but it has to
+		// leave the socket before the answer is written. A client that
+		// splits the headers and the body would otherwise see the
+		// connection reset.
+		if ok, tooLarge := consumeRequestBody(w, r, bootstrapBodyLimit); !ok {
+			if tooLarge {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid request body", http.StatusBadRequest)
+			}
+			return
+		}
 		value := m.Bootstrap()
 		if value == "" {
 			http.Error(w, "internal error", http.StatusInternalServerError)

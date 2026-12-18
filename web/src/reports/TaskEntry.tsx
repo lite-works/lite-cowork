@@ -34,21 +34,21 @@ export const taskChips: Record<TaskEntryLanguage, TaskChip[]> = {
 
 export const taskEntryCopy = {
   zh: {
-    placeholder: "用一句话说清你想做什么…",
-    run: "交给 AI 处理",
+    placeholder: "例如，整理本周会议记录",
+    run: "下一步",
     folder: "工作文件夹",
     addFolder: "添加文件夹",
     dependsOn: "依赖",
-    hint: "普通请求会交给现有 AI 流程；本地周报请用“本地周报”按钮。",
+    hint: "下一步选择工作文件夹，确认后再发送。",
     empty: "先写一句要做的事。",
   },
   en: {
-    placeholder: "Say in one line what you need…",
-    run: "Send to AI",
+    placeholder: "Summarize the meeting notes",
+    run: "Continue",
     folder: "Work folder",
     addFolder: "Add folder",
     dependsOn: "Depends on",
-    hint: "Ordinary requests go to the existing AI flow. Use the “Local weekly report” action for the local report.",
+    hint: "Check the folder and instructions before sending.",
     empty: "Write one line of intent first.",
   },
 } as const;
@@ -103,12 +103,13 @@ export function TaskEntry({
           data-testid={testId ? `${testId}-input` : "task-entry-input"}
           value={value}
           placeholder={c.placeholder}
+          aria-label={lang === "zh" ? "AI 任务说明" : "AI task instructions"}
           onChange={(event) => {
             setTouched(false);
             onChange(event.target.value);
           }}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
               run(value);
             }
@@ -119,6 +120,7 @@ export function TaskEntry({
           data-testid={runTestId ?? (testId ? `${testId}-run` : "task-entry-run")}
           onClick={() => run(value)}
           title={c.run}
+          aria-label={c.run}
         >
           <Send size={15} />
           <span>{c.run}</span>

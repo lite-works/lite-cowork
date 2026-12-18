@@ -134,6 +134,7 @@ def main() -> int:
                 if shade.count() and shade.is_visible():
                     shade.click()
                 page.get_by_test_id("open-settings").click()
+                page.get_by_test_id("settings-section-general").click()
                 page.get_by_test_id("language-zh").click()
                 page.locator(".modal-card .modal-head button").click()
                 page.get_by_role("heading", name="从一个文件开始").wait_for(timeout=5_000)
@@ -147,9 +148,63 @@ def main() -> int:
                 page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
                 assert page.locator(".ai-task-reveal").count() == 1
 
+                back = page.locator(".home-ai-heading button")
+                assert back.count() == 1, "the AI Back control is missing"
+                back.focus()
+                assert page.evaluate(
+                    "() => document.activeElement === document.querySelector('.home-ai-heading button')"
+                ), "the AI Back control did not take focus"
+                page.keyboard.press("Enter")
+                page.locator(".ai-task-reveal").wait_for(state="detached", timeout=5_000)
+                page.get_by_test_id("task-entry-home-input").wait_for(state="visible", timeout=5_000)
+                assert page.get_by_test_id("task-entry-home-input").input_value() == "Summarize the ledger", (
+                    "AI Back dropped the prompt"
+                )
+                page.get_by_test_id("show-ai-task").click()
+                page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
+
                 page.get_by_test_id("open-report").click()
                 page.get_by_test_id("report-panel").wait_for(state="visible", timeout=10_000)
                 assert not page_errors, "browser page errors: " + " | ".join(page_errors)
+
+                sidebar_context = browser.new_context(viewport={"width": 1440, "height": 1050}, device_scale_factor=1)
+                sidebar_context.add_init_script(
+                    "if (window.top === window) { localStorage.setItem('lile-lang', 'en'); localStorage.setItem('lile-theme', 'light'); }"
+                )
+                sidebar_page = sidebar_context.new_page()
+                sidebar_token = app.browser_token()
+                sidebar_page.goto(f"{app.base_url}/#local={sidebar_token}", wait_until="networkidle", timeout=30_000)
+                sidebar_page.locator(".app-shell").wait_for(state="visible", timeout=20_000)
+                sidebar = sidebar_page.locator(".app-shell > .sidebar")
+                sidebar.wait_for(state="visible", timeout=20_000)
+                assert "sidebar-docked" in (sidebar.get_attribute("class") or ""), (
+                    "the wide sidebar did not start docked"
+                )
+                sidebar_page.locator(".app-shell > .sidebar .sidebar-head button").click()
+                sidebar_page.wait_for_function(
+                    "() => !document.querySelector('.app-shell > .sidebar').classList.contains('sidebar-docked')",
+                    timeout=10_000,
+                )
+                assert sidebar_page.evaluate("() => localStorage.getItem('lile.sidebar')") == "closed", (
+                    "collapsing the sidebar did not persist the collapsed state"
+                )
+                sidebar_page.reload(wait_until="networkidle", timeout=30_000)
+                sidebar_page.locator(".app-shell > .sidebar").wait_for(state="attached", timeout=20_000)
+                collapsed_class = sidebar_page.locator(".app-shell > .sidebar").get_attribute("class") or ""
+                assert "sidebar-docked" not in collapsed_class, "the collapsed sidebar reopened on reload"
+                assert not sidebar_page.locator(".app-shell > .sidebar").is_visible(), (
+                    "the collapsed sidebar stayed visible after reload"
+                )
+                sidebar_page.get_by_test_id("menu").wait_for(state="visible", timeout=10_000)
+                sidebar_page.get_by_test_id("menu").click()
+                sidebar_page.wait_for_function(
+                    "() => document.querySelector('.app-shell > .sidebar').classList.contains('sidebar-docked')",
+                    timeout=10_000,
+                )
+                assert sidebar_page.evaluate("() => localStorage.getItem('lile.sidebar')") == "open", (
+                    "reopening the sidebar did not persist the open state"
+                )
+                sidebar_context.close()
 
                 print(json.dumps({
                     "result": "PASS",
@@ -157,6 +212,8 @@ def main() -> int:
                     "narrow": narrow,
                     "chinese_narrow": chinese_narrow,
                     "ai_route": "Send to AI opened the existing composer without submitting a model request",
+                    "ai_back": "keyboard activation of Back collapsed the composer, kept the prompt and the composer reopened from the task entry",
+                    "sidebar": "the wide sidebar collapsed, stayed collapsed after reload and reopened through the menu",
                     "local_route": "Local weekly report opened the report panel independently",
                     "screenshots": [str(desktop_image), str(narrow_image), str(chinese_image)],
                 }, ensure_ascii=False))

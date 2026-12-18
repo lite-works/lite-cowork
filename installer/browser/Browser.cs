@@ -36,6 +36,12 @@ namespace LileBrowser
     internal sealed class MainForm : Form
     {
         private const int WmDpiChanged = 0x02E0;
+        private const int WmGetMinMaxInfo = 0x0024;
+        private const int WmDisplayChange = 0x007E;
+        private const int WmSettingChange = 0x001A;
+        private const int LogicalClientMinWidth = 720;
+        private const int LogicalClientMinHeight = 560;
+        private const int BaseDpi = 96;
         private const int LogicalWindowIconSize = 24;
         private const string DefaultBrowserAddress = "https://lite-works.github.io/";
         private readonly string appAddress;
@@ -60,6 +66,8 @@ namespace LileBrowser
         private readonly List<BrowserTab> views = new List<BrowserTab>();
         private readonly Dictionary<int, System.Drawing.Icon> dpiIcons = new Dictionary<int, System.Drawing.Icon>();
         private readonly List<Stream> dpiIconStreams = new List<Stream>();
+        private System.Drawing.Size measuredFrame = System.Drawing.Size.Empty;
+        private bool frameMeasured;
         private CoreWebView2Environment appEnvironment;
         private CoreWebView2Environment externalEnvironment;
         private bool settingAddress;
@@ -100,7 +108,10 @@ namespace LileBrowser
             Width = 1120;
             Height = 760;
             StartPosition = FormStartPosition.CenterScreen;
-            MinimumSize = new System.Drawing.Size(640, 420);
+            // The app window enforces its floor through WM_GETMINMAXINFO so the real drag
+            // limit is the measured client floor plus exactly one frame. Browse keeps the
+            // ordinary minimum it always had.
+            MinimumSize = appMode ? System.Drawing.Size.Empty : new System.Drawing.Size(640, 420);
 
             toolbar.Dock = DockStyle.Top;
             toolbar.Height = 38;
@@ -146,6 +157,38 @@ namespace LileBrowser
         [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
         private static extern uint GetDpiForWindow(IntPtr hwnd);
 
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct NativePoint
+        {
+            public int X;
+            public int Y;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct NativeRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct NativeMinMaxInfo
+        {
+            public NativePoint Reserved;
+            public NativePoint MaxSize;
+            public NativePoint MaxPosition;
+            public NativePoint MinTrackSize;
+            public NativePoint MaxTrackSize;
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetClientRect(IntPtr hwnd, out NativeRect rect);
+
         private System.Drawing.Icon GetDpiIcon(int dpi)
         {
             int iconSize = Math.Max(16, (int)Math.Round(LogicalWindowIconSize * dpi / 96.0));
@@ -177,17 +220,120 @@ namespace LileBrowser
             Icon = GetDpiIcon(dpi);
         }
 
+        private int CurrentWindowDpi()
+        {
+            int dpi = 96;
+            if (IsHandleCreated)
+            {
+                try { dpi = (int)GetDpiForWindow(Handle); }
+                catch (EntryPointNotFoundException) { }
+                catch (DllNotFoundException) { }
+            }
+            if (dpi <= 0) dpi = 96;
+            return dpi;
+        }
+
+        // The frame comes from the native window, so the floor is the logical client floor
+        // plus exactly one frame. It is never accumulated: every computation rebuilds the
+        // size from the client floor.
+        private System.Drawing.Size MeasureFrame(bool refresh)
+        {
+            if (frameMeasured && !refresh) return measuredFrame;
+            if (!IsHandleCreated) return measuredFrame;
+            NativeRect outer;
+            NativeRect client;
+            if (!GetWindowRect(Handle, out outer) || !GetClientRect(Handle, out client)) return measuredFrame;
+            int width = (outer.Right - outer.Left) - (client.Right - client.Left);
+            int height = (outer.Bottom - outer.Top) - (client.Bottom - client.Top);
+            if (width < 0) width = 0;
+            if (height < 0) height = 0;
+            measuredFrame = new System.Drawing.Size(width, height);
+            // WM_GETMINMAXINFO can arrive before the non-client frame exists.
+            // Never cache that provisional zero for subsequent tracking queries.
+            frameMeasured = width > 0 && height > 0;
+            return measuredFrame;
+        }
+
+        private System.Drawing.Size WorkingAreaSize()
+        {
+            if (!IsHandleCreated) return System.Drawing.Size.Empty;
+            try { return Screen.FromHandle(Handle).WorkingArea.Size; }
+            catch (Exception) { return System.Drawing.Size.Empty; }
+        }
+
+        private System.Drawing.Size ComputeMinimumWindowSize(bool refreshFrame)
+        {
+            return ComputeMinimumWindowSizeAtDpi(CurrentWindowDpi(), refreshFrame);
+        }
+
+        private System.Drawing.Size ComputeMinimumWindowSizeAtDpi(int dpi, bool refreshFrame)
+        {
+            if (!appMode) return System.Drawing.Size.Empty;
+            int clientWidth = (int)Math.Round(LogicalClientMinWidth * (double)dpi / BaseDpi);
+            int clientHeight = (int)Math.Round(LogicalClientMinHeight * (double)dpi / BaseDpi);
+            System.Drawing.Size frame = MeasureFrame(refreshFrame);
+            int width = clientWidth + frame.Width;
+            int height = clientHeight + frame.Height;
+            System.Drawing.Size working = WorkingAreaSize();
+            if (working.Width > 0 && width > working.Width) width = working.Width;
+            if (working.Height > 0 && height > working.Height) height = working.Height;
+            if (width < 1) width = 1;
+            if (height < 1) height = 1;
+            return new System.Drawing.Size(width, height);
+        }
+
+        // Windows asks for the tracking limits before the first frame is fully
+        // laid out. Recheck normal bounds once the real frame and DPI are known.
+        private void FitWorkspaceToMonitor()
+        {
+            if (!appMode || !IsHandleCreated || WindowState != FormWindowState.Normal) return;
+            var area = Screen.FromHandle(Handle).WorkingArea;
+            var minimum = ComputeMinimumWindowSize(true);
+            int width = Math.Min(area.Width, Math.Max(Width, minimum.Width));
+            int height = Math.Min(area.Height, Math.Max(Height, minimum.Height));
+            if (width == Width && height == Height) return;
+            int x = Math.Max(area.Left, Math.Min(Left, area.Right - width));
+            int y = Math.Max(area.Top, Math.Min(Top, area.Bottom - height));
+            SetBounds(x, y, width, height);
+        }
+
+        // The track size is what Windows uses for a real drag, so the floor is applied here
+        // instead of a logical minimum. Only the minimum is touched: the window bounds, the
+        // maximum and the position are left alone so a maximized or minimized window never
+        // changes size.
+        private void ApplyMinimumTrackSize(ref Message m)
+        {
+            if (!appMode || !IsHandleCreated || m.LParam == IntPtr.Zero) return;
+            // Monitors can have different work areas even at the same DPI.
+            System.Drawing.Size minimum = ComputeMinimumWindowSize(false);
+            if (minimum.IsEmpty) return;
+            NativeMinMaxInfo info = (NativeMinMaxInfo)System.Runtime.InteropServices.Marshal.PtrToStructure(
+                m.LParam, typeof(NativeMinMaxInfo));
+            info.MinTrackSize.X = minimum.Width;
+            info.MinTrackSize.Y = minimum.Height;
+            System.Runtime.InteropServices.Marshal.StructureToPtr(info, m.LParam, false);
+            m.Result = IntPtr.Zero;
+        }
+
         protected override void OnShown(EventArgs e)
         {
             RefreshDpiIcon();
+            FitWorkspaceToMonitor();
             base.OnShown(e);
         }
 
         protected override void WndProc(ref Message m)
         {
             bool dpiChanged = m.Msg == WmDpiChanged;
+            bool displayChanged = m.Msg == WmDisplayChange || m.Msg == WmSettingChange;
             base.WndProc(ref m);
+            if (m.Msg == WmGetMinMaxInfo) ApplyMinimumTrackSize(ref m);
             if (dpiChanged) RefreshDpiIcon();
+            if (appMode && (dpiChanged || displayChanged))
+            {
+                frameMeasured = false;
+                FitWorkspaceToMonitor();
+            }
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

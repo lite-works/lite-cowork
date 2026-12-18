@@ -26,7 +26,25 @@ import (
 	assets "lile/runtime"
 )
 
-const image = "lile-runner:r3"
+const (
+	image              = "lile-runner:r3"
+	MaxAttachmentBytes = 16 << 20
+)
+
+type Attachment struct {
+	Name  string
+	Bytes []byte
+}
+
+func ValidateAttachment(name string, data []byte) error {
+	if !workspace.Allowed(name) || strings.ContainsAny(name, "/\\") {
+		return errors.New("invalid attachment filename")
+	}
+	if len(data) > MaxAttachmentBytes {
+		return errors.New("attachment exceeds 16 MiB")
+	}
+	return nil
+}
 
 var buildMu sync.Mutex
 
@@ -76,6 +94,7 @@ type Task struct {
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
+	Attachment                                     *Attachment
 }
 
 // settings resolves the destination, the credential and the model of a task.
@@ -112,7 +131,12 @@ func (t Task) Run(ctx context.Context) error {
 	}
 	t.Emit("tool", "Starting "+t.Engine)
 	p := &gateway.Proxy{Engine: t.Engine, Model: cfg.Model, Key: cfg.Key, Provider: cfg}
+	billing := &billingLog{}
+	p.OnBilling = billing.add
 	err = t.stream(ctx, id, p)
+	// The billing metadata of every call is reported as its own event. The
+	// event holds the reported cost and the generation identifier only.
+	EmitBilling(t.Emit, billing.snapshot())
 	t.Emit("tool", p.Summary())
 	if err != nil {
 		return err
@@ -131,10 +155,18 @@ func (t Task) input(ctx context.Context, id string) error {
 	if err = c.Start(); err != nil {
 		return err
 	}
-	tw := tar.NewWriter(in)
+	err = errors.Join(t.writeInputArchive(in), in.Close(), c.Wait())
+	if err != nil {
+		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+	}
+	return nil
+}
+
+func (t Task) writeInputArchive(dst io.Writer) error {
+	tw := tar.NewWriter(dst)
 	put := func(name string, data []byte, mode int64) error {
 		uid := 1000
-		if strings.HasPrefix(name, "opt/skill/") || name == "tmp/lile.cjs" {
+		if strings.HasPrefix(name, "opt/skill/") || strings.HasPrefix(name, "opt/lile-attachment/") || name == "tmp/lile.cjs" {
 			uid = 0
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Uid: uid, Gid: uid}); err != nil {
@@ -143,7 +175,7 @@ func (t Task) input(ctx context.Context, id string) error {
 		_, err := tw.Write(data)
 		return err
 	}
-	err = put("tmp/lile.cjs", assets.Relay, 0644)
+	err := put("tmp/lile.cjs", assets.Relay, 0644)
 	for root, dst := range map[string]string{t.Base: "work", t.Skill: "opt/skill"} {
 		if root == "" || err != nil {
 			continue
@@ -171,11 +203,15 @@ func (t Task) input(ctx context.Context, id string) error {
 			return put(target, b, 0755)
 		})
 	}
-	err = errors.Join(err, tw.Close(), in.Close(), c.Wait())
-	if err != nil {
-		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+	if err == nil && t.Attachment != nil {
+		if err = ValidateAttachment(t.Attachment.Name, t.Attachment.Bytes); err == nil {
+			err = tw.WriteHeader(&tar.Header{Name: "opt/lile-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
+		}
+		if err == nil {
+			err = put(path.Join("opt/lile-attachment", t.Attachment.Name), t.Attachment.Bytes, 0444)
+		}
 	}
-	return nil
+	return errors.Join(err, tw.Close())
 }
 func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -196,7 +232,15 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	}
 	enc := json.NewEncoder(in)
 	var mu sync.Mutex
-	send := func(v gateway.Response) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(v) }
+	closed := false
+	send := func(v gateway.Response) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return errors.New("the task output is closed")
+		}
+		return enc.Encode(v)
+	}
 	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": p.Model, "prompt": t.Prompt}); err != nil {
 		cancel()
 	}
@@ -205,7 +249,7 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	s := agent.Stream{Emit: t.Emit}
 	var agentErr string
 	var total int
-	workers := make(chan struct{}, 12)
+	requests := newModelRequests(12)
 	for reader.Scan() {
 		total += len(reader.Bytes())
 		if total > 128<<20 {
@@ -222,10 +266,8 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		}
 		switch {
 		case frame.ID > 0:
-			select {
-			case workers <- struct{}{}:
-				go func(r gateway.Request) { defer func() { <-workers }(); p.Serve(ctx, r, send) }(frame.Request)
-			default:
+			r := frame.Request
+			if !requests.serve(ctx, p, r, send) {
 				_ = send(gateway.Response{ID: frame.ID, Code: 429, End: true})
 			}
 		case frame.Out != "":
@@ -237,6 +279,14 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	if reader.Err() != nil {
 		cancel()
 	}
+	// The task stopped, so no further response reaches it. A pending request
+	// stops instead of waiting for a pipe that nobody reads.
+	mu.Lock()
+	closed = true
+	mu.Unlock()
+	// The accepted requests are drained before the billing snapshot is taken,
+	// so the record of a concurrent call is never lost.
+	requests.drain()
 	_ = in.Close()
 	err = errors.Join(err, reader.Err(), c.Wait())
 	if s.Failed != "" {

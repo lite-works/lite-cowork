@@ -29,13 +29,19 @@ export function OfficeDocumentEditor({
   kind,
   bytes,
   onChange,
+  registerFlush,
+  onPendingChange,
   documentId,
+  saving = false,
   readOnly = false,
 }: {
   kind: OfficeKind;
   bytes: Uint8Array;
   onChange?: (updatedBytes: Uint8Array) => void;
+  registerFlush?: (flush: () => Promise<Uint8Array>) => void;
+  onPendingChange?: (pending: boolean) => void;
   documentId?: string;
+  saving?: boolean;
   readOnly?: boolean;
 }) {
   const t = useEditorText();
@@ -45,6 +51,11 @@ export function OfficeDocumentEditor({
   const zipRef = useRef<JSZip | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const lastEmittedRef = useRef<Uint8Array | null>(null);
+  const currentBytesRef = useRef(bytes);
+  const pendingRef = useRef(false);
+  const pendingEditsRef = useRef(new Map<string, () => Promise<void>>());
+  const editTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failureRef = useRef<Error | null>(null);
 
   useEffect(() => {
     if (bytes === lastEmittedRef.current) {
@@ -55,6 +66,7 @@ export function OfficeDocumentEditor({
     setModel(null);
     setError('');
     zipRef.current = null;
+    currentBytesRef.current = bytes;
     void (async () => {
       try {
         const zip = await JSZip.loadAsync(bytes.slice());
@@ -70,6 +82,29 @@ export function OfficeDocumentEditor({
     return () => { active = false; };
   }, [bytes, kind]);
 
+  const flush = useCallback(async () => {
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    editTimerRef.current = null;
+    const edits = Array.from(pendingEditsRef.current.values());
+    pendingEditsRef.current.clear();
+    for (const edit of edits) await edit();
+    await queueRef.current;
+    if (failureRef.current) throw failureRef.current;
+    pendingRef.current = false;
+    onPendingChange?.(false);
+    return currentBytesRef.current.slice();
+  }, [bytes, onPendingChange]);
+  useEffect(() => {
+    registerFlush?.(flush);
+    return () => registerFlush?.(async () => bytes.slice());
+  }, [registerFlush, flush, bytes]);
+  useEffect(() => () => {
+    zipRef.current = null;
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    pendingEditsRef.current.clear();
+    pendingRef.current = false;
+  }, []);
+
   const commitXml = useCallback((path: string, mutate: (document: XMLDocument) => void) => {
     if (readOnly || !onChange) return Promise.resolve();
     const operation = queueRef.current.then(async () => {
@@ -79,16 +114,20 @@ export function OfficeDocumentEditor({
       const document = parseXml(await entry.async('string'));
       mutate(document);
       zip.file(path, serializeXml(document));
-      if (kind === 'xlsx') await loadWorkbook(zip, true);
-      const updatedBytes = await zip.generateAsync({ type: 'uint8array' });
-      const updatedModel = await loadOfficeModel(zip, kind);
-      zipRef.current = zip;
+      const updatedModel: OfficeModel = kind === 'xlsx'
+        ? { type: 'workbook', sheets: await loadWorkbook(zip, true) }
+        : await loadOfficeModel(zip, kind);
+      const updatedBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 3 } });
+      if (zipRef.current !== zip) return; // The draft was closed or discarded.
       lastEmittedRef.current = updatedBytes;
+      currentBytesRef.current = updatedBytes;
       setModel(updatedModel);
       onChange(updatedBytes);
     });
     const settled = operation.catch((cause) => {
-      setError(cause instanceof Error ? cause.message : '保存编辑失败');
+      const failure = cause instanceof Error ? cause : new Error('保存编辑失败');
+      failureRef.current = failure;
+      setError(failure.message);
     });
     queueRef.current = settled;
     return settled.finally(() => setWorking(false));
@@ -113,7 +152,24 @@ export function OfficeDocumentEditor({
     return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry));
   }, [commitXml]);
 
-  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{officeError(error, t)}</span></div>;
+  const scheduleEdit = useCallback((key: string, edit: () => Promise<void>) => {
+    failureRef.current = null;
+    setError('');
+    pendingEditsRef.current.set(key, edit);
+    pendingRef.current = true;
+    onPendingChange?.(true);
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    editTimerRef.current = setTimeout(() => {
+      editTimerRef.current = null;
+      const edits = Array.from(pendingEditsRef.current.values());
+      pendingEditsRef.current.clear();
+      void Promise.all(edits.map(operation => operation())).then(() => {
+        if (!pendingEditsRef.current.size && !failureRef.current) { pendingRef.current = false; onPendingChange?.(false); }
+      });
+    }, 180);
+  }, [onPendingChange]);
+
+  if (error && !model) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{officeError(error, t)}</span></div>;
   if (!model) return <div className="office-editor office-editor-loading" data-testid="office-document-editor" data-office-kind={kind}>{t('Reading file…', '正在读取文件…')}</div>;
 
   return <div className="office-editor" data-testid="office-document-editor" data-office-kind={kind}>
@@ -122,15 +178,31 @@ export function OfficeDocumentEditor({
       <span className="office-editor-hint">{readOnly ? t('Read-only preview', '只读预览') : t('Local edits', '本地编辑')}</span>
       {working && <span className="office-editor-saving" role="status">{t('Updating file…', '正在更新文件…')}</span>}
     </div>
-    {kind === 'xlsx' && model.type === 'workbook'
-      ? <WorkbookEditor model={model} readOnly={readOnly} commitCell={commitCell} documentId={documentId}/>
+    {error && <div className="office-editor-error" role="alert">{officeError(error, t)}</div>}
+      {kind === 'xlsx' && model.type === 'workbook'
+      ? <WorkbookEditor model={model} readOnly={readOnly || saving} commitCell={commitCell} scheduleEdit={scheduleEdit} documentId={documentId}/>
       : model.type === 'texts' && kind !== 'xlsx'
-        ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly} commitTextRun={commitTextRun} documentId={documentId}/>
+        ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly || saving} commitTextRun={commitTextRun} scheduleEdit={scheduleEdit} documentId={documentId}/>
         : <div className="office-editor-empty">{t('No editable text found.', '没有找到可编辑的文本内容。')}</div>}
   </div>;
 }
 
-type TextRun = { id: string; value: string };
+type TextRun = { id: string; value: string; bold: boolean; italic: boolean; startsLine: boolean };
+
+function readRun(node: Element, id: string): TextRun {
+  const run = node.parentElement;
+  const properties = run && directChild(run, 'rPr');
+  const enabled = (name: string) => {
+    if (!properties) return false;
+    const flag = directChild(properties, name);
+    const value = flag ? flag.getAttribute('w:val') ?? '1' : properties.getAttribute(name);
+    return value === '1' || value === 'true' || value === 'on';
+  };
+  return {
+    id, value: node.textContent || '', bold: enabled('b'), italic: enabled('i'),
+    startsLine: !run?.previousElementSibling || ['pPr', 'br'].includes(run.previousElementSibling.localName),
+  };
+}
 type TextBlock = { id: string; title: (translate: ReturnType<typeof useEditorText>) => string; runs: TextRun[] };
 type TextModel = { type: 'texts'; blocks: TextBlock[] };
 type Cell = { address: string; type: string; value: string; formula: string | null };
@@ -159,10 +231,9 @@ function directChild(node: Element, localName: string) {
 
 async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeModel> {
   if (kind === 'xlsx') return { type: 'workbook', sheets: await loadWorkbook(zip) };
-  const paths = Object.keys(zip.files).filter((path) => {
-    if (kind === 'docx') return /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(path);
-    return /^ppt\/slides\/slide\d+\.xml$/i.test(path);
-  }).sort((a, b) => naturalCompare(a, b));
+  const paths = kind === 'docx'
+    ? Object.keys(zip.files).filter(path => /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(path)).sort(naturalCompare)
+    : await orderedSlidePaths(zip);
   if (!paths.length) throw new Error(`文件中未找到 ${kind.toUpperCase()} 正文 XML`);
   const blocks: TextBlock[] = [];
   for (const path of paths) {
@@ -170,12 +241,9 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
     if (!entry) continue;
     const document = parseXml(await entry.async('string'));
     if (kind === 'pptx') {
-      const runs = allElements(document, 't').map((node, index) => ({
-        id: `${path}:${index}`,
-        value: node.textContent || '',
-      }));
-      const slideNumber = blocks.length + 1;
-      if (runs.length) blocks.push({
+      const runs = allElements(document, 't').map((node, index) => readRun(node, path + ':' + index));
+      const slideNumber = paths.indexOf(path) + 1;
+      blocks.push({
         id: path,
         title: t => t(`Slide ${slideNumber}`, `第 ${slideNumber} 张幻灯片`),
         runs,
@@ -189,7 +257,7 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       while (paragraph && paragraph.localName !== 'p') paragraph = paragraph.parentElement;
       if (!paragraph) return;
       const runs = groupedRuns.get(paragraph) || [];
-      runs.push({ id: `${path}:${runIndex}`, value: node.textContent || '' });
+      runs.push(readRun(node, path + ':' + runIndex));
       groupedRuns.set(paragraph, runs);
     });
     for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex += 1) {
@@ -197,12 +265,34 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       if (!runs.length) continue;
       blocks.push({
         id: `${path}:${paragraphIndex}`,
-        title: t => `${path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
+        title: t => `${path === 'word/document.xml' ? t('Body', '正文') : path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
         runs,
       });
     }
   }
   return { type: 'texts', blocks };
+}
+
+async function orderedSlidePaths(zip: JSZip) {
+  const presentation = zip.file('ppt/presentation.xml');
+  const rels = zip.file('ppt/_rels/presentation.xml.rels');
+  if (!presentation || !rels) return Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/i.test(path)).sort(naturalCompare);
+  const orderDoc = parseXml(await presentation.async('string'));
+  const relDoc = parseXml(await rels.async('string'));
+  const targets = new Map<string, string>();
+  for (const relation of allElements(relDoc, 'Relationship')) {
+    const id = relation.getAttribute('Id');
+    const target = relation.getAttribute('Target');
+    if (id && target) targets.set(id, resolveZipPath('ppt', target));
+  }
+  const ordered: string[] = [];
+  for (const item of allElements(orderDoc, 'sldId')) {
+    const relId = item.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')
+      || Array.from(item.attributes).find(attr => attr.localName === 'id')?.value;
+    const path = relId ? targets.get(relId) : undefined;
+    if (path && zip.file(path)) ordered.push(path);
+  }
+  return ordered.length ? ordered : Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/i.test(path)).sort(naturalCompare);
 }
 
 async function loadWorkbook(zip: JSZip, invalidateCalculatedValues = false): Promise<Sheet[]> {
@@ -231,21 +321,18 @@ async function loadWorkbook(zip: JSZip, invalidateCalculatedValues = false): Pro
     if (!file) continue;
     const document = parseXml(await file.async('string'));
     const cells = new Map<string, Cell>();
-    let maxRow = 0;
-    let maxCol = 0;
     let stale = false;
     for (const cellNode of allElements(document, 'c')) {
       const address = cellNode.getAttribute('r')?.toUpperCase();
       if (!address) continue;
       const coords = parseAddress(address);
       if (!coords) continue;
-      maxRow = Math.max(maxRow, coords.row);
-      maxCol = Math.max(maxCol, coords.col);
+      if (coords.row > 1048576 || coords.col > 16384) throw new Error('Invalid Excel cell address');
       const type = cellNode.getAttribute('t') || 'n';
       const valueNode = directChild(cellNode, 'v');
       const formulaNode = directChild(cellNode, 'f');
-      // Dependencies may cross sheets. Keep the formula and drop the cached
-      // result so an independent spreadsheet reader recalculates the cell.
+      // Dependencies may cross sheets. Preserve formulas and remove cached
+      // results so an independent spreadsheet reader recalculates them.
       if (invalidateCalculatedValues && formulaNode && valueNode) {
         valueNode.remove();
         stale = true;
@@ -263,7 +350,7 @@ async function loadWorkbook(zip: JSZip, invalidateCalculatedValues = false): Pro
       cells.set(address, { address, type, value, formula: formulaNode?.textContent ?? null });
     }
     if (stale) zip.file(path, serializeXml(document));
-    sheets.push({ name, path, cells, rowCount: Math.max(20, maxRow), colCount: Math.max(8, maxCol) });
+    sheets.push({ name, path, cells, rowCount: 1048576, colCount: 16384 });
   }
   if (!sheets.length) throw new Error('工作簿中没有可读取的工作表');
   return sheets;
@@ -357,12 +444,13 @@ function updateCellXml(document: XMLDocument, address: string, input: string, fo
     cell.removeAttribute('t');
     return;
   }
-  const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input.trim()) && Number.isFinite(Number(input));
+  const trimmed = input.trim();
+  const numeric = input === trimmed && /^(?:[+-]?(?:0|[1-9]\d*)(?:\.\d*)?|[+-]?\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) && Number.isFinite(Number(trimmed));
   if (numeric) {
     inline?.remove();
     cell.removeAttribute('t');
     const valueNode = value || document.createElementNS(cell.namespaceURI, 'v');
-    valueNode.textContent = input.trim();
+    valueNode.textContent = trimmed;
     if (!value) cell.appendChild(valueNode);
     return;
   }
@@ -390,45 +478,61 @@ function TextDocumentEditor({
   blocks,
   readOnly,
   commitTextRun,
+  scheduleEdit,
   documentId,
 }: {
   kind: 'docx' | 'pptx';
   blocks: TextBlock[];
   readOnly: boolean;
   commitTextRun: (path: string, id: string, text: string) => Promise<void>;
+  scheduleEdit: (key: string, edit: () => Promise<void>) => void;
   documentId?: string;
 }) {
   const t = useEditorText();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const [activeRun, setActiveRun] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
-  useEffect(() => setDrafts({}), [blocks]);
+  // Keep unsaved keystrokes visible while a previous edit is being serialized.
   const runCount = blocks.reduce((count, block) => count + block.runs.length, 0);
   const pathFor = (id: string) => id.slice(0, id.lastIndexOf(':'));
   return <div className={`office-text-editor office-text-editor-${kind}`}>
-    <div className="office-content-summary"><span>{blocks.length} {t('paragraphs', '个文本段落')}</span><i>·</i><span>{runCount} {t('text runs', '个文字片段')}</span><span className="office-content-note">{t('Edit each section to keep its formatting', '逐段编辑会保留字体、位置和格式设置')}</span></div>
+    <div className="office-content-summary">
+      <span>{blocks.length} {kind === 'pptx' ? t('slides', '张幻灯片') : t('paragraphs', '个文本段落')}</span>
+      <i>·</i><span>{runCount} {t('text segments', '个文字片段')}</span>
+      <span className="office-content-note">{t('Text view · Original layout stays in the file', '文本视图 · 原始版式保留在文件中')}</span>
+    </div>
     {blocks.length ? <div className="office-text-blocks">
       {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
-        <header><span>{block.title(t)}</span><small>{block.runs.length} {t('runs', '段文字')}</small></header>
+        <header><span>{block.title(t)}</span>{block.runs.length > 1 && <small>{block.runs.length} {t('segments', '段文字')}</small>}</header>
+        {block.runs.length > 1 && <div className="office-reading" role="group" aria-label={t('Text in context', '上下文')}>
+          {block.runs.map(run => <span key={run.id}>
+            {kind === 'pptx' && run.startsLine && run !== block.runs[0] && <br/>}
+            <button type="button"
+              className={activeRun === run.id ? 'active' : undefined}
+              title={t('Go to text segment', '定位到文字片段')}
+              style={{ fontWeight: run.bold ? 700 : 400, fontStyle: run.italic ? 'italic' : 'normal' }}
+              onClick={() => fields.current.get(run.id)?.focus()}
+            >{(drafts[run.id] ?? run.value) || '…'}</button>
+          </span>)}
+        </div>}
         <div className="office-text-runs">
           {block.runs.map((run, runIndex) => <div className="office-text-run" key={run.id}>
             <span className="office-run-index">{String(runIndex + 1).padStart(2, '0')}</span>
             <textarea
+              ref={field => { if (field) fields.current.set(run.id, field); else fields.current.delete(run.id); }}
               data-testid="office-text-run"
               aria-label={`${block.title(t)} ${t('Text', '文字')} ${runIndex + 1}`}
               value={drafts[run.id] ?? run.value}
               onFocus={() => setActiveRun(run.id)}
               readOnly={readOnly}
-              rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
+              rows={Math.min(4, Math.max(1, Math.ceil(((drafts[run.id] ?? run.value).length || 1) / 54)))}
               placeholder={t('Enter text', '空白文字片段')}
-              onChange={(event) => setDrafts((current) => ({ ...current, [run.id]: event.target.value }))}
-              onBlur={() => {
-                const next = drafts[run.id];
-                if (next !== undefined && next !== run.value) {
-                  void commitTextRun(pathFor(run.id), run.id, next).then(() => {
-                    setDrafts((current) => { const copy = { ...current }; delete copy[run.id]; return copy; });
-                  });
-                }
+              onChange={(event) => {
+                const next = event.target.value;
+                setRevision(value => value + 1);
+                setDrafts((current) => ({ ...current, [run.id]: next }));
+                scheduleEdit(run.id, () => commitTextRun(pathFor(run.id), run.id, next));
               }}
               onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') event.currentTarget.blur();
@@ -437,7 +541,7 @@ function TextDocumentEditor({
             {documentId && !readOnly && activeRun === run.id && <Suggest key={`${run.id}:${revision}`} documentId={documentId} selection={drafts[run.id] ?? run.value} kind="text" onAccept={text => {
               setDrafts(current => ({ ...current, [run.id]: text }));
               setRevision(value => value + 1);
-              void commitTextRun(pathFor(run.id), run.id, text);
+              scheduleEdit(run.id, () => commitTextRun(pathFor(run.id), run.id, text));
             }}/>}
           </div>)}
         </div>
@@ -450,17 +554,21 @@ function WorkbookEditor({
   model,
   readOnly,
   commitCell,
+  scheduleEdit,
   documentId,
 }: {
   model: WorkbookModel;
   readOnly: boolean;
   commitCell: (path: string, address: string, text: string, formulaEntry?: boolean) => Promise<void>;
+  scheduleEdit: (key: string, edit: () => Promise<void>) => void;
   documentId?: string;
 }) {
   const t = useEditorText();
   const [activeIndex, setActiveIndex] = useState(0);
   const [selected, setSelected] = useState('A1');
+  const [nameDraft, setNameDraft] = useState('A1');
   const [formulaDraft, setFormulaDraft] = useState('');
+  const [formulaEditEnabled, setFormulaEditEnabled] = useState(false);
   const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
   const [revision, setRevision] = useState(0);
   const [rowPage, setRowPage] = useState(0);
@@ -472,12 +580,14 @@ function WorkbookEditor({
   const selectionKey = `${activeIndex}:${selected}`;
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, model.sheets.length - 1));
-    setCellDrafts({});
+    // Retain newer cell drafts across asynchronous serialization.
   }, [model]);
   useEffect(() => {
     const cell = sheet.cells.get(selected);
-    setFormulaDraft(cell?.formula !== null && cell?.formula !== undefined ? `=${cell.formula}` : cell?.value || '');
-  }, [sheet, selected]);
+    setFormulaDraft(cellDrafts[selectionKey] ?? (cell?.formula != null ? '=' + cell.formula : cell?.value || ''));
+    setNameDraft(selected);
+  }, [sheet, selected, selectionKey, cellDrafts]);
+  useEffect(() => setFormulaEditEnabled(false), [activeIndex, selected]);
   const columns = useMemo(() => Array.from({ length: Math.min(16, Math.max(1, sheet.colCount - columnPage * 16)) }, (_, index) => columnLabel(columnPage * 16 + index + 1)), [sheet.colCount, columnPage]);
   const rows = useMemo(() => Array.from({ length: Math.min(30, Math.max(1, sheet.rowCount - rowPage * 30)) }, (_, index) => rowPage * 30 + index + 1), [sheet.rowCount, rowPage]);
   const range = `${columns[0]}${rows[0]}:${columns[columns.length - 1]}${rows[rows.length - 1]} / ${columnLabel(sheet.colCount)}${sheet.rowCount}`;
@@ -514,17 +624,6 @@ function WorkbookEditor({
       }));
     }
   };
-  const commitGridDraft = (address: string) => {
-    const key = `${activeIndex}:${address}`;
-    const draft = cellDrafts[key];
-    const original = sheet.cells.get(address)?.value || '';
-    if (draft !== undefined && draft !== original) {
-      void commitCell(sheet.path, address, draft, false).then(() => setCellDrafts((drafts) => {
-        const copy = { ...drafts }; delete copy[key]; return copy;
-      }));
-    }
-  };
-
   return <div className="office-workbook">
     <div className="office-sheet-tabs" role="tablist" aria-label={t('Worksheets', '工作表')}>
       {model.sheets.map((item, index) => <button
@@ -546,33 +645,49 @@ function WorkbookEditor({
       <span aria-live="polite">{searchQuery.trim() ? searchCursor < 0 ? t(`${searchResults.length} results`, `${searchResults.length} 个结果`) : `${searchCursor + 1} / ${searchResults.length}` : ''}</span>
       <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor - 1)}>{t('Previous result', '上一个结果')}</button>
       <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor + 1)}>{t('Next result', '下一个结果')}</button>
+      <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor)}>{t('Go to result', '跳转到结果')}</button>
     </div>
     <div className="office-formula-row">
-      <div className="office-name-box" aria-label={t('Current cell', '当前单元格')}>{selected}</div>
+      <input className="office-name-box" aria-label={t('Current cell', '当前单元格')} value={nameDraft} onChange={event => setNameDraft(event.target.value.toUpperCase())} onKeyDown={event => {
+        if (event.key !== 'Enter') return;
+        const target = nameDraft.trim().toUpperCase();
+        const coords = parseAddress(target);
+        if (!coords || coords.row > sheet.rowCount || coords.col > sheet.colCount) { setNameDraft(selected); return; }
+        setSelected(target);
+        setRowPage(Math.floor((coords.row - 1) / 30));
+        setColumnPage(Math.floor((coords.col - 1) / 16));
+        event.currentTarget.blur();
+      }}/>
       <span className="office-fx-mark">fx</span>
       <input
         className="office-formula-input"
         aria-label={t('Formula or cell value', '公式或单元格值')}
         data-testid="office-formula-input"
         value={formulaDraft}
-        readOnly={readOnly}
+        readOnly={readOnly || (selectedCell?.formula != null && !formulaEditEnabled)}
         onFocus={() => undefined}
-        onChange={(event) => setFormulaDraft(event.target.value)}
-        onBlur={commitFormulaDraft}
+        onChange={(event) => {
+          const next = event.target.value;
+          setFormulaDraft(next);
+          setCellDrafts(drafts => ({ ...drafts, [selectionKey]: next }));
+          setSearchCursor(-1);
+          setRevision(value => value + 1);
+          scheduleEdit(`${sheet.path}:${selected}`, () => commitCell(sheet.path, selected, next, true));
+        }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') {
+          if (!event.nativeEvent.isComposing && event.key === 'Enter') {
             event.preventDefault();
             commitFormulaDraft();
             event.currentTarget.blur();
           }
         }}
       />
-      {selectedCell?.formula && <span className="office-formula-badge">{t('Formula', '公式')}</span>}
+      {selectedCell?.formula && <button type="button" className="office-formula-badge" onClick={() => setFormulaEditEnabled(true)} disabled={readOnly || formulaEditEnabled}>{formulaEditEnabled ? t('Editing formula', '正在编辑公式') : t('Edit formula', '编辑公式')}</button>}
     </div>
     {documentId && !readOnly && selectedCell?.formula == null && <div className="office-cell-suggest"><Suggest key={`${activeIndex}:${selected}:${revision}`} documentId={documentId} selection={cellDrafts[selectionKey] ?? selectedCell?.value ?? ''} kind={selectedCell?.type === 'n' ? 'number' : 'text'} onAccept={text => {
       setCellDrafts(drafts => ({ ...drafts, [selectionKey]: text }));
       setRevision(value => value + 1);
-      void commitCell(sheet.path, selected, text, false);
+      scheduleEdit(`${sheet.path}:${selected}`, () => commitCell(sheet.path, selected, text, false));
     }}/></div>}
     {documentId && selectedCell?.formula != null && <div className="office-formula-explain"><Suggest key={`${activeIndex}:${selected}:formula:${selectedCell.formula}:${revision}`} documentId={documentId} selection={formulaDraft || `=${selectedCell.formula}`} kind="explain"/></div>}
     <div className="office-sheet-grid-wrap">
@@ -592,10 +707,16 @@ function WorkbookEditor({
                 value={cellDrafts[draftKey] ?? display}
                 readOnly={readOnly || cell?.formula != null}
                 onFocus={() => setSelected(address)}
-                onChange={(event) => setCellDrafts((drafts) => ({ ...drafts, [draftKey]: event.target.value }))}
-                onBlur={() => commitGridDraft(address)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setFormulaDraft(next);
+                  setSearchCursor(-1);
+                  setRevision(value => value + 1);
+                  setCellDrafts((drafts) => ({ ...drafts, [draftKey]: next }));
+                  scheduleEdit(`${sheet.path}:${address}`, () => commitCell(sheet.path, address, next, false));
+                }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
+                  if (!event.nativeEvent.isComposing && event.key === 'Enter') event.currentTarget.blur();
                 }}
                 title={cell?.formula ? `${t('Formula', '公式')}: =${cell.formula}` : display}
               />
@@ -604,6 +725,6 @@ function WorkbookEditor({
         </tr>)}</tbody>
       </table>
     </div>
-    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><button type="button" disabled={rowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>{t('Previous rows', '上一页行')}</button><button type="button" disabled={(rowPage + 1) * 30 >= sheet.rowCount} onClick={() => setRowPage(page => page + 1)}>{t('Next rows', '下一页行')}</button><button type="button" disabled={columnPage === 0} onClick={() => setColumnPage(page => Math.max(0, page - 1))}>{t('Previous columns', '上一列')}</button><button type="button" disabled={(columnPage + 1) * 16 >= sheet.colCount} onClick={() => setColumnPage(page => page + 1)}>{t('Next columns', '下一列')}</button><i>·</i><span>{range}</span><i>·</i><span>{readOnly ? t('Read-only preview', '只读网格预览') : t('Formulas do not run here.', '公式不会在浏览器中运行')}</span></footer>
+    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><button type="button" disabled={rowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>{t('Previous rows', '上一页行')}</button><button type="button" disabled={(rowPage + 1) * 30 >= sheet.rowCount} onClick={() => setRowPage(page => page + 1)}>{t('Next rows', '下一页行')}</button><button type="button" disabled={columnPage === 0} onClick={() => setColumnPage(page => Math.max(0, page - 1))}>{t('Previous columns', '上一页列')}</button><button type="button" disabled={(columnPage + 1) * 16 >= sheet.colCount} onClick={() => setColumnPage(page => page + 1)}>{t('Next columns', '下一页列')}</button><i>·</i><span>{range}</span><i>·</i><span>{readOnly ? t('Read-only preview', '只读预览') : t('Formulas do not run here.', '公式不会在浏览器中运行')}</span></footer>
   </div>;
 }

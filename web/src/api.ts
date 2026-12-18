@@ -67,11 +67,18 @@ export const api = {
     skill?: string;
     parent?: string;
     repeatOf?: string;
-  }) =>
-    request<Task>("/api/tasks", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+  }, attachment?: File) => {
+    if (!attachment) {
+      return request<Task>("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    }
+    const body = new FormData();
+    body.append("input", JSON.stringify(input));
+    body.append("attachment", attachment, attachment.name);
+    return request<Task>("/api/tasks", { method: "POST", body });
+  },
   cancel: (id: string) =>
     request<Task>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
@@ -116,10 +123,12 @@ export const api = {
     };
   },
   addWorkspace: (path = "") =>
-    request<Workspace>("/api/workspaces", {
+    request<Workspace | { cancelled: true }>("/api/workspaces", {
       method: "POST",
       body: JSON.stringify({ path }),
     }),
+  restoreDefaultWorkspace: () =>
+    request<Workspace>("/api/workspaces/restore-default", { method: "POST" }),
   settings: (patch: {
     provider?: string;
     baseUrl?: string;

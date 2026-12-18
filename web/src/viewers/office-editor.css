@@ -21,7 +21,7 @@
 }
 .office-editor-kind {
   color: var(--muted);
-  font: 700 9px/1 var(--mono);
+  font: 600 12px/1.4 var(--mono);
   letter-spacing: .1em;
 }
 .office-editor-hint,
@@ -30,7 +30,7 @@
   border-radius: 99px;
   color: var(--office-accent);
   background: var(--office-accent-soft);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 600;
 }
 .office-editor-saving { margin-left: auto; color: var(--muted); background: var(--hover); }
@@ -39,7 +39,7 @@
 .office-editor-error {
   padding: 18px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 .office-editor-error { display: flex; flex-direction: column; gap: 5px; color: #b33b38; }
 .office-editor-error strong { font-size: 12px; }
@@ -50,11 +50,11 @@
   gap: 7px;
   padding: 11px 13px;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 .office-content-summary i,
 .office-sheet-status i { color: var(--line-strong); font-style: normal; }
-.office-content-note { margin-left: auto; color: var(--soft); font-size: 9px; }
+.office-content-note { margin-left: auto; color: var(--soft); font-size: 12px; }
 .office-text-blocks { display: grid; gap: 10px; padding: 0 12px 14px; }
 .office-text-block {
   min-width: 0;
@@ -72,10 +72,34 @@
   border-bottom: 1px solid var(--line);
   background: var(--side);
   color: var(--muted);
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 600;
 }
-.office-text-block > header small { margin-left: auto; color: var(--soft); font-size: 8px; font-weight: 500; }
+.office-text-block > header small { margin-left: auto; color: var(--soft); font-size: 12px; font-weight: 500; }
+.office-reading {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.office-reading button {
+  display: inline;
+  max-width: 100%;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: baseline;
+}
+.office-reading button:is(:hover, :focus-visible, .active) {
+  background: var(--office-accent-soft);
+  box-shadow: inset 0 -2px var(--office-accent);
+}
 .office-text-runs { display: grid; gap: 0; }
 .office-text-run {
   display: grid;
@@ -85,11 +109,12 @@
   padding: 8px 9px;
   border-bottom: 1px solid var(--line);
 }
+.office-text-run .selection-assist { grid-column: 2; }
 .office-text-run:last-child { border-bottom: 0; }
 .office-run-index {
   padding-top: 7px;
   color: var(--soft);
-  font: 8px var(--mono);
+  font: 12px var(--mono);
   text-align: center;
 }
 .office-text-run textarea {
@@ -103,7 +128,7 @@
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 11px;
+  font-size: 15px;
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
@@ -117,6 +142,7 @@
 .office-workbook { min-width: 0; }
 .office-sheet-tabs {
   display: flex;
+  overflow-x: auto;
   align-items: center;
   gap: 4px;
   min-height: 42px;
@@ -136,7 +162,7 @@
   border-radius: 7px 7px 0 0;
   background: transparent;
   color: var(--muted);
-  font-size: 10px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -157,13 +183,44 @@
   content: "";
 }
 .office-sheet-spacer { flex: 1; }
+.office-sheet-search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--line);
+  background: var(--side);
+}
+.office-sheet-search input {
+  flex: 1 1 180px;
+  min-width: 0;
+  height: 28px;
+  padding: 4px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--text);
+  font: 12px var(--mono);
+}
+.office-sheet-search span { min-width: 48px; color: var(--muted); font-size: 12px; text-align: center; }
+.office-sheet-search button {
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 12px;
+}
+.office-sheet-search button:disabled { opacity: .45; }
+.office-formula-explain { border-bottom: 1px solid var(--line); }
 .office-range-label {
   padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--paper);
   color: var(--muted);
-  font: 9px var(--mono);
+  font: 12px var(--mono);
 }
 .office-formula-row {
   display: flex;
@@ -175,13 +232,13 @@
   background: var(--paper);
 }
 .office-name-box {
-  width: 52px;
+  width: 94px;
   padding: 5px 4px;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
   background: var(--side);
   color: var(--text);
-  font: 10px var(--mono);
+  font: 12px var(--mono);
   text-align: center;
 }
 .office-fx-mark { color: var(--soft); font: italic 600 12px Georgia, serif; }
@@ -195,11 +252,11 @@
   outline: 0;
   background: var(--bg);
   color: var(--text);
-  font: 10px var(--mono);
+  font: 12px var(--mono);
 }
 .office-formula-input:focus { border-color: var(--office-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--office-accent) 12%, transparent); }
-.office-formula-badge { padding: 4px 7px; border-radius: 5px; background: var(--office-accent-soft); color: var(--office-accent); font-size: 8px; }
-.office-sheet-grid-wrap { max-width: 100%; overflow: auto; background: var(--paper); }
+.office-formula-badge { padding: 4px 7px; border-radius: 5px; background: var(--office-accent-soft); color: var(--office-accent); font-size: 12px; }
+.office-sheet-grid-wrap { max-height: 55vh; max-width: 100%; overflow: auto; background: var(--paper); }
 .office-sheet-grid {
   width: max-content;
   min-width: 100%;
@@ -207,12 +264,12 @@
   border-spacing: 0;
   table-layout: fixed;
   color: var(--text);
-  font: 10px/1.2 var(--mono);
+  font: 13px/1.2 var(--mono);
 }
 .office-sheet-grid th,
 .office-sheet-grid td { width: 112px; min-width: 112px; max-width: 180px; height: 29px; padding: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.office-sheet-grid thead th { position: sticky; top: 0; z-index: 2; height: 26px; background: var(--side); color: var(--muted); font-size: 9px; font-weight: 600; text-align: center; }
-.office-sheet-grid th.office-row-header { position: sticky; left: 0; z-index: 1; width: 36px; min-width: 36px; max-width: 36px; background: var(--side); color: var(--muted); font-size: 9px; font-weight: 500; text-align: center; }
+.office-sheet-grid thead th { position: sticky; top: 0; z-index: 2; height: 26px; background: var(--side); color: var(--muted); font-size: 12px; font-weight: 600; text-align: center; }
+.office-sheet-grid th.office-row-header { position: sticky; left: 0; z-index: 1; width: 36px; min-width: 36px; max-width: 36px; background: var(--side); color: var(--muted); font-size: 12px; font-weight: 500; text-align: center; }
 .office-sheet-grid thead th.office-row-header { z-index: 3; }
 .office-sheet-grid td { background: var(--paper); }
 .office-sheet-grid td.selected { outline: 2px solid var(--office-accent); outline-offset: -2px; }
@@ -233,6 +290,7 @@
 .office-sheet-grid td input[readonly] { cursor: cell; }
 .office-sheet-status {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   min-height: 29px;
@@ -240,49 +298,9 @@
   border-top: 1px solid var(--line);
   background: var(--side);
   color: var(--muted);
-  font-size: 8px;
+  font-size: 12px;
+  padding-block: 6px;
 }
-@media (max-width: 560px) {
-  .office-content-note { flex-basis: 100%; margin-left: 0; }
-  .office-sheet-grid th, .office-sheet-grid td { width: 96px; min-width: 96px; }
-  .office-sheet-tabs button { min-width: 55px; padding: 0 8px; }
-}
-
-/* Suggestion assist */
-.office-text-run .selection-assist { grid-column: 2; }
-.office-cell-suggest { border-bottom: 1px solid var(--line); }
-.office-formula-explain { border-bottom: 1px solid var(--line); }
-
-.office-sheet-search {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 7px 9px;
-  border-bottom: 1px solid var(--line);
-  background: var(--side);
-}
-.office-sheet-search input {
-  flex: 1 1 180px;
-  min-width: 0;
-  height: 28px;
-  padding: 4px 7px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--paper);
-  color: var(--text);
-  font: 10px var(--mono);
-}
-.office-sheet-search span { min-width: 48px; color: var(--muted); font-size: 9px; text-align: center; }
-.office-sheet-search button {
-  padding: 5px 7px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--paper);
-  color: var(--text);
-  font-size: 9px;
-}
-.office-sheet-search button:disabled { opacity: .45; }
 .office-sheet-status button {
   border: 1px solid var(--line);
   border-radius: 4px;
@@ -292,3 +310,26 @@
   font: inherit;
 }
 .office-sheet-status button:disabled { opacity: .45; }
+.office-cell-suggest { border-bottom: 1px solid var(--line); }
+@media (max-width: 560px) {
+  .office-content-note { flex-basis: 100%; margin-left: 0; }
+  .office-sheet-grid th, .office-sheet-grid td { width: 96px; min-width: 96px; }
+  .office-sheet-tabs button { min-width: 55px; padding: 0 8px; }
+}
+
+.document-editor-content .office-editor { box-shadow: none; }
+.office-editor .office-editor-topline { background: var(--paper); flex-wrap: wrap; padding-block: 6px; }
+.office-editor .office-editor-kind { letter-spacing: normal; font: 600 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+.office-editor :is(.office-content-summary, .office-editor-hint, .office-content-note, .office-run-index, .office-sheet-status) {
+  color: var(--muted);
+  font-size: 13px;
+}
+.office-editor .office-text-blocks { gap: 0; padding-inline: 16px; }
+.office-editor .office-text-block { border: 0; border-radius: 0; border-top: 1px solid var(--line); padding-block: 8px; }
+.office-editor .office-text-block > header { background: transparent; border: 0; font-size: 14px; }
+.office-editor .office-text-block:focus-within > header { color: var(--office-accent); }
+.office-editor .office-text-run textarea { font-size: 16px; line-height: 1.6; }
+.office-editor .office-sheet-grid td input { font-size: 14px; }
+@container (min-width: 801px) {
+  .document-editor-content .original-layout .office-frame iframe { height: max(260px, calc(100dvh - 200px)); }
+}

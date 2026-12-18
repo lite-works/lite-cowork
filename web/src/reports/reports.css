@@ -413,16 +413,16 @@
 
 .task-entry {
   display: grid;
-  gap: 8px;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--paper);
+  gap: var(--space-2);
+  padding: var(--panel-padding);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  background: var(--surface-raised);
 }
 
 .task-entry-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -431,24 +431,25 @@
   flex: 1 1 0;
   width: 0;
   min-width: 0;
-  height: 42px;
-  padding: 10px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 13.5px;
+  min-height: var(--control-height-touch);
+  padding: var(--control-padding-block) var(--control-padding-inline);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-page);
+  color: var(--text-primary);
+  font-size: var(--text-body);
+  line-height: var(--line-height-body);
 }
 
 .task-entry-row > .task-entry-run {
   box-sizing: border-box;
   flex: 0 0 auto;
   width: auto;
-  min-width: 42px;
-  height: 42px;
+  min-width: var(--control-height-touch);
+  min-height: var(--control-height-touch);
   margin: 0;
-  padding: 0 12px;
-  border-radius: 10px;
+  padding-inline: var(--control-padding-inline);
+  border-radius: var(--radius-control);
   white-space: nowrap;
 }
 
@@ -459,19 +460,21 @@
 .task-entry-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .task-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--bg);
-  color: var(--muted);
-  font-size: 12px;
+  min-height: var(--control-height-compact);
+  gap: var(--space-1);
+  padding-inline: var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  background: var(--surface-page);
+  color: var(--text-secondary);
+  font-size: var(--text-small);
+  line-height: var(--line-height-ui);
 }
 
 .task-chip:hover {
@@ -483,30 +486,35 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--soft);
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  line-height: var(--line-height-ui);
+  color: var(--text-tertiary);
 }
 
 .task-entry-select {
-  padding: 5px 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 9px;
-  background: var(--bg);
-  color: var(--text);
-  font-size: 12px;
+  min-height: var(--control-height-compact);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--surface-page);
+  color: var(--text-primary);
+  font-size: var(--text-small);
+  line-height: var(--line-height-ui);
 }
 
 .task-entry-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
+  min-height: var(--control-height-compact);
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--accent);
-  font-size: 12px;
+  font-size: var(--text-small);
+  line-height: var(--line-height-ui);
 }
 
 .task-entry-link:hover {
@@ -515,19 +523,21 @@
 
 .task-entry-hints {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--text-small);
 }
 
 .task-entry-error {
   margin: 0;
-  font-size: 12px;
-  color: #b4544a;
+  font-size: var(--text-small);
+  line-height: var(--line-height-body);
+  color: var(--state-danger);
 }
 
 .task-entry-hint {
   margin: 0;
-  font-size: 11.5px;
-  color: var(--soft);
+  font-size: var(--text-small);
+  line-height: var(--line-height-body);
+  color: var(--text-tertiary);
 }
 
 @media (max-width: 720px) {

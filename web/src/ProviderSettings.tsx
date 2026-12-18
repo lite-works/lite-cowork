@@ -58,6 +58,7 @@ const copy = {
       "只有本机回环地址（例如 http://127.0.0.1:1234）才能关闭鉴权。",
     key: "API 密钥",
     keyPlaceholder: "粘贴 API 密钥",
+    keyInUse: "已有密钥，输入新密钥可替换",
     keyHint: "密钥只发送到已配置的服务。",
     reveal: "显示密钥",
     hide: "隐藏密钥",
@@ -127,6 +128,7 @@ const copy = {
       "Authentication can only be turned off for a loopback address such as http://127.0.0.1:1234.",
     key: "API key",
     keyPlaceholder: "Paste the API key",
+    keyInUse: "Key configured. Enter a new key to replace it.",
     keyHint: "The key is sent only to the configured service.",
     reveal: "Show key",
     hide: "Hide key",
@@ -206,6 +208,15 @@ export function ProviderSettings({
   const [key, setKey] = useState("");
   const [reveal, setReveal] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
+  const confirmation = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (confirmRemove) {
+      confirmation.current?.scrollIntoView({ block: "nearest" });
+    } else if (status) {
+      actions.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [confirmRemove, status]);
   const destination = destinationOf(config);
   const lastDestination = useRef(destination);
 
@@ -515,7 +526,7 @@ export function ProviderSettings({
             spellCheck={false}
             autoComplete="off"
             value={key}
-            placeholder={c.keyPlaceholder}
+            placeholder={ready && !destinationChanged && !config.noAuth ? c.keyInUse : c.keyPlaceholder}
             disabled={config.noAuth}
             onChange={(event) => setKey(event.target.value)}
           />
@@ -593,7 +604,7 @@ export function ProviderSettings({
         </p>
       )}
 
-      <div className="provider-actions">
+      <div className="provider-actions" ref={actions}>
         <button
           type="button"
           className="primary-button provider-save"
@@ -651,7 +662,7 @@ export function ProviderSettings({
         </button>
       </div>
       {confirmRemove && (
-        <div className="provider-confirm" data-testid="clear-key-confirm">
+        <div className="provider-confirm" data-testid="clear-key-confirm" ref={confirmation}>
           <span>{c.removeConfirm}</span>
           <button
             type="button"

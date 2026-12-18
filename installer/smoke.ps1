@@ -103,7 +103,10 @@ function Test-PortOpen([int] $Port) {
 
 function Test-StagedPayloadHashParity {
     $stage = Join-Path (Split-Path -Parent $PSScriptRoot) 'build'
-    $roots = @('lile.exe','lile-launcher.exe','browser','demo','docs')
+    # The build stages branded executables; the installer keeps the legacy installed
+    # names for compatibility. Every other staged root keeps its relative path.
+    $nameMap = @{ 'Lite-Cowork.exe' = 'lile.exe'; 'Lite-Cowork-Launcher.exe' = 'lile-launcher.exe' }
+    $roots = @('Lite-Cowork.exe','Lite-Cowork-Launcher.exe','browser','demo','docs')
     $staged = @(
         foreach ($entry in $roots) {
             $source = Join-Path $stage $entry
@@ -113,14 +116,19 @@ function Test-StagedPayloadHashParity {
             } else { $source.Substring($stage.Length).TrimStart('\') }
         }
     )
-    foreach ($relative in $staged) {
-        $source = Join-Path $stage $relative
-        $destination = Join-Path $install $relative
-        if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) { throw "Installed staged file missing: $relative" }
-        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) { throw "Installed file differs from staged build: $relative" }
+    $expected = @(
+        foreach ($relative in $staged) {
+            if ($nameMap.ContainsKey($relative)) { $nameMap[$relative] } else { $relative }
+        }
+    )
+    for ($index = 0; $index -lt $staged.Count; $index++) {
+        $source = Join-Path $stage $staged[$index]
+        $destination = Join-Path $install $expected[$index]
+        if (-not (Test-Path -LiteralPath $destination -PathType Leaf)) { throw "Installed staged file missing: $($expected[$index])" }
+        if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash) { throw "Installed file differs from staged build: $($expected[$index])" }
     }
     $actual = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -notlike 'unins*' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
-    $extra = @($actual | Where-Object { $_ -notin $staged })
+    $extra = @($actual | Where-Object { $_ -notin $expected })
     if ($extra.Count) { throw "Installed files are absent from staged build: $($extra -join ', ')" }
 }
 
