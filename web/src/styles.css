@@ -1197,32 +1197,6 @@ kbd {
 .composer-card.compact .composer-hints {
   padding: 6px 12px;
 }
-.thread-actions {
-  width: min(var(--layout-content-width), calc(100% - var(--layout-page-gutter) - var(--layout-page-gutter)));
-  max-width: var(--layout-content-width);
-  margin: var(--space-2) auto 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.thread-actions > span {
-  margin-left: auto;
-  font: 9px var(--mono);
-  color: var(--soft);
-}
-.stop-button {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font-size: 9px;
-  padding: 4px;
-}
-.stop-button:hover {
-  color: #b65c50;
-}
 .artifact-drawer {
   width: 306px;
   flex: 0 0 306px;
@@ -2302,9 +2276,6 @@ kbd {
   .thread-composer .composer-card.compact textarea {
     min-height: 48px;
   }
-  .thread-actions {
-    padding: 0 3px;
-  }
   .model-chip {
     max-width: 100px;
     overflow: hidden;
@@ -2797,18 +2768,40 @@ kbd {
   color: var(--muted);
   font-size: 12px;
 }
-.send-button {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  background: var(--accent);
+.file-first-home .task-entry-row .task-entry-run,
+.composer-card .composer-right .send-button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: #000;
+  color: #fff;
 }
-.send-button:hover:not(:disabled) {
-  background: #0877e6;
+[data-theme="dark"] .composer-card .composer-right .send-button {
+  box-shadow: inset 0 0 0 1px #ffffff40;
 }
-.send-button:disabled {
-  background: #e5e9ee;
-  color: #9aa3ae;
+.file-first-home .task-entry-row .task-entry-run:hover,
+.composer-card .composer-right .send-button:hover:not(:disabled) {
+  background: #202020;
+  color: #fff;
+  opacity: 1;
+}
+.composer-card .composer-right .send-button:disabled {
+  background: var(--hover);
+  color: var(--muted);
+}
+.composer-card .composer-right .stop-button:disabled {
+  background: #000;
+  color: #fff;
+  cursor: progress;
+}
+.composer-card .composer-right .send-button:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
 }
 .composer-hints {
   padding: 9px 18px 10px;
@@ -3071,8 +3064,9 @@ kbd {
 .start-recents > span { color: var(--muted); font-size: 11px; }
 .start-recents button { max-width: 100%; min-height: 33px; padding: 0 9px; border-radius: 8px; }
 .home-safety-note { justify-content: center; width: min(760px, 100%); margin: 11px auto 0; display: flex; align-items: center; gap: 7px; color: var(--soft); font-size: 11px; }
-.composer-hints { display: none; }
-.composer-card:focus-within .composer-hints { display: flex; }
+/* Keep Send and Stop under the pointer as focus enters the composer. */
+.composer-hints { display: flex; visibility: hidden; }
+.composer-card:focus-within .composer-hints { visibility: visible; }
 .home-safety-note svg { flex: none; color: var(--accent); }
 .settings-tools { display: grid; gap: 9px; }
 .settings-tools .settings-label { grid-column: 1 / -1; }
@@ -3748,3 +3742,5 @@ kbd {
   .settings-nav { padding: 5px 12px; }
   .settings-nav button { min-height: 34px; }
 }
+
+.file-first-home .task-entry-row .task-entry-run { min-width: 38px; min-height: 38px; }
