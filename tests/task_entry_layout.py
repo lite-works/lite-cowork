@@ -82,7 +82,8 @@ def measure_action(page, selector: str) -> dict[str, object]:
           const button = document.querySelector(selector);
           if (!button) throw new Error('the action button is missing: ' + selector);
           const box = button.getBoundingClientRect();
-          const radius = Number.parseFloat(getComputedStyle(button).borderTopLeftRadius) || 0;
+          const cssRadius = getComputedStyle(button).borderTopLeftRadius;
+          const radius = Number.parseFloat(cssRadius) * (cssRadius.endsWith('%') ? box.width / 100 : 1);
           const glyphs = Array.from(button.querySelectorAll('svg'))
             .map((node) => String(node.getAttribute('class') || ''));
           return {

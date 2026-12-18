@@ -25,8 +25,9 @@ const (
 	fileDialogGetOptions = 10
 	fileDialogSetTitle   = 18
 	fileDialogGetResult  = 20
-	shellItemGetName     = 4
-	unknownRelease       = 2
+	// IShellItem inherits IUnknown, then BindToHandler, GetParent, GetDisplayName.
+	shellItemGetDisplayName = 5
+	unknownRelease          = 2
 )
 
 // skillFolderPickerTitle names the requirement that makes the selection
@@ -38,7 +39,7 @@ type fileOpenDialog struct {
 }
 
 type shellItem struct {
-	vtable *[5]uintptr
+	vtable *[shellItemGetDisplayName + 1]uintptr
 }
 
 type folderPickerHRESULTError struct {
@@ -182,7 +183,7 @@ func pickFolderWithTitle(title string) (string, error) {
 	}
 
 	var displayName *uint16
-	nameResult := callFolderPickerCOM(item.vtable[:], unsafe.Pointer(item), shellItemGetName, sigdnFileSystemPath, uintptr(unsafe.Pointer(&displayName)))
+	nameResult := callFolderPickerCOM(item.vtable[:], unsafe.Pointer(item), shellItemGetDisplayName, sigdnFileSystemPath, uintptr(unsafe.Pointer(&displayName)))
 	runtime.KeepAlive(&displayName)
 	if displayName != nil {
 		defer ole32.NewProc("CoTaskMemFree").Call(uintptr(unsafe.Pointer(displayName)))
