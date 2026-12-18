@@ -18,9 +18,9 @@
 ## 示例
 
 ```css
-.thread-report-bar {
+.thread-composer > .composer-card {
   width: min(var(--layout-content-width), calc(100% - var(--layout-page-gutter) - var(--layout-page-gutter)));
-  gap: var(--space-3);
+  max-width: var(--layout-content-width);
   margin-inline: auto;
 }
 
@@ -31,8 +31,15 @@
 }
 ```
 
-窄屏沿用 `--layout-page-gutter` 收缩内容列；只压缩有明确紧凑语义的控件，不移除或隐藏工作流控件。新增样式不使用 `!important` 或全局选择器覆盖查看器正文。
+对话输入框跟随内容列宽度，窄屏通过 `--layout-page-gutter` 收缩边距。新增样式不使用 `!important` 或全局选择器覆盖查看器正文。
+
+## 窗口与线程
+
+- Windows 工作区的最小客户区为 720 × 560 逻辑像素。桌面窗口按屏幕缩放加上边框和标题栏，外框下限不超过显示器可用区域。普通浏览器窗口保留原有尺寸限制。
+- `.app-shell` 随视口使用 `100dvh`，旧浏览器回退到 `100vh`。在更小的可用空间中让对话区滚动，避免给应用外壳设置固定的最小高度。
+- 顶栏高度和浮动文件面板的顶部偏移共用 `--layout-toolbar-height`（64 px）。宽度不超过 850 px 时，两者一起切换到 `--layout-toolbar-height-compact`（52 px）。
+- 用户可从首页 `open-report` 或对话侧栏 `open-report-thread` 打开本地周报。输入框上方不单独保留周报按钮。
 
 ## 检查
 
-运行 `node web/test-css-standard.mjs` 检查 token、主题别名、关键表面消费和本标准；`npm --prefix web run build` 检查 Web 构建。仓库常规检查入口 `tests/check.ps1` 已包含该回归检查。
+运行 `node web/test-css-standard.mjs` 检查 token、主题别名、关键表面消费、输入框尺寸、线程报告入口、工具栏与视口高度和本标准；`npm --prefix web run build` 检查 Web 构建。仓库常规检查入口 `tests/check.ps1` 已包含该回归检查。

@@ -967,6 +967,7 @@ function App() {
   };
   // The local report path is a separate, explicit action: it never runs an agent.
   const openLocalReport = () => {
+    setSidebarOpen(false);
     setShowReports(true);
   };
   // Ordinary requests are handed to the existing AI composer.
@@ -1235,6 +1236,12 @@ function App() {
           onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
         </button>}
+        {current && (
+          <button className="nav-row" data-testid="open-report-thread" onClick={openLocalReport}>
+            <BarChart3 size={16} />
+            {lang === "zh" ? "本地周报" : "Local weekly report"}
+          </button>
+        )}
         {state.workspaces.length > 0 && <div className="side-label"><span>{c.projects}</span></div>}
         <div className="project-list">
           {state.workspaces.length ? (
@@ -1587,9 +1594,6 @@ function App() {
                   )}
                 </div>
                 <div ref={endRef} />
-              </div>
-              <div className="thread-report-bar">
-                <button data-testid="open-report-thread" className="secondary-button" onClick={openLocalReport}><BarChart3 size={15}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
               <div className="thread-composer">
                 <Composer
