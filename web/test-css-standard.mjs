@@ -28,7 +28,7 @@ function cssBlock(source, selector) {
   assert.fail(`unterminated CSS block for: ${selector}`);
 }
 
-const countMatches = (source, needle) => source.split(needle).length - 1;
+
 
 const requiredTokens = [
   'space-1', 'space-2', 'space-3', 'space-4', 'space-5', 'space-6', 'space-8',
@@ -61,7 +61,7 @@ const threadComposer = cssBlock(styles, '.thread-composer > .composer-card');
 assert.match(threadComposer, /var\(--layout-content-width\)/);
 assert.match(threadComposer, /margin-inline:\s*auto/);
 
-// The thread has no report row: the report entry points are the sidebar and the home page.
+// The standalone report panel is retired from the desktop shell.
 assert.doesNotMatch(styles, /\.thread-report-bar/, 'the removed report bar must stay out of the shared styles');
 assert.doesNotMatch(appSource, /report-bar/, 'the removed report bar must stay out of the shell');
 const threadBody = appSource.slice(
@@ -70,10 +70,8 @@ const threadBody = appSource.slice(
 );
 assert.ok(threadBody.length > 0, 'the thread view must exist in the shell');
 assert.doesNotMatch(threadBody, /open-report|ReportPanel/, 'the thread must not carry a report row');
-assert.equal(countMatches(appSource, 'data-testid="open-report-thread"'), 1, 'the sidebar report entry must exist once');
-assert.equal(countMatches(appSource, 'data-testid="open-report"'), 1, 'the home report entry must exist once');
-const sidebar = appSource.match(/<aside className=\{`sidebar[\s\S]*?<\/aside>/)?.[0];
-assert.ok(sidebar?.includes('data-testid="open-report-thread"'), 'keep the report shortcut inside navigation');
+assert.doesNotMatch(appSource, /open-report|ReportPanel|openLocalReport|Local weekly report|本地周报/, 'keep the legacy report out of Home and navigation');
+assert.match(appSource, /className="files-back"/, 'file preview must provide Back navigation');
 
 // The compact toolbar variable and the viewport height are shared shell rules.
 assert.match(styles, /--layout-toolbar-height:\s*64px/);
@@ -95,4 +93,4 @@ assert.match(documentation, /open-report-thread/);
 assert.match(documentation, /`open-report`/);
 assert.match(checkScript, /node web\/test-css-standard\.mjs/);
 
-console.log('PASS: shared CSS tokens, themes, surfaces, states, composer sizing, thread report entries, toolbar and viewport, docs and check integration');
+console.log('PASS: shared CSS tokens, themes, surfaces, states, composer sizing, report removal, toolbar and viewport, docs and check integration');

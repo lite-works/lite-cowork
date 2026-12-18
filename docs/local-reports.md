@@ -1,4 +1,7 @@
-# Local reports | 本地周报
+# Archived local report workflow | 本地周报历史说明
+
+> Lite Cowork has removed the built-in report panel from Home and the sidebar. The instructions below document earlier versions. The Weekly summary suggestion only prepares an AI draft.
+> 当前版本的首页和侧栏已移除内置本地周报。以下仅记录旧版操作。“每周总结”快捷提示只会填写 AI 草稿。
 
 This guide describes the local report flow in the Windows host. Source capability is not the same as acceptance: the supplied `tests/reports/README.md` snapshot at `d2edc8d` lists cross-file duplicate handling, unreadable-file isolation, adapter schema mapping, safe undo and formula-like inert text as pending expectations. Check the current report QA summary before relying on those cases. This guide does not claim a live UI walkthrough, Microsoft Office acceptance, or competitor runs.
 
