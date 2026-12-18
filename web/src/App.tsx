@@ -1,3 +1,5 @@
+import { confirmAction } from "./confirmAction";
+import { SkillIcon, Skills } from "./Skills";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
 import {
   lazy,
@@ -23,7 +25,8 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Command,
+  Mic,
+  PanelLeft,
   RefreshCw,
   FileText,
   Folder,
@@ -32,7 +35,7 @@ import {
   Languages,
   LoaderCircle,
   Menu,
-  MessageSquarePlus,
+  SquarePen,
   Moon,
   Paperclip,
   PanelRightClose,
@@ -41,7 +44,8 @@ import {
   Send,
   Settings2,
   ShieldCheck,
-  Sparkles,
+  Blocks,
+  Bot,
   Square,
   Sun,
   Wrench,
@@ -563,7 +567,7 @@ function App() {
     setOpeningNativeFile(true);
     try {
       const result = await standalone.open();
-      if ("cancelled" in result || !leaveDocument()) return;
+      if ("cancelled" in result || !(await leaveDocument())) return;
       setError("");
       setNativeDocument(result);
       setNativeDirty(false);
@@ -574,7 +578,7 @@ function App() {
   const openRecentFile = async (recent: RecentDocument) => {
     try {
       const document = await standalone.reopen(recent.id);
-      if (!leaveDocument()) return;
+      if (!(await leaveDocument())) return;
       setNativeDocument(document);
       setError("");
       setNativeDirty(false);
@@ -593,7 +597,7 @@ function App() {
     setDraftError(false);
     try {
       const draft = await blankDocument(format, lang);
-      if (!leaveDocument()) return;
+      if (!(await leaveDocument())) return;
       setActivePanel("workspace");
       setNativeDocument(draft);
       setModal(null);
@@ -611,7 +615,7 @@ function App() {
     const bytes = new Uint8Array(await picked.arrayBuffer());
     let binary = "";
     for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    if (!leaveDocument()) return;
+    if (!(await leaveDocument())) return;
     setNativeDocument({ documentId: "", name: picked.name, content: btoa(binary), mimeType: picked.type || "application/octet-stream" });
     setNativeDirty(false);
   };
@@ -836,7 +840,7 @@ function App() {
           setState(next);
           setAuthError("");
           syncProviderConfig(next);
-          return changeWorkspace(added.id, next.workspaces) ? added.id : undefined;
+          return (await changeWorkspace(added.id, next.workspaces)) ? added.id : undefined;
         }
         setError(lang === "zh"
           ? "文件夹已添加，但尚未出现在工作区列表中。请刷新后重试。"
@@ -885,7 +889,7 @@ function App() {
   const handleType = (value: string) => {
     setPrompt(value);
     const tail = value.slice(value.lastIndexOf("\n") + 1);
-    if (tail.startsWith("/") && state?.skills.length) setSuggestions("skills");
+    if (/^\/\S*$/.test(tail) && state?.skills.length) setSuggestions("skills");
     else if (tail.match(/(^|\s)@[^\s]*$/) && files.length)
       setSuggestions("files");
     else setSuggestions(null);
@@ -1055,8 +1059,8 @@ function App() {
     setShowReports(true);
   };
   // Ordinary requests are handed to the existing AI composer.
-  const runTaskEntry = (request: string) => {
-    if (!leaveDocument()) return;
+  const runTaskEntry = async (request: string) => {
+    if (!(await leaveDocument())) return;
     setPrompt(request);
     setShowAIComposer(true);
     requestAnimationFrame(() => input.current?.focus());
@@ -1086,10 +1090,10 @@ function App() {
     }
     setSidebarOpen(false);
   };
-  const changeWorkspace = (id: string, available = state?.workspaces) => {
+  const changeWorkspace = async (id: string, available = state?.workspaces) => {
     if (!available?.some((item) => item.id === id)) return false;
     if (workspace !== id) {
-      if (!leaveDocument()) return false;
+      if (!(await leaveDocument())) return false;
       setSelected(null);
       setDrawer(false);
       setExplorerOpen(true);
@@ -1114,7 +1118,7 @@ function App() {
       setState(next);
       setAuthError("");
       syncProviderConfig(next);
-      if (!changeWorkspace(restored.id, next.workspaces)) {
+      if (!(await changeWorkspace(restored.id, next.workspaces))) {
         setWorkspaceError(lang === "zh"
           ? "默认文件夹已恢复；未放弃未保存的文档，因此保留了当前工作区。"
           : "The default folder was restored, but the current workspace was kept to preserve your unsaved document.");
@@ -1128,8 +1132,8 @@ function App() {
       setRestoringDefaultWorkspace(false);
     }
   };
-  const leaveDocument = () => {
-    if ((nativeDirty || workspaceDocumentDirty) && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return false;
+  const leaveDocument = async () => {
+    if ((nativeDirty || workspaceDocumentDirty) && !(await confirmAction(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?", lang === "zh" ? "放弃修改" : "Discard changes", lang === "zh" ? "继续编辑" : "Keep editing"))) return false;
     setNativeDirty(false);
     setNativeDocument(null);
     setWorkspaceDocumentDirty(false);
@@ -1137,8 +1141,8 @@ function App() {
     setWorkspaceFile(false);
     return true;
   };
-  const createThread = () => {
-    if (!leaveDocument()) return;
+  const createThread = async () => {
+    if (!(await leaveDocument())) return;
     setActivePanel("workspace");
     setSidebarOpen(false);
     setDrawer(false);
@@ -1202,8 +1206,8 @@ function App() {
       setReviewing(null);
     }
   };
-  const activateTask = (task: Task) => {
-    if (!leaveDocument()) return;
+  const activateTask = async (task: Task) => {
+    if (!(await leaveDocument())) return;
     setRepeatOf("");
     setSkill("");
     setActivePanel("workspace");
@@ -1326,7 +1330,6 @@ function App() {
       <aside className={`sidebar ${docked ? "sidebar-docked" : sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
-            <img className="brand-mark" src="/lite-cowork-icon.png" alt="" />
             <span>Lite Cowork</span>
           </div>
           <button
@@ -1334,11 +1337,11 @@ function App() {
             aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
             onClick={() => toggleNavigation(false)}
           >
-            <X size={17} />
+            <PanelLeft size={18} />
           </button>
         </div>
         <button className="new-task-button" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
-          <MessageSquarePlus size={16} />
+          <SquarePen size={16} />
           <span>{c.new}</span>
           <kbd>Ctrl K</kbd>
         </button>
@@ -1390,8 +1393,8 @@ function App() {
               <button
                 key={w.id}
                 className={`project-row ${workspace === w.id ? "selected" : ""}`}
-                onClick={() => {
-                  if (!changeWorkspace(w.id)) return;
+                onClick={async () => {
+                  if (!(await changeWorkspace(w.id))) return;
                   setDrawer(false);
                   setExplorerOpen(true);
                   setSidebarOpen(false);
@@ -1543,7 +1546,6 @@ function App() {
           ) : !current ? (
             <div className="home-view file-first-home">
               <div className="hero">
-                <div className="hero-mark"><img className="brand-mark" src="/lite-cowork-icon.png" alt="" /></div>
                 <h1>{lang === "zh" ? "从一个文件开始" : "Start with a file"}</h1>
                 <p>{lang === "zh" ? "拖入文件即可在本地编辑，无需配置 AI。" : "Drop a file to edit locally. No AI setup needed."}</p>
               </div>
@@ -1560,7 +1562,7 @@ function App() {
               )}
 
               <div className="home-ai-heading">
-                <Sparkles size={16} />
+                <Bot size={18} />
                 {lang === "zh" ? "让 AI 处理文件" : "Ask AI to work on files"}
                 {showAIComposer && <button onClick={() => {
                   setShowAIComposer(false);
@@ -1600,7 +1602,6 @@ function App() {
             <div className="thread-view">
               <div className="thread-scroll">
                 <div className="thread-request">
-                  <div className="user-avatar">{c.user.slice(0, 1)}</div>
                   <div className="request-copy">
                     <div className="request-meta">
                       <b>{c.user}</b>
@@ -1614,7 +1615,7 @@ function App() {
                     <p>{current.prompt}</p>
                     {current.skill && (
                       <span className="skill-pill">
-                        <Sparkles size={12} />
+                        <Blocks size={12} />
                         {current.skill}
                       </span>
                     )}
@@ -1629,16 +1630,9 @@ function App() {
                 </div>
                 <div className={`agent-card ${current.status}`}>
                   <div className="agent-card-head">
-                    <div className="engine-avatar">
-                      {current.engine === "claude" ? (
-                        "C"
-                      ) : (
-                        <Command size={14} />
-                      )}
-                    </div>
                     <div className="agent-status" role="status">
                       <b>
-                        {current.engine === "claude" ? "Claude Code" : "Codex"}
+                        {current.engine === "local" ? "Lite Cowork" : current.engine === "claude" ? "Claude Code" : "Codex"}
                       </b>
                       <span>
                         <i className={`status-dot ${current.status}`} />
@@ -2044,7 +2038,7 @@ function App() {
                 className={settingsSection === "ai" ? "selected" : ""}
                 onClick={() => setSettingsSection("ai")}
               >
-                <Sparkles size={17} />
+                <Blocks size={17} />
                 <span>{c.settingsAI}</span>
               </button>
               <button
@@ -2131,7 +2125,7 @@ function App() {
                   <div className="settings-group settings-tools">
                     <div className="settings-label"><span>{c.workspaceTools}</span></div>
                     <button type="button" className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
-                      <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
+                      <Blocks size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
                     </button>
                     <button type="button" className="secondary-button" data-testid="manage-memory" onClick={() => { setModal(null); setActivePanel("brain"); }}>
                       <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
@@ -2195,69 +2189,7 @@ function App() {
           </div>
         </ModalShell>
       )}
-      {modal === "skills" && (
-        <ModalShell title={c.skills} close={() => setModal(null)}>
-          <div className="skill-manager">
-            {state.skills.map((s) => (
-              <div className="skill-manage-row" key={s.name}>
-                <div className="skill-icon">
-                  <Sparkles size={15} />
-                </div>
-                <div className="skill-info">
-                  <b>{s.name}</b>
-                  <span>{s.description}</span>
-                </div>
-                <button
-                  className={`toggle ${s.enabled ? "on" : ""}`}
-                  aria-label={s.enabled ? c.enabled : c.disabled}
-                  onClick={async () => {
-                    try {
-                      await api.toggleSkill(s.name, !s.enabled);
-                      await loadState();
-                    } catch (e) {
-                      setError(
-                        e instanceof Error
-                          ? e.message
-                          : "Unable to update skill",
-                      );
-                    }
-                  }}
-                >
-                  <i />
-                </button>
-              </div>
-            ))}
-            {!state.skills.length && (
-              <div className="drawer-empty">
-                <Sparkles size={20} />
-                {c.noFiles}
-              </div>
-            )}
-            <button
-              className="secondary-button import-skill"
-              onClick={async () => {
-                const path = window.prompt(
-                  lang === "zh"
-                    ? "输入技能文件夹路径"
-                    : "Enter the skill folder path",
-                );
-                if (path)
-                  try {
-                    await api.importSkill(path);
-                    await loadState();
-                  } catch (e) {
-                    setError(
-                      e instanceof Error ? e.message : "Unable to import skill",
-                    );
-                  }
-              }}
-            >
-              <Plus size={15} />
-              {c.importSkill}
-            </button>
-          </div>
-        </ModalShell>
-      )}
+      {modal === "skills" && <Skills skills={state.skills} refresh={loadState} close={() => setModal(null)} />}
     </div>
     </EditorLanguage.Provider>
   );
@@ -2308,22 +2240,32 @@ function Composer({
 }) {
   const list =
     suggestions === "skills"
-      ? state.skills.filter((s) => s.enabled)
+      ? state.skills.filter((s) => s.enabled && s.name.toLowerCase().includes(prompt.split("\n").at(-1)!.slice(1).toLowerCase()))
       : state.workspaces.length
         ? files
         : [];
   const hasWorkspace = !!workspace;
   const composerFileInput = useRef<HTMLInputElement>(null);
+  const [voiceHint, setVoiceHint] = useState(false);
+  const zh = c.skills === "技能";
+  const voiceLabel = zh ? "Windows 语音输入" : "Windows voice typing";
+  useEffect(() => {
+    if (!voiceHint) return;
+    const timer = window.setTimeout(() => setVoiceHint(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [voiceHint]);
   return (
     <div className={`composer-card ${compact ? "compact" : ""}`}>
-      <div className="composer-input-wrap">
+      <div className="composer-input-wrap" title={c.command}>
         <textarea
           ref={input}
-          rows={compact ? 3 : 4}
+          data-voice-draft=""
+          aria-label={c.placeholder}
+          rows={2}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => { setVoiceHint(false); setPrompt(e.target.value); }}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
               onSubmit();
             }
@@ -2331,6 +2273,7 @@ function Composer({
           }}
           placeholder={hasWorkspace ? c.placeholder : c.startHere}
         />
+        {suggestions === "skills" && !list.length && <div className="suggestions" role="status">{c.skills === "技能" ? "未找到匹配的技能" : "No matching skills"}</div>}
         {suggestions && list.length > 0 && (
           <div className="suggestions">
             {list.slice(0, 7).map((item: any) => (
@@ -2345,7 +2288,7 @@ function Composer({
                 }
               >
                 {suggestions === "skills" ? (
-                  <Sparkles size={14} />
+                  <SkillIcon name={item.name} size={16} />
                 ) : (
                   <FileText size={14} />
                 )}
@@ -2371,8 +2314,23 @@ function Composer({
           </button>
         </div>
       )}
+      {voiceHint && <div role="status" className="voice-hint">{zh
+        ? "如未打开语音输入，请按 Win + H。Windows 使用在线语音识别，发送前请检查草稿。"
+        : "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review before sending."}</div>}
       <div className="composer-toolbar">
         <div className="composer-left">
+          <button
+            className="attach-button"
+            onClick={() => {
+              if (composerFileInput.current) composerFileInput.current.value = "";
+              composerFileInput.current?.click();
+            }}
+            disabled={!workspace || busy}
+            aria-label={c.attach} title={c.attach}
+          >
+            <Paperclip size={18} />
+          </button>
+
           {workspaces.length > 0 && <>
             <select
               className="workspace-select"
@@ -2388,28 +2346,22 @@ function Composer({
           </>}
         </div>
         <div className="composer-right">
-          <button
-            className="attach-button"
-            onClick={() => {
-              if (composerFileInput.current) composerFileInput.current.value = "";
-              composerFileInput.current?.click();
-            }}
-            disabled={!workspace || busy}
-            title={c.attach}
-          >
-            <Paperclip size={16} />
-            {!compact && <span>{c.attach}</span>}
+          <button type="button" className="voice-button" data-voice-type="" disabled={busy}
+            aria-label={voiceLabel} title={voiceLabel + " (Win + H)"}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => { input.current?.focus({preventScroll: true}); setVoiceHint(true); }}>
+            <Mic size={18}/>
           </button>
           <button
             className="send-button"
             disabled={!prompt.trim() || !workspace || busy}
             onClick={onSubmit}
-            title={c.run}
+            aria-label={c.run} title={c.run}
           >
             {busy ? (
               <LoaderCircle size={16} className="spin" />
             ) : (
-              <Send size={16} />
+              <Send size={18} />
             )}
           </button>
         </div>
@@ -2418,13 +2370,13 @@ function Composer({
         <span>
           {skill ? (
             <>
-              <Sparkles size={12} />
+              <Blocks size={12} />
               {skill} ·{" "}
             </>
           ) : null}
           {c.command}
         </span>
-        <kbd>Ctrl ↵</kbd>
+        <kbd>Shift + Enter {zh ? "换行" : "for new line"}</kbd>
       </div>
       <input
         ref={composerFileInput}
@@ -2451,7 +2403,7 @@ function ModalShell({
   const t = useEditorText();
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) close();
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);

@@ -3748,3 +3748,110 @@ kbd {
   .settings-nav { padding: 5px 12px; }
   .settings-nav button { min-height: 34px; }
 }
+
+/* Shared desktop controls */
+.lucide { stroke-width: 1.75; flex-shrink: 0; }
+.app-shell .send-button, .app-shell .task-entry-send {
+  display: inline-grid; place-items: center; padding: 0; border-radius: 50%;
+  width: 40px; height: 40px; flex: 0 0 40px;
+}
+button:focus-visible, [role="switch"]:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.skills-dialog, .confirm-action {
+  margin: auto; padding: 0; width: min(560px, 100vw - 24px);
+  max-height: calc(100dvh - 24px); overflow: auto;
+  color: var(--text); background: var(--paper);
+  border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 18px 60px #10182028;
+}
+.skills-dialog::backdrop, .confirm-action::backdrop { background: #10182050; }
+.skills-dialog > section { display: flex; flex-direction: column; max-height: calc(100dvh - 28px); }
+.skills-dialog .modal-head { padding: 14px 20px; flex: none; }
+.skills-dialog h2, .confirm-action h2 { font-size: 18px; margin: 0; font-weight: 600; }
+.skills-dialog .skill-manager { padding: 0 16px; overflow: auto; min-height: 80px; }
+.skills-dialog .skill-manage-row { padding: 14px 6px; gap: 14px; align-items: center; }
+.skills-dialog .skill-manage-row:last-child { border-bottom: 0; }
+.skill-manage-row > svg { color: var(--muted); }
+.skill-manage-row.imported { background: var(--accent-soft); border-radius: 8px; }
+.skills-dialog .skill-info { flex: 1; overflow-wrap: anywhere; }
+.skills-dialog .skill-info b { font-size: 14px; font-weight: 600; }
+.skills-dialog .skill-info span { font-size: 13px; line-height: 1.45; white-space: normal; }
+.skills-dialog .toggle { width: 34px; height: 20px; background: var(--muted); position: relative; }
+.skills-dialog .toggle::after { content: ""; position: absolute; inset: -8px -5px; }
+.skills-dialog .toggle i { width: 16px; height: 16px; }
+.skills-dialog .toggle.on { background: var(--accent); }
+.skills-dialog .toggle.on i { transform: translateX(14px); }
+.skills-dialog footer { border-top: 1px solid var(--line); padding: 14px 20px 18px; overflow: auto; flex-shrink: 0; max-height: 52dvh; }
+.skills-dialog footer p { color: var(--muted); font-size: 13px; margin: 0 0 10px; overflow-wrap: anywhere; }
+.skills-dialog footer [role="alert"] { color: color-mix(in srgb, #e64734 72%, var(--text)); }
+.skills-dialog footer [role="status"] { color: var(--text); font-weight: 600; }
+.skills-dialog footer :is(div,form), .confirm-action footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.skills-dialog .import-skill { width: auto; margin: 0; }
+.skills-dialog label { width: 100%; font-size: 13px; }
+.skills-dialog input { display: block; width: 100%; margin-top: 6px; padding: 8px; background: var(--paper); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.confirm-action { padding: 22px; width: min(410px, 100vw - 24px); }
+.confirm-action h2 { overflow-wrap: anywhere; line-height: 1.45; }
+.confirm-action footer { margin-top: 24px; justify-content: flex-end; }
+@media (prefers-reduced-motion: reduce) {
+  .app-shell *, .skills-dialog * { transition-duration: 0s !important; animation-duration: .01ms !important; }
+}
+
+/* Keep the desktop title, navigation and conversation on a single visual plane. */
+.app-shell { --layout-toolbar-height: 52px; }
+.app-shell .sidebar { padding-top: 8px; }
+.app-shell .sidebar-head { min-height: 38px; height: 38px; margin: 0 4px 10px; }
+.app-shell .brand-lockup span { font: 600 15px/1.4 "Segoe UI", sans-serif; letter-spacing: -.3px; }
+.app-shell .sidebar .new-task-button, .app-shell .sidebar .nav-item {
+  color: var(--text); background: transparent; border: 0; border-radius: 8px; box-shadow: none;
+  min-height: 36px; height: 36px; margin-block: 0 2px; font-weight: 500;
+}
+.app-shell .sidebar .new-task-button:hover, .app-shell .sidebar .nav-item:hover { background: var(--hover); }
+.app-shell .sidebar .new-task-button svg, .app-shell .top-actions .top-action svg { color: currentColor; }
+.app-shell .topbar { height: 52px; min-height: 52px; padding-block: 0; border-bottom-color: transparent; }
+.app-shell .top-actions .top-action { height: 34px; min-height: 34px; border: 0; background: transparent; color: var(--muted); }
+.app-shell .top-actions .top-action:hover { background: var(--hover); color: var(--text); }
+.app-shell .thread-scroll { padding-block: clamp(12px, 3vh, 32px) 32px; min-height: 0; }
+.thread-scroll .thread-request { justify-content: flex-end; padding: 0; border: 0; }
+.thread-scroll .request-copy { flex: 0 1 auto; max-width: min(82%, 640px); display: flex; flex-direction: column; align-items: flex-end; }
+.thread-scroll .request-copy p { font-size: 15px; border-radius: 18px; padding: 9px 16px; background: var(--hover); overflow-wrap: anywhere; }
+.thread-scroll .request-meta { order: 1; margin: 5px 4px 0; }
+.thread-scroll .request-meta b { position: absolute; clip-path: inset(50%); }
+.thread-scroll .request-meta span { font-size: 12px; color: var(--muted); }
+.thread-scroll .agent-card { background: transparent; border: 0; border-radius: 0; box-shadow: none; margin: 20px 0 0; overflow: visible; }
+.thread-scroll .agent-card-head { min-height: 32px; padding: 0; gap: 4px 12px; }
+.thread-scroll .agent-status { display: flex; align-items: center; gap: 10px; }
+.thread-scroll .agent-status span { margin: 0; font-size: 12px; }
+.thread-scroll .agent-output { font-size: 15px; line-height: 1.7; border-top: none; padding: 8px 0 12px; overflow-wrap: anywhere; }
+.thread-scroll .billing-card { border-top: 0; font-size: 12px; }
+.thread-scroll .billing-heading { padding: 5px 0; width: fit-content; gap: 10px; }
+.thread-scroll .billing-heading span:last-child { margin-left: 0; }
+.thread-scroll .billing-card:not([open]) .billing-heading span:last-child { display: none; }
+.app-shell .thread-composer { flex: none; border-top: none; padding: 8px 0 clamp(12px, 2.4vh, 26px); }
+.app-shell .composer-card { border-radius: 22px; box-shadow: 0 2px 9px #12192609; border: 1px solid var(--line-strong); }
+.app-shell .composer-card:focus-within { border-color: var(--muted); box-shadow: 0 2px 12px #1219260d; }
+.app-shell .composer-card .composer-input-wrap { padding: 14px 17px 3px; }
+.app-shell .composer-card textarea { min-height: 44px; max-height: min(25vh, 170px); resize: none; font-size: 15px; line-height: 1.5; }
+.app-shell .composer-card .composer-toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px 9px; }
+.app-shell .composer-left { min-width: 0; flex: 1; display: flex; gap: 4px; align-items: center; }
+.app-shell .composer-right { display: flex; align-items: center; gap: 6px; flex: none; }
+.app-shell .workspace-select { min-width: 0; max-width: min(100%, 220px); flex-shrink: 1; text-overflow: ellipsis; }
+.app-shell .composer-card :is(.attach-button,.voice-button) {
+  display: grid; place-items: center; height: 34px; width: 34px; padding: 0; border: 0;
+  background: transparent; color: var(--text); border-radius: 50%; flex: none;
+}
+.app-shell .composer-card :is(.attach-button,.voice-button):hover { background: var(--hover); }
+.app-shell .composer-card .send-button, .file-first-home .task-entry-run {
+  border-radius: 50%; width: 36px; height: 36px; min-width: 36px; min-height: 36px;
+  display: grid; place-items: center; padding: 0; flex: none; background: var(--text); color: var(--paper);
+}
+.app-shell .composer-card .send-button:disabled { background: var(--hover); color: var(--muted); }
+.app-shell .composer-card .composer-hints { display: none; }
+.composer-card .voice-hint { margin-inline: 16px; color: var(--muted); font-size: 12px; }
+@media (max-height: 550px) {
+  .app-shell .thread-composer { padding: 4px 0 8px; }
+  .app-shell .composer-card .composer-input-wrap { padding: 8px 14px 0; }
+  .app-shell .composer-card textarea { height: 34px; min-height: 34px; }
+  .app-shell .thread-scroll { padding-block: 8px 16px; }
+  .thread-scroll .agent-card { margin-top: 12px; }
+}

@@ -7,7 +7,7 @@
  * action so the boundary between the two is never blurred.
  */
 import { useState } from "react";
-import { FolderOpen, Send, Sparkles } from "lucide-react";
+import { FolderOpen, Send, MessageSquareText } from "lucide-react";
 
 export type TaskEntryLanguage = "zh" | "en";
 
@@ -135,7 +135,7 @@ export function TaskEntry({
             onClick={() => run(chip.prompt)}
             title={chip.prompt}
           >
-            <Sparkles size={12} />
+            <MessageSquareText size={12} />
             {chip.label}
           </button>
         ))}
