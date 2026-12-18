@@ -244,6 +244,8 @@ def main() -> int:
                 page.get_by_test_id("new-native-draft").wait_for(state="visible")
                 home_shortcuts = report_shortcuts(page)
                 check_no_report_shortcut(home_shortcuts, "the Home view")
+                home_entry_action = measure_action(page, '[data-testid="task-entry-home"] .task-entry-run')
+                check_default_action(home_entry_action, "the Home task entry action")
 
                 desktop = measure(page)
                 check_metrics(desktop, narrow=False)
@@ -381,6 +383,7 @@ def main() -> int:
                         "home": home_shortcuts,
                         "thread": thread_shortcuts,
                     },
+                    "home_entry_action": home_entry_action,
                     "home_action": home_action,
                     "thread_action": thread_action,
                     "ai_route": "Send to AI opened the existing composer without submitting a model request",
@@ -395,7 +398,7 @@ def main() -> int:
                         str(chinese_image),
                         str(args.output_dir / "thread-default-composer.png"),
                     ],
-                }, ensure_ascii=False))
+                }))
                 context.close()
                 browser.close()
     finally:
