@@ -119,6 +119,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 page.set_viewport_size({"width": 1440, "height": 1000})
 
                 page.get_by_test_id("new-native-draft").first.click()
+                page.get_by_test_id("new-md").click()
                 markdown_editor_selector = ".writing-editor-codemirror .cm-content[contenteditable]"
                 editor = page.locator(markdown_editor_selector)
                 editor.wait_for(state="visible", timeout=15_000)

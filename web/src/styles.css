@@ -3692,3 +3692,17 @@ kbd {
 .sidebar-apps .nav-row { display: flex; align-items: center; gap: 10px; width: 100%; }
 .sidebar-apps .installed-app :is(img, svg) { flex: none; object-fit: contain; }
 .sidebar-apps .installed-app span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+.format-picker { width: min(390px, 92vw); padding: 0; border: 1px solid var(--line); border-radius: 20px; background: var(--paper); color: var(--text); box-shadow: 0 18px 70px #0002; }
+.format-picker::backdrop { background: #10182844; }
+.format-picker > div { padding: 14px; }
+.format-picker header, .format-option { display: flex; align-items: center; gap: 12px; }
+.format-picker header { justify-content: space-between; padding: 0 4px 8px 12px; }
+.format-picker h2 { font-size: 18px; margin: 0; }
+.format-option { width: 100%; padding: 14px 12px; border: 0; border-radius: 12px; font: inherit; font-size: 14px; background: transparent; color: inherit; text-align: left; }
+.format-option:hover, .format-option:focus-visible { background: var(--hover); }
+.format-option small { margin-left: auto; color: var(--muted); font-family: var(--mono); }
+.format-docx { color: #3677cf; }
+.format-xlsx { color: #208758; }
+.format-pptx { color: #d25c33; }
+.format-md { color: var(--muted); }
