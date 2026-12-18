@@ -12,7 +12,6 @@ import {
   useState,
 } from "react";
 import {
-  BarChart3,
   Maximize2,
   Minimize2,
   ArrowUpRight,
@@ -38,7 +37,7 @@ import {
   SquarePen,
   Moon,
   Paperclip,
-  PanelRightClose,
+  ArrowLeft,
   Plus,
   Search,
   ArrowUp,
@@ -75,7 +74,6 @@ const ReplyRenderer = lazy(() =>
 const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
-import { ReportPanel } from "./reports/ReportPanel";
 import { TaskEntry } from "./reports/TaskEntry";
 import { WorkspaceFileTree } from "./WorkspaceFileTree";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
@@ -364,7 +362,6 @@ function App() {
   const [recentFiles, setRecentFiles] = useState<RecentDocument[]>([]);
   const [openingNativeFile, setOpeningNativeFile] = useState(false);
   const [showAIComposer, setShowAIComposer] = useState(false);
-  const [showReports, setShowReports] = useState(false);
   const [repeatOf, setRepeatOf] = useState("");
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState("");
@@ -1060,11 +1057,6 @@ function App() {
       /* Keep the local settings shell available. */
     }
   };
-  // The local report path is a separate, explicit action: it never runs an agent.
-  const openLocalReport = () => {
-    setSidebarOpen(false);
-    setShowReports(true);
-  };
   // Ordinary requests are handed to the existing AI composer.
   const runTaskEntry = async (request: string) => {
     if (!(await leaveDocument())) return;
@@ -1373,12 +1365,6 @@ function App() {
           onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
         </button>}
-        {current && (
-          <button className="nav-row" data-testid="open-report-thread" onClick={openLocalReport}>
-            <BarChart3 size={16} />
-            {lang === "zh" ? "本地周报" : "Local weekly report"}
-          </button>
-        )}
         {appsAvailable && <div className="sidebar-apps">
             {catalog.map(app => {
               const label = lang === "zh" ? app.name.zh || app.name.en : app.name.en;
@@ -1424,6 +1410,7 @@ function App() {
               className={`thread-row ${selected === task.id ? "active" : ""}`}
               onClick={() => activateTask(task)}
               title={task.prompt}
+              aria-label={taskLabel(task) + " · " + (c[task.status] || task.status)}
             >
               <span className={`task-status ${task.status}`} />
               <span>{taskLabel(task)}</span>
@@ -1554,12 +1541,11 @@ function App() {
             <div className="home-view file-first-home">
               <div className="hero">
                 <h1>{lang === "zh" ? "从一个文件开始" : "Start with a file"}</h1>
-                <p>{lang === "zh" ? "拖入文件即可在本地编辑，无需配置 AI。" : "Drop a file to edit locally. No AI setup needed."}</p>
+                <p>{lang === "zh" ? "输入任务，或拖入文件在本地编辑。" : "Describe a task or drop a file to edit it locally."}</p>
               </div>
               <div className="file-first-actions">
                 <button data-testid="open-native-file" className="primary-button" aria-keyshortcuts="Control+O" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}<kbd aria-hidden="true">Ctrl O</kbd></button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={chooseFormat}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
-                <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
               <div className="home-ai-heading">
                 <Bot size={18} />
@@ -1665,17 +1651,6 @@ function App() {
                       </button>
                     )}
                   </div>
-                  {current.status === "running" ||
-                  current.status === "queued" ? (
-                    <div className="live-line">
-                      <span className="typing-dots">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      {current.status === "queued" ? c.queued : c.running}
-                    </div>
-                  ) : null}
                   {tools.length > 0 && showTools && (
                     <div className="tool-events">
                         <div className="tool-list">
@@ -1705,7 +1680,7 @@ function App() {
                     <div className="change-strip" aria-busy={reviewing === current.id}>
                       <span>
                         <FileText size={14} />
-                        {current.changes.length} {c.changes}
+                        {current.changes.length} {lang === "en" && current.changes.length === 1 ? "change" : c.changes}
                       </span>
                       {current.status === "done" && <p className="review-instructions">
                         {lang === "zh" ? "先点文件名查看改动。批准后才会写入工作文件夹。" : "Open a file below to review it. Changes are saved only when you approve."}
@@ -1794,16 +1769,6 @@ function App() {
           )}
         </section>
       </main>
-      {showReports && (
-        <ReportPanel
-          lang={lang}
-          workspaces={state.workspaces}
-          workspace={workspace}
-          onWorkspace={changeWorkspace}
-          onAddWorkspace={addWorkspace}
-          onClose={() => setShowReports(false)}
-        />
-      )}
       {browsing && (
         <WorkspaceFileTree
           lang={lang}
@@ -1817,11 +1782,15 @@ function App() {
           emptySearchMessage={lang === "zh" ? "没有匹配的文件" : "No matching files"}
           clearSearchLabel={lang === "zh" ? "清除搜索" : "Clear search"}
           uploadLabel={c.importWorkspace}
-          closeLabel={c.close}
           onSearchChange={setWorkspaceSearch}
           onClearSearch={() => setWorkspaceSearch("")}
           onUpload={() => fileInput.current?.click()}
-          onClose={() => setExplorerOpen(false)}
+          onClose={() => {
+            setExplorerOpen(false);
+            requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(
+              wide && pinned ? '[data-testid="open-documents"]' : '[data-testid="menu"]',
+            )?.focus({ preventScroll: true }));
+          }}
           onSelect={(path) => showFile(path)}
         />
       )}
@@ -1830,6 +1799,9 @@ function App() {
           className={`artifact-drawer ${file && !workspaceFile ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
         >
           <div className="drawer-head">
+            <button type="button" className="files-back" onClick={() => { setDrawer(false); setDrawerExpanded(false); }}>
+              <ArrowLeft size={16} aria-hidden="true" />{lang === "zh" ? "返回" : "Back"}
+            </button>
             <div>
               <span className="drawer-kicker">
                 {current ? c.artifactsTitle : c.files}
@@ -1850,16 +1822,6 @@ function App() {
               ) : (
                 <Maximize2 size={16} />
               )}
-            </button>
-            <button
-              className="drawer-collapse"
-              aria-label={c.close}
-              onClick={() => {
-                setDrawer(false);
-                setDrawerExpanded(false);
-              }}
-            >
-              <PanelRightClose size={17} />
             </button>
           </div>
           <div className="drawer-tools">

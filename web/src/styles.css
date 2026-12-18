@@ -3860,3 +3860,25 @@ button:focus-visible, [role="switch"]:focus-visible {
   .app-shell .top-actions .top-action { min-width: 36px; padding-inline: 8px; }
 
 }
+
+.drawer-head .files-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 10px 0 8px;
+  margin-right: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--text);
+  background: var(--paper);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.drawer-head .files-back:hover { background: var(--hover); }
+.drawer-head .files-back:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.drawer-head .files-back + div { flex: 1; min-width: 0; }

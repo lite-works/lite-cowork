@@ -156,12 +156,6 @@
     min-width: 0;
   }
 }
-.file-first-home .file-first-actions > [data-testid="open-report"] {
-  border-color: transparent;
-  color: var(--muted);
-  background: transparent;
-}
-.file-first-home .file-first-actions > [data-testid="open-report"]:hover { background: var(--hover); color: var(--text); }
 .file-first-actions kbd { font-size: 12px; }
 .file-first-home .file-first-recent { max-height: 220px; overflow-y: auto; flex-shrink: 0; }
 .file-first-recent > header { background: var(--paper); position: sticky; top: 0; font-size: 14px; }
