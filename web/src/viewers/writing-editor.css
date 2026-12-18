@@ -41,15 +41,6 @@
   font-weight: 560;
 }
 
-.writing-editor-status {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
-  background: #899b7c;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #899b7c 15%, transparent);
-}
-
 .writing-editor-path {
   overflow: hidden;
   max-width: min(38vw, 360px);
