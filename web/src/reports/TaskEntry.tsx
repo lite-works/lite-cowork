@@ -7,7 +7,8 @@
  * action so the boundary between the two is never blurred.
  */
 import { useState } from "react";
-import { FolderOpen, Send, Sparkles } from "lucide-react";
+import { ArrowUp, FolderOpen, Sparkles } from "lucide-react";
+import "./reports.css";
 
 export type TaskEntryLanguage = "zh" | "en";
 
@@ -122,7 +123,7 @@ export function TaskEntry({
           title={c.run}
           aria-label={c.run}
         >
-          <Send size={15} />
+          <ArrowUp size={23} aria-hidden="true" />
           <span>{c.run}</span>
         </button>
       </div>

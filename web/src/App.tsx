@@ -38,7 +38,7 @@ import {
   PanelRightClose,
   Plus,
   Search,
-  Send,
+  ArrowUp,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -1764,6 +1764,14 @@ function App() {
                   prompt={prompt}
                   setPrompt={handleType}
                   onSubmit={submit}
+                  onStop={!isTerminal(current.status) ? async () => {
+                    try {
+                      await api.cancel(current.id);
+                      await loadState();
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Unable to stop task");
+                    }
+                  } : undefined}
                   busy={busy}
                   state={state}
                   suggestions={suggestions}
@@ -1778,28 +1786,6 @@ function App() {
                   onAddWorkspace={addWorkspace}
                   compact
                 />
-                {!isTerminal(current.status) && (
-                  <div className="thread-actions">
-                    <button
-                      className="stop-button"
-                      onClick={async () => {
-                        try {
-                          await api.cancel(current.id);
-                          await loadState();
-                        } catch (e) {
-                          setError(
-                            e instanceof Error
-                              ? e.message
-                              : "Unable to stop task",
-                          );
-                        }
-                      }}
-                    >
-                      <Square size={13} fill="currentColor" />
-                      {c.stop}
-                    </button>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -2271,6 +2257,7 @@ function Composer({
   prompt,
   setPrompt,
   onSubmit,
+  onStop,
   busy,
   state,
   suggestions,
@@ -2292,6 +2279,7 @@ function Composer({
   prompt: string;
   setPrompt: (s: string) => void;
   onSubmit: () => void;
+  onStop?: () => Promise<void>;
   busy: boolean;
   state: AppState;
   suggestions: "files" | "skills" | null;
@@ -2314,6 +2302,7 @@ function Composer({
         : [];
   const hasWorkspace = !!workspace;
   const composerFileInput = useRef<HTMLInputElement>(null);
+  const [stopping, setStopping] = useState(false);
   return (
     <div className={`composer-card ${compact ? "compact" : ""}`}>
       <div className="composer-input-wrap">
@@ -2323,9 +2312,9 @@ function Composer({
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
-              onSubmit();
+              if (!onStop && !e.repeat) onSubmit();
             }
             if (e.key === "Escape") setSuggestions(null);
           }}
@@ -2400,18 +2389,21 @@ function Composer({
             <Paperclip size={16} />
             {!compact && <span>{c.attach}</span>}
           </button>
-          <button
-            className="send-button"
-            disabled={!prompt.trim() || !workspace || busy}
-            onClick={onSubmit}
-            title={c.run}
-          >
-            {busy ? (
-              <LoaderCircle size={16} className="spin" />
-            ) : (
-              <Send size={16} />
-            )}
-          </button>
+          {onStop ? (
+            <button type="button" className="send-button stop-button" title={c.stop} aria-label={c.stop}
+              disabled={stopping} onClick={async () => {
+                if (stopping) return;
+                setStopping(true);
+                try { await onStop(); } finally { setStopping(false); }
+              }}>
+              <Square size={16} fill="currentColor" aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className="send-button" aria-label={c.run} title={c.run}
+              disabled={!prompt.trim() || !workspace || busy} onClick={onSubmit}>
+              {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
+            </button>
+          )}
         </div>
       </div>
       <div className="composer-hints">
@@ -2424,7 +2416,7 @@ function Composer({
           ) : null}
           {c.command}
         </span>
-        <kbd>Ctrl ↵</kbd>
+        <kbd>Enter ↵</kbd>
       </div>
       <input
         ref={composerFileInput}
