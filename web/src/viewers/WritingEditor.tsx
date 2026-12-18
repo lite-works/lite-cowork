@@ -4,7 +4,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import { syntaxTree } from '@codemirror/language';
 import { Table } from '@lezer/markdown';
 import { Annotation, Compartment, EditorSelection, EditorState, StateField, Text, Transaction } from '@codemirror/state';
-import { Decoration, EditorView, WidgetType, keymap, type DecorationSet } from '@codemirror/view';
+import { Decoration, EditorView, WidgetType, keymap, placeholder, type DecorationSet } from '@codemirror/view';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { Suggest } from './Suggest';
@@ -27,6 +27,7 @@ type Action = 'bold' | 'italic' | 'heading' | 'bullet' | 'numbered' | 'quote' | 
 
 const HISTORY_LIMIT = 100;
 const externalMarkdownChange = Annotation.define<boolean>();
+const hintCompartment = new Compartment();
 const markdownStyleCompartment = new Compartment();
 const markdownLineSeparatorCompartment = new Compartment();
 
@@ -270,8 +271,9 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
   const [sourceMode, setSourceMode] = useState(false);
   const [selectedText, setSelectedText] = useState('');
   const isMarkdown = ['md', 'markdown'].includes(extensionOf(path));
-  const markdownProps = useRef({ value, path, documentId, onChange, sourceMode });
-  markdownProps.current = { value, path, documentId, onChange, sourceMode };
+  const emptyHint = t('Start writing…', '开始写作…');
+  const markdownProps = useRef({ value, path, documentId, onChange, sourceMode, emptyHint });
+  markdownProps.current = { value, path, documentId, onChange, sourceMode, emptyHint };
   const counts = useMemo(() => countsOf(value), [value]);
   const safePreview = useMemo(() => {
     const html = marked.parse(value, { gfm: true, breaks: false }) as string;
@@ -440,6 +442,7 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
     extensions: [
       markdown({ extensions: [Table] }),
       EditorView.lineWrapping,
+      hintCompartment.of(placeholder(markdownProps.current.emptyHint)),
       EditorState.tabSize.of(2),
       markdownHistory(),
       keymap.of([
@@ -516,6 +519,7 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
     const identity = documentKey(props.path, props.documentId);
     const view = new EditorView({ state: createMarkdownEditorState(props.value, props.sourceMode), parent: markdownMount.current });
     markdownView.current = view;
+    if (!props.documentId && !props.value) view.focus();
     markdownIdentity.current = identity;
     return () => {
       view.destroy();
@@ -539,6 +543,10 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
     view.dispatch({ effects: markdownStyleCompartment.reconfigure(sourceMode ? [] : [markdownDecorationField]) });
   }, [isMarkdown, sourceMode]);
 
+  useEffect(() => {
+    markdownView.current?.dispatch({ effects: hintCompartment.reconfigure(placeholder(emptyHint)) });
+  }, [emptyHint]);
+
   const [focused, setFocused] = useState(false);
   useEffect(() => {
     if (!focused) return;
@@ -555,18 +563,6 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
   }, [focused]);
 
   return <section className={focused ? 'writing-editor is-focused' : 'writing-editor'} data-selection={Boolean(selectedText) || preview || sourceMode} aria-label={`${t('Edit', '编辑')} ${path}`}>
-    <div className="writing-editor-topline">
-      <button type="button" className="document-button" aria-pressed={focused}
-        onMouseDown={event => event.preventDefault()} onClick={() => setFocused(value => !value)}>
-        {focused ? t('Exit focus · Esc', '退出专注 · Esc') : t('Focus mode', '专注写作')}
-      </button>
-      <div className="writing-editor-count" aria-live="polite">
-        <span>{counts.words.toLocaleString()} {t('words', '词')}</span>
-        <span className="writing-editor-separator">·</span>
-        <span>{counts.characters.toLocaleString()} {t('characters', '字')}</span>
-      </div>
-    </div>
-
     <div className="writing-editor-toolbar" role="toolbar" aria-label={t('Text formatting tools', '文本格式工具')}>
       <div className="writing-editor-tool-group">
         {actions.map(({ id, label, icon: Icon, shortcut }) => <button
@@ -629,6 +625,18 @@ export function WritingEditor({ value, path, onChange, documentId }: WritingEdit
       replaceRange(value.slice(0, start) + replacement + value.slice(end), start, start + replacement.length);
       setSelectedText(replacement);
     }}/></div>}
+    <div className="writing-editor-status">
+      <button type="button" className="document-button" aria-pressed={focused}
+        onMouseDown={event => event.preventDefault()} onClick={() => setFocused(value => !value)}>
+        {focused ? t('Exit focus · Esc', '退出专注 · Esc') : t('Focus mode', '专注写作')}
+      </button>
+      <div className="writing-editor-count" aria-live="polite">
+        <span>{counts.words.toLocaleString()} {t('words', '词')}</span>
+        <span className="writing-editor-separator">·</span>
+        <span>{counts.characters.toLocaleString()} {t('characters', '字')}</span>
+      </div>
+    </div>
+
     <div className="writing-editor-footer">
       <span>{isMarkdown ? 'Markdown' : extensionOf(path).toUpperCase() || t('Plain text', '纯文本')}</span>
       <span>⌘/Ctrl Z {t('Undo', '撤销')} <span className="writing-editor-separator">·</span> ⌘/Ctrl Shift P {t('Preview', '预览')}</span>

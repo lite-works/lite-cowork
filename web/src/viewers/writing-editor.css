@@ -15,14 +15,14 @@
   box-shadow: 0 8px 28px #2828200a;
 }
 
-.writing-editor-topline {
+.writing-editor-status {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 42px;
+  min-height: 38px;
   gap: 12px;
   padding: 0 17px;
-  border-bottom: 1px solid color-mix(in srgb, var(--writing-line) 70%, transparent);
+  border-top: 1px solid var(--writing-line);
   color: var(--writing-muted);
   font-size: 11px;
 }
@@ -39,15 +39,6 @@
 .writing-editor-title {
   color: var(--writing-ink);
   font-weight: 560;
-}
-
-.writing-editor-status {
-  width: 7px;
-  height: 7px;
-  flex: 0 0 7px;
-  border-radius: 50%;
-  background: #899b7c;
-  box-shadow: 0 0 0 3px color-mix(in srgb, #899b7c 15%, transparent);
 }
 
 .writing-editor-path {
@@ -321,7 +312,7 @@
     border-radius: 10px;
   }
 
-  .writing-editor-topline {
+  .writing-editor-status {
     min-height: 37px;
     padding: 0 11px;
   }
@@ -515,7 +506,8 @@
 .document-editor-content:has(> .writing-editor) {
   display: flex;
   flex-direction: column;
-  flex: 1 0 auto;
+  flex: 1 1 0;
+  min-height: 0;
 }
 .document-editor-content > .writing-editor { flex: 1; border: 0; box-shadow: none; border-radius: 0; }
 .writing-editor .writing-editor-input, .writing-editor .writing-editor-preview {
@@ -537,4 +529,31 @@
   .writing-editor .writing-editor-tool-group { flex-wrap: wrap; }
   .writing-editor .writing-editor-toolbar-divider { display: none; }
   .writing-editor .writing-editor-preview-toggle { margin-left: 0; }
+}
+
+.writing-editor .writing-editor-status .document-button {
+  min-height: 30px;
+  padding: 3px 8px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.writing-editor .writing-editor-status .document-button:hover { background: var(--side); color: var(--text); }
+.writing-editor .writing-editor-workspace { min-height: 96px; flex: 1 1 0; overflow: auto; }
+.writing-editor .writing-editor-toolbar { min-height: 42px; flex: none; padding-block: 5px; }
+.writing-editor .writing-editor-preview-toggle + .writing-editor-preview-toggle { margin-left: 0; }
+.writing-editor .cm-placeholder { color: var(--muted); }
+.writing-editor .writing-editor-codemirror .cm-content {
+  padding: clamp(16px, 3vw, 32px) clamp(20px, 5vw, 64px);
+}
+@container (min-width: 480px) and (max-width: 700px) {
+  .document-editor-toolbar.file-viewer-header:has(~ .document-editor-content .writing-editor) {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .document-editor-toolbar:has(~ .document-editor-content .writing-editor) .document-editor-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .document-editor-toolbar:has(~ .document-editor-content .writing-editor) .icon-button { grid-column: 3; }
 }

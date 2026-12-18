@@ -12,7 +12,7 @@
 .document-button:hover:not(:disabled){background:var(--hover);color:var(--text)}
 .document-button:disabled{opacity:.48;cursor:not-allowed}
 .document-button.document-primary{border-color:var(--accent);background:var(--accent);color:var(--paper)}
-.document-button.document-primary:hover:not(:disabled){filter:brightness(1.08);color:var(--paper)}
+.document-button.document-primary:hover:not(:disabled){background:var(--accent);filter:brightness(.94);color:var(--paper)}
 .document-button.document-muted{background:transparent}
 .document-editor-error{display:flex;align-items:flex-start;gap:6px;margin:8px;padding:9px;border-radius:5px;background:color-mix(in srgb,#a45d55 13%,var(--paper));color:color-mix(in srgb,#a45d55 85%,var(--text));font-size:13px;overflow-wrap:anywhere}
 .document-editor-error svg{flex:none}

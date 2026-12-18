@@ -16,6 +16,9 @@ import {
   ArrowUpRight,
   Brain,
   FilePlus2,
+  FileSpreadsheet,
+  Presentation,
+  FileCode2,
   LayoutGrid,
   Check,
   ChevronDown,
@@ -578,10 +581,27 @@ function App() {
       void loadRecentFiles();
     } catch (e) { setError(e instanceof Error ? e.message : "Could not reopen file"); }
   };
-  const createNativeDraft = () => {
-    if (!leaveDocument()) return;
-    setNativeDocument({ documentId: "", name: lang === "zh" ? "未命名.md" : "Untitled.md", content: standalone.encodeText(""), mimeType: "text/markdown" });
-    setNativeDirty(false);
+  const [creating, setCreating] = useState(false);
+  const [draftError, setDraftError] = useState(false);
+  const chooseFormat = () => {
+    setDraftError(false);
+    setModal("new-document");
+  };
+  const createNativeDraft = async (format: DraftFormat) => {
+    if (creating) return;
+    setCreating(true);
+    setDraftError(false);
+    try {
+      const draft = await blankDocument(format, lang);
+      if (!leaveDocument()) return;
+      setActivePanel("workspace");
+      setNativeDocument(draft);
+      setModal(null);
+    } catch {
+      setDraftError(true);
+    } finally {
+      setCreating(false);
+    }
   };
   const dropLocalFile = async (event: React.DragEvent<HTMLElement>) => {
     event.preventDefault();
@@ -1435,7 +1455,7 @@ function App() {
               className="top-action new-document-trigger"
               title={lang === "zh" ? "新建文档" : "New document"}
               aria-label={lang === "zh" ? "新建文档" : "New document"}
-              onClick={createNativeDraft}
+              onClick={chooseFormat}
             >
               <FilePlus2 size={17} />
               <span>{lang === "zh" ? "新建文档" : "New document"}</span>
@@ -1529,7 +1549,7 @@ function App() {
               </div>
               <div className="file-first-actions">
                 <button data-testid="open-native-file" className="primary-button" aria-keyshortcuts="Control+O" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}<kbd aria-hidden="true">Ctrl O</kbd></button>
-                <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
+                <button data-testid="new-native-draft" className="secondary-button" onClick={chooseFormat}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
                 <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
               {recentFiles.length > 0 && !showAIComposer && (
@@ -1917,6 +1937,28 @@ function App() {
               e.currentTarget.value = "";
             }}
           />
+      {modal === "new-document" && (
+        <dialog className="format-picker" aria-labelledby="format-title"
+          ref={node => { if (node && !node.open) node.showModal(); }}
+          onCancel={e => { e.preventDefault(); if (!creating) setModal(null); }}
+          onClick={e => { if (e.target === e.currentTarget && !creating) setModal(null); }}>
+          <div>
+            <header>
+              <h2 id="format-title">{c.newDocument}</h2>
+              <button className="icon-button" disabled={creating} onClick={() => setModal(null)}
+                aria-label={lang === "zh" ? "关闭" : "Close"}><X size={18}/></button>
+            </header>
+            {formats.map(({ext, icon: Icon, en, zh}) => (
+              <button key={ext} className="format-option" disabled={creating}
+                data-testid={"new-" + ext} onClick={() => void createNativeDraft(ext)}>
+                <Icon size={22} className={"format-" + ext}/>
+                {lang === "zh" ? zh : en}<small>.{ext}</small>
+              </button>
+            ))}
+            {draftError && <p role="alert">{lang === "zh" ? "无法创建文档，请重试。" : "Couldn’t create the document. Please try again."}</p>}
+          </div>
+        </dialog>
+      )}
       {modal === "search" && (
         <div
           className="modal-scrim"
@@ -2035,7 +2077,7 @@ function App() {
               </header>
               {settingsSection === "general" && (
                 <section
-                  className="settings-content-body"
+                  className="settings-content-body settings-general"
                   data-testid="settings-panel-general"
                   aria-labelledby="settings-page-title"
                 >
@@ -2432,3 +2474,33 @@ function ModalShell({
   );
 }
 export default App;
+
+
+const formats = [
+  {ext: "docx", icon: FileText, en: "Word document", zh: "Word 文档"},
+  {ext: "xlsx", icon: FileSpreadsheet, en: "Excel workbook", zh: "Excel 工作簿"},
+  {ext: "pptx", icon: Presentation, en: "PowerPoint presentation", zh: "PowerPoint 演示文稿"},
+  {ext: "md", icon: FileCode2, en: "Markdown", zh: "Markdown 文档"},
+] as const;
+type DraftFormat = typeof formats[number]["ext"];
+
+async function blankDocument(ext: DraftFormat, lang: Lang): Promise<NativeDocument> {
+  const name = (lang === "zh" ? "未命名." : "Untitled.") + ext;
+  if (ext === "md") return { documentId: "", name, content: "", mimeType: "text/markdown" };
+  const mime = {docx: "wordprocessingml.document", xlsx: "spreadsheetml.sheet", pptx: "presentationml.presentation"};
+  const mimeType = "application/vnd.openxmlformats-officedocument." + mime[ext];
+  let bytes: Uint8Array;
+  if (ext === "docx") {
+    bytes = await (await import("./word")).makeWord("blank", lang);
+  } else {
+    const url = ext === "xlsx" ? new URL("./templates/blank.xlsx", import.meta.url)
+      : new URL("./templates/blank.pptx", import.meta.url);
+    const response = await fetch(url);
+    if (!response.ok) throw new Error("Missing template");
+    bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes[0] !== 80 || bytes[1] !== 75) throw new Error("Invalid template");
+  }
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
+  return { documentId: "", name, content: btoa(binary), mimeType };
+}
