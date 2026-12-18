@@ -182,6 +182,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		return a.brainHTTP(w, r)
 	}
 	switch op {
+	case "POST /api/apps/package":
+		var pkg struct{ Path string }
+		if !local || decode(&pkg) != nil || !validPackagePath(pkg.Path) {
+			return errors.New("invalid LiteApp package")
+		}
+		if err := openApps("file:" + pkg.Path); err != nil {
+			return err
+		}
+		ok()
 	case "GET /api/apps/catalog":
 		if !local {
 			return errors.New("local only")

@@ -7,6 +7,7 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 	"net"
+	"strings"
 	"sync"
 	"time"
 )
@@ -33,7 +34,7 @@ func stopApps() {
 	broker.windows = nil
 }
 func armApps(id string) error {
-	if id != "" && appHash(id) == "" {
+	if id != "" && !strings.HasPrefix(id, "file:") && appHash(id) == "" {
 		return errors.New("reinstall this app from its signed package")
 	}
 	broker.Lock()
@@ -95,9 +96,19 @@ func authorize(c net.Conn) {
 			broker.grants = map[string]string{}
 		}
 		broker.instance = r.Instance
-		broker.windows[r.Grant] = broker.next
+		scope := broker.next
+		if strings.HasPrefix(scope, "file:") {
+			scope = "file:"
+		}
+		broker.windows[r.Grant] = scope
 		time.AfterFunc(12*time.Hour, func() { broker.Lock(); delete(broker.windows, r.Grant); broker.Unlock() })
 		enc.Encode("ok:" + broker.next)
+	case "bind":
+		if broker.instance != r.Instance || broker.windows[r.Grant] != "file:" || !appKey.MatchString(r.ID) {
+			return
+		}
+		broker.windows[r.Grant] = r.ID
+		enc.Encode("ok")
 	case "open":
 		scope, ok := broker.windows[r.Grant]
 		if !ok || (scope != "" && scope != r.ID) {
