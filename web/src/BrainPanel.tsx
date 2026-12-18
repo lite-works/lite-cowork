@@ -1,3 +1,4 @@
+import { confirmAction } from "./confirmAction";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -13,7 +14,7 @@ import {
   Plus,
   Search,
   Share2,
-  Sparkles,
+  ListChecks,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -223,7 +224,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
   };
 
   const deleteNote = async (note: BrainNote) => {
-    if (!window.confirm(t(`Move “${note.title}” to deleted notes?`, `将“${note.title}”移至已删除笔记？`))) return;
+    if (!(await confirmAction(t(`Move “${note.title}” to deleted notes?`, `将“${note.title}”移至已删除笔记？`), t("Move to trash", "移至回收站"), t("Cancel", "取消")))) return;
     setSaving(true);
     try {
       const params = new URLSearchParams({
@@ -445,7 +446,7 @@ export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
           )}
 
           <section className="brain-improve-card">
-            <div className="brain-improve-icon"><Sparkles size={16} /></div>
+            <div className="brain-improve-icon"><ListChecks size={16} /></div>
             <div className="brain-improve-copy">
               <b>{t("Improve from task outcomes", "根据任务结果改进")}</b>
               <span>

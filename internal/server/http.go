@@ -451,20 +451,36 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			if e := decode(&req); e != nil {
 				return e
 			}
+			if req.Name == "" && req.Path == "" {
+				// The dialog is modal, so it runs before any store lock is held.
+				picker := a.pickSkill
+				if picker == nil {
+					picker = pickSkillFolder
+				}
+				selected, e := picker()
+				if errors.Is(e, errFolderPickerCancelled) {
+					respond(w, object{"cancelled": true}, nil)
+					return nil
+				}
+				if e != nil {
+					return e
+				}
+				if selected == "" {
+					return errors.New("skill picker returned an empty path")
+				}
+				req.Path = selected
+			}
 			a.files.Lock()
 			defer a.files.Unlock()
 			if req.Name == "" {
-				if req.Path == "" {
-					var e error
-					req.Path, e = pick()
-					if e != nil {
-						return e
-					}
-				}
-				if e := skills.Import(sdir, req.Path); e != nil {
+				name, e := skills.ImportSkill(sdir, req.Path)
+				if e != nil {
 					return e
 				}
-			} else if e := skills.Set(sdir, req.Name, req.Enabled); e != nil {
+				respond(w, object{"ok": true, "name": name}, nil)
+				return nil
+			}
+			if e := skills.Set(sdir, req.Name, req.Enabled); e != nil {
 				return e
 			}
 			ok()

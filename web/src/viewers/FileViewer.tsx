@@ -1,3 +1,4 @@
+import { confirmAction } from "../confirmAction";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertCircle, FileCode2, LoaderCircle } from 'lucide-react';
 import { api } from '../api';
@@ -101,8 +102,8 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   const bytes = payload || new Uint8Array();
   const showBaselineLoading = Boolean(task && !isBinary && baselineState === 'loading');
   const editableKind = ['docx', 'pptx', 'xlsx', 'pdf', 'csv', 'md', 'markdown'].includes(ext) || !isBinary;
-  const close = useCallback(() => {
-    if (dirty && !window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) return;
+  const close = useCallback(async () => {
+    if (dirty && !(await confirmAction(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'), t('Discard changes','放弃修改'), t('Keep editing','继续编辑')))) return;
     setDirty(false);
     onDirtyChange?.(false);
     onClose();
@@ -140,16 +141,21 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   }, [onDirtyChange]);
   useEffect(() => {
     if (!dirty) return;
-    const guardFileNavigation = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest('.workspace-file-leaf, .artifact-drawer .file-row')) return;
-      if (window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) {
-        setDirty(false);
-        onDirtyChange?.(false);
-        return;
-      }
+    let approved: HTMLElement | null = null;
+    const guardFileNavigation = async (event: MouseEvent) => {
+      const target = event.target instanceof Element
+        ? event.target.closest<HTMLElement>('.workspace-file-leaf, .artifact-drawer .file-row') : null;
+      if (!target || approved === target) return;
       event.preventDefault();
       event.stopImmediatePropagation();
+      const discard = await confirmAction(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'),
+        t('Discard changes','放弃修改'), t('Keep editing','继续编辑'));
+      if (!discard || !target.isConnected) return;
+      approved = target;
+      setDirty(false);
+      onDirtyChange?.(false);
+      target.click();
+      approved = null;
     };
     document.addEventListener('click', guardFileNavigation, true);
     return () => document.removeEventListener('click', guardFileNavigation, true);

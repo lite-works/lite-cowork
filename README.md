@@ -14,21 +14,6 @@ Lite Cowork runs on its own. LiteApps are optional. Once installed, each LiteApp
 
 Opening a LiteApp and using its manual controls requires no language model or AI service key. If you want AI to operate a LiteApp, configure an AI service first and grant the necessary tool access. Opening an app does not start an AI task or grant AI access.
 
-## Local weekly reports
-
-The Windows host can review a registered folder without an AI service. For example, create `Weekly-Ledger/2026-12-07.csv`:
-
-```csv
-id,date,type,description,amount,currency
-INV-1001,2026-12-07,charge,Workshop venue,240.00,USD
-REF-1002,2026-12-07,refund,Cancelled booking,35.00,USD
-INV-1003,2026-12-08,charge,Catering,92.50,USD
-```
-
-Register or select `Weekly-Ledger`, choose **Local weekly report**, then **Scan folder**. Review the issue list, file coverage, row references and totals. This sample should total **USD 297.50** if all three rows are read as shown: the $35 refund is subtracted. Choose **Save XLSX** or **Save Word brief**, check the proposed name and verification summary, and confirm. The file goes in `Weekly-Ledger/Lite Reports`; an existing name is never overwritten. **Undo save** can withdraw an unchanged report created by this app, not change the source CSV.
-
-An example for the separate general AI Task Entry (uses your configured AI service; it is not sent to the local report engine): “Compare the December exports, keep each currency separate, explain refunds and cite the source file and row. Do not save changes.” See the [local reports guide](docs/local-reports.md) for supported inputs, limits, privacy, undo and the unrun comparison protocol.
-
 ## Configure an AI service
 
 AI is optional. Edit and save local files without it. When you want help, open **Settings** and configure the service yourself:

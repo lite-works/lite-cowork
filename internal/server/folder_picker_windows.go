@@ -23,17 +23,23 @@ const (
 	fileDialogShow       = 3
 	fileDialogSetOptions = 9
 	fileDialogGetOptions = 10
+	fileDialogSetTitle   = 18
 	fileDialogGetResult  = 20
-	shellItemGetName     = 4
-	unknownRelease       = 2
+	// IShellItem inherits IUnknown, then BindToHandler, GetParent, GetDisplayName.
+	shellItemGetDisplayName = 5
+	unknownRelease          = 2
 )
+
+// skillFolderPickerTitle names the requirement that makes the selection
+// usable as a skill, so the user is not left guessing in the dialog.
+const skillFolderPickerTitle = "Choose a skill folder (it must contain a SKILL.md file)"
 
 type fileOpenDialog struct {
 	vtable *[21]uintptr
 }
 
 type shellItem struct {
-	vtable *[5]uintptr
+	vtable *[shellItemGetDisplayName + 1]uintptr
 }
 
 type folderPickerHRESULTError struct {
@@ -77,7 +83,18 @@ func releaseFolderPickerCOM(vtable []uintptr, object unsafe.Pointer) {
 	}
 }
 
+// pickWorkspace opens the native folder dialog used to share a workspace.
 func pickWorkspace() (string, error) {
+	return pickFolderWithTitle("")
+}
+
+// pickSkillFolder opens the native folder dialog used to import a skill.
+func pickSkillFolder() (string, error) {
+	return pickFolderWithTitle(skillFolderPickerTitle)
+}
+
+// pickFolderWithTitle shows the native folder dialog, optionally titled.
+func pickFolderWithTitle(title string) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -134,6 +151,17 @@ func pickWorkspace() (string, error) {
 	if int32(setOptionsResult) < 0 {
 		return "", folderPickerHRESULTError{operation: "IFileDialog.SetOptions", code: setOptionsResult}
 	}
+	if title != "" {
+		text, titleErr := windows.UTF16PtrFromString(title)
+		if titleErr != nil {
+			return "", titleErr
+		}
+		titleResult := callFolderPickerCOM(dialog.vtable[:], unsafe.Pointer(dialog), fileDialogSetTitle, uintptr(unsafe.Pointer(text)))
+		runtime.KeepAlive(text)
+		if int32(titleResult) < 0 {
+			return "", folderPickerHRESULTError{operation: "IFileDialog.SetTitle", code: titleResult}
+		}
+	}
 
 	owner := workspacePickerOwner()
 	showResult := callFolderPickerCOM(dialog.vtable[:], unsafe.Pointer(dialog), fileDialogShow, owner)
@@ -155,7 +183,7 @@ func pickWorkspace() (string, error) {
 	}
 
 	var displayName *uint16
-	nameResult := callFolderPickerCOM(item.vtable[:], unsafe.Pointer(item), shellItemGetName, sigdnFileSystemPath, uintptr(unsafe.Pointer(&displayName)))
+	nameResult := callFolderPickerCOM(item.vtable[:], unsafe.Pointer(item), shellItemGetDisplayName, sigdnFileSystemPath, uintptr(unsafe.Pointer(&displayName)))
 	runtime.KeepAlive(&displayName)
 	if displayName != nil {
 		defer ole32.NewProc("CoTaskMemFree").Call(uintptr(unsafe.Pointer(displayName)))

@@ -1,3 +1,4 @@
+import { confirmAction } from "../confirmAction";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, Check, FileText, LoaderCircle, Save, Undo2, X } from 'lucide-react';
 import { api } from '../api';
@@ -176,8 +177,8 @@ export function DocumentEditor({
     setEditing(true);
   };
 
-  const onDiscard = () => {
-    if (dirty && !window.confirm(t('Discard unsaved changes?', '放弃尚未保存的修改吗？'))) return;
+  const onDiscard = async () => {
+    if (dirty && !(await confirmAction(t('Discard unsaved changes?', '放弃尚未保存的修改吗？'), t('Discard changes','放弃修改'), t('Keep editing','继续编辑')))) return;
     setValue(baseValue);
     setOfficePending(false);
     setError('');
@@ -187,7 +188,7 @@ export function DocumentEditor({
   const saveInPlace = useCallback(async () => {
     if (readOnly || !editing || !dirty || saving || !accessReady) return;
     if (accessMode === 'ask' && !confirmedOverwrite) {
-      if (!window.confirm(t(`Overwrite the original file “${path}”?`, `确定覆盖原文件“${path}”吗？`))) return;
+      if (!(await confirmAction(t(`Overwrite the original file “${path}”?`, `确定覆盖原文件“${path}”吗？`), t("Overwrite", "覆盖"), t("Cancel", "取消")))) return;
       setConfirmedOverwrite(true);
     }
     setSaving(true);

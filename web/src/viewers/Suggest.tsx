@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { PenLine } from 'lucide-react';
 import { useEditorText } from './language';
 import './suggest.css';
 
@@ -112,7 +112,7 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
     if (open && event.key === 'Escape') { event.stopPropagation(); close(); }
   }}>
     {!open ? <button data-testid="suggest-open" type="button" onClick={() => setOpen(true)}>
-      <Sparkles size={14}/>{explain ? t('Explain formula', '解释公式') : t('Suggest an edit', 'AI 修改建议')}
+      <PenLine size={14}/>{explain ? t('Explain formula', '解释公式') : t('Suggest an edit', 'AI 修改建议')}
     </button> : <>
       {proposal !== null && <div className="selection-request">
         <strong>{t('Your request', '你的要求')}</strong> {instruction.trim()}

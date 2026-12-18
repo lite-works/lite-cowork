@@ -164,8 +164,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, enabled }),
     }),
-  importSkill: (path: string) =>
-    request<Skill>("/api/skills", {
+  importSkill: (path = "") =>
+    request<{ name: string } | { cancelled: true }>("/api/skills", {
       method: "POST",
       body: JSON.stringify({ path }),
     }),

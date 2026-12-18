@@ -7,7 +7,7 @@
  * action so the boundary between the two is never blurred.
  */
 import { useState } from "react";
-import { ArrowUp, FolderOpen, Sparkles } from "lucide-react";
+import { ArrowUp, FolderOpen, MessageSquareText } from "lucide-react";
 import "./reports.css";
 
 export type TaskEntryLanguage = "zh" | "en";
@@ -136,7 +136,7 @@ export function TaskEntry({
             onClick={() => run(chip.prompt)}
             title={chip.prompt}
           >
-            <Sparkles size={12} />
+            <MessageSquareText size={12} />
             {chip.label}
           </button>
         ))}

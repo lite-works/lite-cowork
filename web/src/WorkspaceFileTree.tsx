@@ -4,7 +4,7 @@ import {
   ChevronRight,
   FileText,
   Folder,
-  PanelRightClose,
+  ArrowLeft,
   Plus,
   Search,
   X,
@@ -30,7 +30,6 @@ type WorkspaceFileTreeProps = {
   emptySearchMessage: string;
   clearSearchLabel: string;
   uploadLabel: string;
-  closeLabel: string;
   onSearchChange: (value: string) => void;
   onClearSearch: () => void;
   onUpload: () => void;
@@ -88,7 +87,6 @@ export function WorkspaceFileTree({
   emptySearchMessage,
   clearSearchLabel,
   uploadLabel,
-  closeLabel,
   onSearchChange,
   onClearSearch,
   onUpload,
@@ -172,20 +170,20 @@ export function WorkspaceFileTree({
   };
 
   return (
-    <aside className="workspace-explorer">
+    <aside className="workspace-explorer" onKeyDown={event => {
+      if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      if (searchQuery) onClearSearch();
+      else onClose();
+    }}>
       <div className="drawer-head">
+        <button type="button" className="files-back" onClick={onClose}>
+          <ArrowLeft size={16} aria-hidden="true" />{lang === "zh" ? "返回" : "Back"}
+        </button>
         <div>
           <span className="drawer-kicker">{title.toUpperCase()}</span>
           <b>{workspaceName}</b>
         </div>
-        <button
-          type="button"
-          className="drawer-collapse"
-          aria-label={closeLabel}
-          onClick={onClose}
-        >
-          <PanelRightClose size={17} />
-        </button>
       </div>
       <div className="drawer-tools">
         <label className="drawer-search">
