@@ -2051,11 +2051,7 @@ kbd {
   border-radius: 12px;
   box-shadow: var(--shadow);
 }
-.auth-card > .brand-mark {
-  width: 35px;
-  height: 35px;
-  font-size: 27px;
-  border-radius: 10px;
+.auth-card > .lucide {
   margin-bottom: 17px;
 }
 .auth-card h1 {
@@ -3882,3 +3878,11 @@ button:focus-visible, [role="switch"]:focus-visible {
 .drawer-head .files-back:hover { background: var(--hover); }
 .drawer-head .files-back:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .drawer-head .files-back + div { flex: 1; min-width: 0; }
+
+.auth-screen { overflow: auto; align-items: safe center; padding-block: 16px; }
+.auth-screen .auth-card { width: min(404px, calc(100vw - 32px)); border-radius: 18px; }
+.auth-card .auth-label input { height: 42px; font-size: 15px; border-radius: 9px; }
+.auth-card .auth-label input:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+.auth-card .primary-button { min-height: 42px; background: var(--text); color: var(--bg); }
+.auth-card #key-recovery { margin: 16px 0 0; font-size: 13px; }
+.auth-card [role="alert"] { margin: 10px 0 0; color: var(--text); }

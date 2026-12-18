@@ -14,6 +14,12 @@ Lite Cowork runs on its own. LiteApps are optional. Once installed, each LiteApp
 
 Opening a LiteApp and using its manual controls requires no language model or AI service key. If you want AI to operate a LiteApp, configure an AI service first and grant the necessary tool access. Opening an app does not start an AI task or grant AI access.
 
+## Connect on this computer
+
+Open the Lite Cowork desktop app to connect automatically. If a local window asks for an API key, enter the current OpenRouter, OpenAI, or Anthropic key already configured for that workspace. The app compares it locally. Anyone on this computer with that key can use it to start a workspace session. Keep it private.
+
+If you have no key or want to configure a new one, reopen the desktop app and go to **Settings → AI services**. A new provider key cannot unlock a workspace until you configure it there.
+
 ## Configure an AI service
 
 AI is optional. Edit and save local files without it. When you want help, open **Settings** and configure the service yourself:

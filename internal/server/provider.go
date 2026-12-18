@@ -67,6 +67,14 @@ func (a *App) saveSettings(req settingsRequest) error {
 	return a.provider.Save(normalized)
 }
 
+// MatchesWorkspaceCredential reports whether the candidate is the credential
+// this workspace has saved on disk right now. It is the read-only check the
+// local browser session uses to sign in with the saved AI service key. The
+// credential is never returned, logged or sent to a client.
+func (a *App) MatchesWorkspaceCredential(candidate string) bool {
+	return a.provider.MatchesSavedCredential(candidate)
+}
+
 // providerProtocol reports the wire protocol of a request. The standard native
 // OpenRouter destination picks the protocol from the engine, every other
 // destination always uses its configured protocol.
