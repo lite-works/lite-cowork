@@ -33,10 +33,13 @@ func appsLauncher() string {
 	return launcher
 }
 
-func openApps() error {
+func openApps(id string) error {
 	exe := appsLauncher()
 	if exe == "" {
 		return errors.New("Lite Cowork Apps is unavailable")
+	}
+	if err := armApps(id); err != nil {
+		return err
 	}
 	cmd := exec.Command(exe)
 	cmd.Dir = filepath.Dir(exe)

@@ -47,7 +47,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 export const api = {
-  openApps: () => request<{ ok: boolean }>("/api/apps/open", { method: "POST" }),
+  installedApps: () => request<{apps: {icon?: string; id: string; name: {en: string; zh?: string}; version: string}[]}>("/api/apps/catalog"),
+  openApps: (appId?: string) => request<{ ok: boolean }>("/api/apps/open", {
+    method: "POST", body: appId ? JSON.stringify({ appId }) : undefined,
+  }),
   state: (diagnostics = false) => request<AppState>(diagnostics ? "/api/state?diagnostics=1" : "/api/state"),
   access: () => request<{ mode: "ask" | "auto" | "full" }>("/api/access"),
   setAccess: (mode: "ask" | "auto" | "full") =>

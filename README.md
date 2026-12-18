@@ -8,6 +8,12 @@ A small Windows desktop for opening and editing local files. Open a file directl
 
 The intended repeat flow keeps the current file context visible, rereads fresh input, and shows the proposed result for review before saving. Verify that behavior with changed input before relying on it. AI is optional; file open, new, editing, and Save As work without it. Settings stay out of the main editing flow and expose only choices needed when a feature is used.
 
+## Use LiteApps
+
+Lite Cowork runs on its own. LiteApps are optional. Once installed, each LiteApp appears in the left sidebar with its own name and icon. Select it to open it, or choose **Manage apps** to open the library. Xiao E Commerce is one such LiteApp.
+
+Opening a LiteApp and using its manual controls requires no language model or AI service key. If you want AI to operate a LiteApp, configure an AI service first and grant the necessary tool access. Opening an app does not start an AI task or grant AI access.
+
 ## Local weekly reports
 
 The Windows host can review a registered folder without an AI service. For example, create `Weekly-Ledger/2026-12-07.csv`:
