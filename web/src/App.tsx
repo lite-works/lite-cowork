@@ -41,7 +41,7 @@ import {
   PanelRightClose,
   Plus,
   Search,
-  Send,
+  ArrowUp,
   Settings2,
   ShieldCheck,
   Blocks,
@@ -478,6 +478,8 @@ function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const previousWorkspace = useRef("");
   const workspaceFilesGeneration = useRef(0);
+  const lastThread = useRef(selected);
+  const followThread = useRef(true);
   const endRef = useRef<HTMLDivElement>(null);
   const workspaceFilesRequest = useRef<Record<string, number>>({});
   const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
@@ -765,7 +767,12 @@ function App() {
     return () => source.close();
   }, [selected, current?.id, loadState]);
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    const pane = endRef.current?.closest(".thread-scroll");
+    if (pane && (lastThread.current !== selected || followThread.current)) {
+      pane.scrollTop = pane.scrollHeight;
+      followThread.current = true;
+    }
+    lastThread.current = selected;
   }, [currentEvents.length, selected]);
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -1451,7 +1458,7 @@ function App() {
             )}
           </div>
           <div className="top-actions">
-            {(nativeDocument || current || activePanel === "brain") && <><button className="top-action" aria-label={lang === "zh" ? "打开文件" : "Open file"} disabled={openingNativeFile} onClick={() => void openNativeFile()}>
+            {(nativeDocument || current || activePanel === "brain") && <><button className="top-action" title={lang === "zh" ? "打开文件" : "Open file"} aria-label={lang === "zh" ? "打开文件" : "Open file"} disabled={openingNativeFile} onClick={() => void openNativeFile()}>
               <FolderOpen size={17} /><span>{lang === "zh" ? "打开文件" : "Open file"}</span>
             </button>
             <button
@@ -1554,13 +1561,6 @@ function App() {
                 <button data-testid="new-native-draft" className="secondary-button" onClick={chooseFormat}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
                 <button data-testid="open-report" className="secondary-button" onClick={openLocalReport}><BarChart3 size={17}/>{lang === "zh" ? "本地周报" : "Local weekly report"}</button>
               </div>
-              {recentFiles.length > 0 && !showAIComposer && (
-                <div className="file-first-recent" data-testid="recent-files">
-                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
-                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
-                </div>
-              )}
-
               <div className="home-ai-heading">
                 <Bot size={18} />
                 {lang === "zh" ? "让 AI 处理文件" : "Ask AI to work on files"}
@@ -1585,6 +1585,13 @@ function App() {
                   runTestId="show-ai-task"
                 />
               )}
+              {recentFiles.length > 0 && !showAIComposer && (
+                <div className="file-first-recent" data-testid="recent-files">
+                  <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
+                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
+                </div>
+              )}
+
               {latestTask && !showAIComposer && !prompt && (
                 <button className="continue-task" data-testid="continue-task" onClick={() => activateTask(latestTask)}>
                   <History size={16}/>
@@ -1600,7 +1607,9 @@ function App() {
             </div>
           ) : (
             <div className="thread-view">
-              <div className="thread-scroll">
+              <div className="thread-scroll" onScroll={({currentTarget: pane}) => {
+                followThread.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 48;
+              }}>
                 <div className="thread-request">
                   <div className="request-copy">
                     <div className="request-meta">
@@ -1758,6 +1767,14 @@ function App() {
                   prompt={prompt}
                   setPrompt={handleType}
                   onSubmit={submit}
+                  onStop={!isTerminal(current.status) ? async () => {
+                    try {
+                      await api.cancel(current.id);
+                      await loadState();
+                    } catch (e) {
+                      setError(e instanceof Error ? e.message : "Unable to stop task");
+                    }
+                  } : undefined}
                   busy={busy}
                   state={state}
                   suggestions={suggestions}
@@ -1772,28 +1789,6 @@ function App() {
                   onAddWorkspace={addWorkspace}
                   compact
                 />
-                {!isTerminal(current.status) && (
-                  <div className="thread-actions">
-                    <button
-                      className="stop-button"
-                      onClick={async () => {
-                        try {
-                          await api.cancel(current.id);
-                          await loadState();
-                        } catch (e) {
-                          setError(
-                            e instanceof Error
-                              ? e.message
-                              : "Unable to stop task",
-                          );
-                        }
-                      }}
-                    >
-                      <Square size={13} fill="currentColor" />
-                      {c.stop}
-                    </button>
-                  </div>
-                )}
               </div>
             </div>
           )}
@@ -2203,6 +2198,7 @@ function Composer({
   prompt,
   setPrompt,
   onSubmit,
+  onStop,
   busy,
   state,
   suggestions,
@@ -2224,6 +2220,7 @@ function Composer({
   prompt: string;
   setPrompt: (s: string) => void;
   onSubmit: () => void;
+  onStop?: () => Promise<void>;
   busy: boolean;
   state: AppState;
   suggestions: "files" | "skills" | null;
@@ -2246,6 +2243,7 @@ function Composer({
         : [];
   const hasWorkspace = !!workspace;
   const composerFileInput = useRef<HTMLInputElement>(null);
+  const [stopping, setStopping] = useState(false);
   const [voiceHint, setVoiceHint] = useState(false);
   const zh = c.skills === "技能";
   const voiceLabel = zh ? "Windows 语音输入" : "Windows voice typing";
@@ -2255,7 +2253,7 @@ function Composer({
     return () => window.clearTimeout(timer);
   }, [voiceHint]);
   return (
-    <div className={`composer-card ${compact ? "compact" : ""}`}>
+    <div data-voice-composer="main" className={`composer-card ${compact ? "compact" : ""}`}>
       <div className="composer-input-wrap" title={c.command}>
         <textarea
           ref={input}
@@ -2267,7 +2265,7 @@ function Composer({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
-              onSubmit();
+              if (!onStop && !e.repeat) onSubmit();
             }
             if (e.key === "Escape") setSuggestions(null);
           }}
@@ -2352,18 +2350,21 @@ function Composer({
             onClick={() => { input.current?.focus({preventScroll: true}); setVoiceHint(true); }}>
             <Mic size={18}/>
           </button>
-          <button
-            className="send-button"
-            disabled={!prompt.trim() || !workspace || busy}
-            onClick={onSubmit}
-            aria-label={c.run} title={c.run}
-          >
-            {busy ? (
-              <LoaderCircle size={16} className="spin" />
-            ) : (
-              <Send size={18} />
-            )}
-          </button>
+          {onStop ? (
+            <button type="button" className="send-button stop-button" title={c.stop} aria-label={c.stop}
+              disabled={stopping} onClick={async () => {
+                if (stopping) return;
+                setStopping(true);
+                try { await onStop(); } finally { setStopping(false); }
+              }}>
+              <Square size={16} fill="currentColor" aria-hidden="true" />
+            </button>
+          ) : (
+            <button type="button" className="send-button" aria-label={c.run} title={c.run}
+              disabled={!prompt.trim() || !workspace || busy} onClick={onSubmit}>
+              {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
+            </button>
+          )}
         </div>
       </div>
       <div className="composer-hints">

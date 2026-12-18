@@ -72,7 +72,7 @@ export function Skills({ skills, refresh, close }: {
     }
   }
 
-  return <dialog ref={dialog} className="skills-dialog" aria-labelledby="skills-title"
+  return <dialog ref={dialog} className="modal-card skills-dialog" aria-labelledby="skills-title"
     onCancel={e => { e.preventDefault(); if (!busy) paste ? resetPath() : close(); }}
     onClick={e => { if (e.target === e.currentTarget && !busy) close(); }}>
     <section>
