@@ -19,6 +19,9 @@ $reportFile = Join-Path $runDir 'report.json'
 $browseReportFile = Join-Path $runDir 'browse-report.json'
 $fixtureProcess = $null
 $priorDataDir = $env:LILE_BROWSER_DATA_DIR
+$priorVoiceDryRun = $env:LILE_BROWSER_VOICE_DRYRUN
+$priorVoiceDryRunFile = $env:LILE_BROWSER_VOICE_DRYRUN_FILE
+$voiceDryRunFile = Join-Path $runDir 'voice-dryrun.log'
 
 function Quote-Argument([string] $Value) {
     return '"' + $Value.Replace('"', '\"') + '"'
@@ -38,6 +41,10 @@ try {
     $externalUrl = "http://127.0.0.1:$($ports.external)/external"
     $nextUrl = "http://127.0.0.1:$($ports.external)/next"
     $env:LILE_BROWSER_DATA_DIR = Join-Path $runDir 'profiles'
+    # The host records a voice intent instead of sending keys, so the smoke check can
+    # prove that no request without a trusted click ever reaches the key sender.
+    $env:LILE_BROWSER_VOICE_DRYRUN = '1'
+    $env:LILE_BROWSER_VOICE_DRYRUN_FILE = $voiceDryRunFile
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $browser
@@ -87,6 +94,16 @@ try {
     if (@($requests | Where-Object { $_.role -eq 'external' -and $_.path -eq '/next' }).Count -lt 2) {
         throw 'Back/forward or reload did not revisit the controlled external page.'
     }
+    $voiceRequests = @($requests | Where-Object { $_.path -like '*__lile/voice-type*' })
+    if ($voiceRequests.Count -gt 0) {
+        throw "The voice request reached the app server instead of the host: $($voiceRequests | ConvertTo-Json -Compress)."
+    }
+    if (Test-Path -LiteralPath $voiceDryRunFile) {
+        $voiceIntents = @(Get-Content -LiteralPath $voiceDryRunFile | Where-Object { $_ -match 'voice-intent' })
+        if ($voiceIntents.Count -gt 0) {
+            throw "A voice shortcut was submitted without a trusted mic click: $($voiceIntents -join '; ')"
+        }
+    }
     Write-Output "PASS: $($report.checks -join ', '); $($browseReport.checks -join ', '); separate profiles, app-origin boundary, scheme guard, and external request log verified."
 }
 finally {
@@ -95,6 +112,10 @@ finally {
     }
     if ($null -ne $priorDataDir) { $env:LILE_BROWSER_DATA_DIR = $priorDataDir }
     else { Remove-Item Env:LILE_BROWSER_DATA_DIR -ErrorAction SilentlyContinue }
+    if ($null -ne $priorVoiceDryRun) { $env:LILE_BROWSER_VOICE_DRYRUN = $priorVoiceDryRun }
+    else { Remove-Item Env:LILE_BROWSER_VOICE_DRYRUN -ErrorAction SilentlyContinue }
+    if ($null -ne $priorVoiceDryRunFile) { $env:LILE_BROWSER_VOICE_DRYRUN_FILE = $priorVoiceDryRunFile }
+    else { Remove-Item Env:LILE_BROWSER_VOICE_DRYRUN_FILE -ErrorAction SilentlyContinue }
     $resolvedTemp = [IO.Path]::GetFullPath($runDir)
     $resolvedScratch = [IO.Path]::GetFullPath($scratch).TrimEnd('\') + '\'
     if (-not $resolvedTemp.StartsWith($resolvedScratch, [StringComparison]::OrdinalIgnoreCase)) {
