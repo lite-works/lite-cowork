@@ -3064,8 +3064,9 @@ kbd {
 .start-recents > span { color: var(--muted); font-size: 11px; }
 .start-recents button { max-width: 100%; min-height: 33px; padding: 0 9px; border-radius: 8px; }
 .home-safety-note { justify-content: center; width: min(760px, 100%); margin: 11px auto 0; display: flex; align-items: center; gap: 7px; color: var(--soft); font-size: 11px; }
-.composer-hints { display: none; }
-.composer-card:focus-within .composer-hints { display: flex; }
+/* Keep Send and Stop under the pointer as focus enters the composer. */
+.composer-hints { display: flex; visibility: hidden; }
+.composer-card:focus-within .composer-hints { visibility: visible; }
 .home-safety-note svg { flex: none; color: var(--accent); }
 .settings-tools { display: grid; gap: 9px; }
 .settings-tools .settings-label { grid-column: 1 / -1; }
