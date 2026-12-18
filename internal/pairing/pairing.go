@@ -207,6 +207,10 @@ func (m *Manager) handleAPI(w http.ResponseWriter, r *http.Request, next http.Ha
 		next.ServeHTTP(w, r)
 		return
 	}
+	if r.URL.Path == "/api/apps/package" {
+		http.Error(w, "CLI required", http.StatusForbidden)
+		return
+	}
 	if !m.checkBrowserOrigin(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
