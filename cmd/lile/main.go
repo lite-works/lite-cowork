@@ -377,6 +377,9 @@ func command() error {
 		if err != nil {
 			return err
 		}
+		// The saved AI service key of this workspace may open the browser
+		// session. The check reads the current settings on every attempt.
+		auth.UseWorkspaceCredential(app.MatchesWorkspaceCredential)
 		wrapped := auth.Wrap(app.Handler(static))
 		local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !pairing.IsLocal(r) || r.Host != address {
