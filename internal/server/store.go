@@ -60,6 +60,7 @@ type App struct {
 	db              *sql.DB
 	dir             string
 	pickWorkspace   func() (string, error)
+	pickSkill       func() (string, error)
 	mu              sync.Mutex
 	files           sync.Mutex
 	running         map[string]context.CancelFunc
@@ -85,7 +86,7 @@ func Open(dir string, stop func()) (*App, error) {
 		db.Close()
 		return nil, err
 	}
-	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pickWorkspace}
+	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pickWorkspace, pickSkill: pickSkillFolder}
 	if err := a.ensureDefaultWorkspace(); err != nil {
 		db.Close()
 		return nil, err

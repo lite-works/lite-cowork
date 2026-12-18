@@ -23,10 +23,15 @@ const (
 	fileDialogShow       = 3
 	fileDialogSetOptions = 9
 	fileDialogGetOptions = 10
+	fileDialogSetTitle   = 18
 	fileDialogGetResult  = 20
 	shellItemGetName     = 4
 	unknownRelease       = 2
 )
+
+// skillFolderPickerTitle names the requirement that makes the selection
+// usable as a skill, so the user is not left guessing in the dialog.
+const skillFolderPickerTitle = "Choose a skill folder (it must contain a SKILL.md file)"
 
 type fileOpenDialog struct {
 	vtable *[21]uintptr
@@ -77,7 +82,18 @@ func releaseFolderPickerCOM(vtable []uintptr, object unsafe.Pointer) {
 	}
 }
 
+// pickWorkspace opens the native folder dialog used to share a workspace.
 func pickWorkspace() (string, error) {
+	return pickFolderWithTitle("")
+}
+
+// pickSkillFolder opens the native folder dialog used to import a skill.
+func pickSkillFolder() (string, error) {
+	return pickFolderWithTitle(skillFolderPickerTitle)
+}
+
+// pickFolderWithTitle shows the native folder dialog, optionally titled.
+func pickFolderWithTitle(title string) (string, error) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
@@ -133,6 +149,17 @@ func pickWorkspace() (string, error) {
 	setOptionsResult := callFolderPickerCOM(dialog.vtable[:], unsafe.Pointer(dialog), fileDialogSetOptions, uintptr(options))
 	if int32(setOptionsResult) < 0 {
 		return "", folderPickerHRESULTError{operation: "IFileDialog.SetOptions", code: setOptionsResult}
+	}
+	if title != "" {
+		text, titleErr := windows.UTF16PtrFromString(title)
+		if titleErr != nil {
+			return "", titleErr
+		}
+		titleResult := callFolderPickerCOM(dialog.vtable[:], unsafe.Pointer(dialog), fileDialogSetTitle, uintptr(unsafe.Pointer(text)))
+		runtime.KeepAlive(text)
+		if int32(titleResult) < 0 {
+			return "", folderPickerHRESULTError{operation: "IFileDialog.SetTitle", code: titleResult}
+		}
 	}
 
 	owner := workspacePickerOwner()
