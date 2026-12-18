@@ -12,6 +12,7 @@
 #endif
 
 [Setup]
+ChangesAssociations=yes
 AppId={{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}
 AppName=Lite Cowork
 AppVersion={#AppVersion}
@@ -41,6 +42,13 @@ Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion 
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\.lileapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: createvalueifdoesntexist uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.liteapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.lileapp\OpenWithProgids"; ValueType: none; ValueName: "LiteCowork.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package"; ValueType: string; ValueData: "Lite Cowork App"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package\shell\open\command"; ValueType: string; ValueData: """{app}\lile-launcher.exe"" --liteapp ""%1"""
 
 [Icons]
 Name: "{group}\Lite Cowork"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"

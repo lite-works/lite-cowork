@@ -33,10 +33,21 @@ func appsLauncher() string {
 	return launcher
 }
 
-func openApps() error {
+func validPackagePath(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	if !filepath.IsAbs(name) || strings.HasPrefix(name, `\\`) || (ext != ".liteapp" && ext != ".lileapp") {
+		return false
+	}
+	st, e := os.Lstat(name)
+	return e == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= 96<<20
+}
+func openApps(id string) error {
 	exe := appsLauncher()
 	if exe == "" {
 		return errors.New("Lite Cowork Apps is unavailable")
+	}
+	if err := armApps(id); err != nil {
+		return err
 	}
 	cmd := exec.Command(exe)
 	cmd.Dir = filepath.Dir(exe)

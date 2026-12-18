@@ -182,11 +182,36 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		return a.brainHTTP(w, r)
 	}
 	switch op {
+	case "POST /api/apps/package":
+		var pkg struct{ Path string }
+		if !local || decode(&pkg) != nil || !validPackagePath(pkg.Path) {
+			return errors.New("invalid LiteApp package")
+		}
+		if err := openApps("file:" + pkg.Path); err != nil {
+			return err
+		}
+		ok()
+	case "GET /api/apps/catalog":
+		if !local {
+			return errors.New("local only")
+		}
+		respond(w, object{"apps": appCatalog()}, nil)
 	case "POST /api/apps/open":
 		if !local {
 			return errors.New("open applications on the Windows host only")
 		}
-		if err := openApps(); err != nil {
+		var launch struct {
+			AppID string `json:"appId"`
+		}
+		if r.ContentLength != 0 {
+			if err := decode(&launch); err != nil {
+				return err
+			}
+		}
+		if launch.AppID != "" && !appKey.MatchString(launch.AppID) {
+			return errors.New("invalid app ID")
+		}
+		if err := openApps(launch.AppID); err != nil {
 			return err
 		}
 		ok()

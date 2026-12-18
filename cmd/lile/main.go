@@ -300,6 +300,7 @@ func command() error {
 		defaultPort = n
 	}
 	port := flags.Int("port", defaultPort, "local host port")
+	packageFile := flags.String("liteapp", "", "signed application package")
 	launch := flags.Bool("open", false, "open the desktop window")
 	folder := flags.String("workspace", ".", "workspace folder")
 	engine := flags.String("engine", "claude", "claude or codex")
@@ -346,6 +347,9 @@ func command() error {
 		if command == "serve" {
 			if err := c.call("state", nil, nil); err != nil {
 				return err
+			}
+			if *packageFile != "" {
+				return c.call("apps/package", map[string]string{"path": *packageFile}, nil)
 			}
 			if *launch {
 				return openWindow(c)
@@ -399,7 +403,11 @@ func command() error {
 			}
 		}()
 		if command == "serve" {
-			if *launch {
+			if *packageFile != "" {
+				if err := c.call("apps/package", map[string]string{"path": *packageFile}, nil); err != nil {
+					return err
+				}
+			} else if *launch {
 				if err := openWindow(c); err != nil {
 					return err
 				}

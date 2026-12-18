@@ -412,6 +412,45 @@ function App() {
   const [skill, setSkill] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [openingApps, setOpeningApps] = useState(false);
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.installedApps>>["apps"]>([]);
+  const appsAvailable = !!state?.appsAvailable;
+  useEffect(() => {
+    if (!appsAvailable) {
+      setCatalog([]);
+      return;
+    }
+    let revision = 0;
+    const refreshCatalog = async () => {
+      const request = ++revision;
+      try {
+        const {apps} = await api.installedApps();
+        if (revision === request) setCatalog(apps || []);
+      } catch {
+        // Older companions still support opening the library.
+        if (revision === request) setCatalog([]);
+      }
+    };
+    void refreshCatalog();
+    window.addEventListener("focus", refreshCatalog);
+    return () => {
+      revision++;
+      window.removeEventListener("focus", refreshCatalog);
+    };
+  }, [appsAvailable, sidebarOpen, docked]);
+  const openApps = async (id?: string) => {
+    if (openingApps) return;
+    setOpeningApps(true);
+    try {
+      await api.openApps(id);
+      setSidebarOpen(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open apps");
+    } finally {
+      setOpeningApps(false);
+    }
+  };
+
   const [workspaceError, setWorkspaceError] = useState("");
   const [restoringDefaultWorkspace, setRestoringDefaultWorkspace] = useState(false);
   const [events, setEvents] = useState<Record<string, EventItem[]>>({});
@@ -1300,6 +1339,19 @@ function App() {
           const added = await addWorkspace();
           if (added) { setSidebarOpen(false); setDrawer(false); setActivePanel("workspace"); setExplorerOpen(true); }
         }}><Plus size={16}/>{c.addFolder}</button>
+        {appsAvailable && <div style={{overflowY:"auto",maxHeight:"35vh"}}>
+            {catalog.map(app => {
+              const label = lang === "zh" ? app.name.zh || app.name.en : app.name.en;
+              return <button key={app.id} className="nav-row installed-app" data-app-id={app.id}
+                disabled={openingApps} title={label} onClick={() => void openApps(app.id)}>
+                {app.icon ? <img alt="" width="18" height="18" src={app.icon}/> : <LayoutGrid size={16}/>}
+                <span>{label}</span>
+              </button>;
+            })}
+            <button className="nav-row" data-testid="apps-action" disabled={openingApps} onClick={() => void openApps()}>
+              <LayoutGrid size={16}/><span>{lang === "zh" ? "管理应用" : "Manage apps"}</span>
+            </button>
+        </div>}
         {workspace && <button className="nav-row" data-testid="open-documents"
           onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
@@ -1388,7 +1440,6 @@ function App() {
               <span>{lang === "zh" ? "新建文档" : "New document"}</span>
             </button>
             </>}
-            {state.appsAvailable && <button className="top-action apps-trigger" data-testid="apps-action" onClick={async () => { try { await api.openApps(); } catch (e) { setError(e instanceof Error ? e.message : "Could not open apps"); } }}><LayoutGrid size={16}/><span>{lang === "zh" ? "应用" : "Apps"}</span></button>}
             <button
               className="icon-button"
               data-testid="open-settings"

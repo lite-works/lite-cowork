@@ -107,7 +107,7 @@ func Open(dir string, stop func()) (*App, error) {
 	}
 	return a, nil
 }
-func (a *App) Close()        { a.db.Close() }
+func (a *App) Close()        { stopApps(); a.db.Close() }
 func terminal(s string) bool { return s != "queued" && s != "running" }
 func (a *App) add(root string) (Project, error) {
 	var p Project
