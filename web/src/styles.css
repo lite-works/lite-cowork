@@ -3706,3 +3706,45 @@ kbd {
 .format-xlsx { color: #208758; }
 .format-pptx { color: #d25c33; }
 .format-md { color: var(--muted); }
+
+/* Keep the same dialog frame when switching sections. */
+.modal-card:has(.settings-layout) {
+  width: min(850px, 100%);
+  height: min(550px, 90dvh);
+}
+.settings-content-body .settings-label small,
+.modal-card:has(.settings-layout) > .settings-footer { color: var(--muted); }
+.settings-general { container-type: inline-size; padding-block: 6px; }
+.settings-general .settings-group { margin: 0; padding-block: 20px; }
+.settings-general .settings-group + .settings-group { border-top: 1px solid var(--line); }
+.settings-general .segmented { width: 100%; }
+@container (min-width: 430px) {
+  .settings-general .settings-group {
+    display: grid;
+    grid-template-columns: minmax(135px, 1fr) minmax(240px, 1.5fr);
+    align-items: center;
+    gap: 16px;
+  }
+  .settings-general .settings-label { flex-direction: column; align-items: flex-start; gap: 4px; margin: 0; }
+}
+@media (max-height: 610px), (max-width: 650px) {
+  .modal-scrim:has(.settings-layout) { padding: 12px; }
+  .modal-card:has(.settings-layout) { height: min(510px, 100dvh - 24px); max-height: calc(100dvh - 24px); }
+  .modal-card:has(.settings-layout) .modal-head { height: 46px; padding-inline: 18px; }
+  .settings-content:has(.settings-general) .settings-page-head {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    padding: 0;
+    border: 0;
+  }
+  .settings-general .settings-group { padding-block: 12px; }
+  .settings-general .segmented button { min-height: 34px; }
+  .modal-card:has(.settings-layout) > .settings-footer { padding: 9px 18px; }
+}
+@media (max-width: 650px) {
+  .settings-nav { padding: 5px 12px; }
+  .settings-nav button { min-height: 34px; }
+}

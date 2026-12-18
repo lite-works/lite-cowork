@@ -2077,7 +2077,7 @@ function App() {
               </header>
               {settingsSection === "general" && (
                 <section
-                  className="settings-content-body"
+                  className="settings-content-body settings-general"
                   data-testid="settings-panel-general"
                   aria-labelledby="settings-page-title"
                 >
