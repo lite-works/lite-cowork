@@ -34,6 +34,10 @@ func appCatalog() []appSummary {
 		}
 		var m appSummary
 		root := filepath.Join(appsRoot(), d.Name())
+		pkg, err := os.Lstat(filepath.Join(root, "package.liteapp"))
+		if err != nil || !pkg.Mode().IsRegular() || pkg.Size() == 0 || pkg.Size() > 96<<20 {
+			continue
+		}
 		b, e := os.ReadFile(filepath.Join(root, ".lile-manifest.json"))
 		if e == nil && json.Unmarshal(b, &m) == nil && m.ID == d.Name() && m.Name["en"] != "" {
 			m.Icon = ""

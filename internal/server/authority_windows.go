@@ -29,6 +29,7 @@ func stopApps() {
 		broker.listener.Close()
 		broker.listener = nil
 	}
+	broker.until = time.Time{}
 	broker.grants = nil
 	broker.windows = nil
 }
@@ -91,6 +92,7 @@ func authorize(c net.Conn) {
 		}
 		broker.until = time.Time{}
 		if broker.instance != r.Instance {
+			broker.windows = map[string]string{}
 			broker.grants = map[string]string{}
 		}
 		broker.instance = r.Instance

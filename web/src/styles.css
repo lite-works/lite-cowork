@@ -3687,3 +3687,8 @@ kbd {
 .file-row.workspace-folder-row:disabled span {
   color: var(--muted);
 }
+
+.sidebar-apps { flex: none; max-height: 24vh; overflow-y: auto; }
+.sidebar-apps .nav-row { display: flex; align-items: center; gap: 10px; width: 100%; }
+.sidebar-apps .installed-app :is(img, svg) { flex: none; object-fit: contain; }
+.sidebar-apps .installed-app span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

@@ -438,11 +438,11 @@ function App() {
       window.removeEventListener("focus", refreshCatalog);
     };
   }, [appsAvailable, sidebarOpen, docked]);
-  const openApps = async (id?: string) => {
+  const openApps = async (appId?: string) => {
     if (openingApps) return;
     setOpeningApps(true);
     try {
-      await api.openApps(id);
+      await api.openApps(appId);
       setSidebarOpen(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not open apps");
@@ -1339,19 +1339,6 @@ function App() {
           const added = await addWorkspace();
           if (added) { setSidebarOpen(false); setDrawer(false); setActivePanel("workspace"); setExplorerOpen(true); }
         }}><Plus size={16}/>{c.addFolder}</button>
-        {appsAvailable && <div style={{overflowY:"auto",maxHeight:"35vh"}}>
-            {catalog.map(app => {
-              const label = lang === "zh" ? app.name.zh || app.name.en : app.name.en;
-              return <button key={app.id} className="nav-row installed-app" data-app-id={app.id}
-                disabled={openingApps} title={label} onClick={() => void openApps(app.id)}>
-                {app.icon ? <img alt="" width="18" height="18" src={app.icon}/> : <LayoutGrid size={16}/>}
-                <span>{label}</span>
-              </button>;
-            })}
-            <button className="nav-row" data-testid="apps-action" disabled={openingApps} onClick={() => void openApps()}>
-              <LayoutGrid size={16}/><span>{lang === "zh" ? "管理应用" : "Manage apps"}</span>
-            </button>
-        </div>}
         {workspace && <button className="nav-row" data-testid="open-documents"
           onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
@@ -1362,6 +1349,20 @@ function App() {
             {lang === "zh" ? "本地周报" : "Local weekly report"}
           </button>
         )}
+        {appsAvailable && <div className="sidebar-apps">
+            {catalog.map(app => {
+              const label = lang === "zh" ? app.name.zh || app.name.en : app.name.en;
+              return <button key={app.id} className="nav-row installed-app" data-app-id={app.id}
+                disabled={openingApps} title={label} onClick={() => void openApps(app.id)}>
+                {app.icon ? <img alt="" width="18" height="18" src={app.icon}/> : <LayoutGrid size={16}/>}
+                <span>{label}</span>
+              </button>;
+            })}
+            <button className="nav-row apps-trigger" data-testid="apps-action" disabled={openingApps}
+              onClick={() => void openApps()}>
+              <LayoutGrid size={16}/>{lang === "zh" ? "管理应用" : "Manage apps"}
+            </button>
+        </div>}
         {state.workspaces.length > 0 && <div className="side-label"><span>{c.projects}</span></div>}
         <div className="project-list">
           {state.workspaces.length ? (
