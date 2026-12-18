@@ -14,7 +14,7 @@ import {
 import {
   Maximize2,
   Minimize2,
-  ArrowUpRight,
+  KeyRound,
   Brain,
   FilePlus2,
   FileSpreadsheet,
@@ -190,8 +190,8 @@ const copy = {
     toolWait: "正在等待代理启动…",
     newThread: "新会话",
     signIn: "连接 Lite Cowork 工作区",
-    tokenHint: "输入本机访问令牌以继续。",
-    token: "访问令牌",
+    tokenHint: "请输入此工作区已配置的 OpenRouter、OpenAI 或 Anthropic API 密钥。",
+    token: "API 密钥",
     connect: "连接",
     unauth: "连接失败",
     close: "关闭",
@@ -308,8 +308,8 @@ const copy = {
     toolWait: "Waiting for the agent to start…",
     newThread: "New thread",
     signIn: "Connect to your Lite Cowork workspace",
-    tokenHint: "Enter your local access token to continue.",
-    token: "Access token",
+    tokenHint: "Use the OpenRouter, OpenAI, or Anthropic key saved for this workspace.",
+    token: "API key",
     connect: "Connect",
     unauth: "Connection failed",
     close: "Close",
@@ -365,7 +365,8 @@ function App() {
   const [repeatOf, setRepeatOf] = useState("");
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState("");
-  const [token, setToken] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [keyRejected, setKeyRejected] = useState(false);
   const [lang, setLang] = useState<Lang>(initialLanguage);
   const [theme, setTheme] = useState(
     () => localStorage.getItem("lile-theme") || "light",
@@ -1272,35 +1273,49 @@ function App() {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <img className="brand-mark" src="/lite-cowork-icon.png" alt="Lite Cowork" />
+          <KeyRound size={22} aria-hidden="true" />
           <h1>{c.signIn}</h1>
-          <p>{localizeError(authError) || c.tokenHint}</p>
-          <form
-            onSubmit={async (e) => {
-              e.preventDefault();
-              try {
-                await api.authLocal(token);
-                await loadState();
-              } catch (ex) {
-                setAuthError(ex instanceof Error ? ex.message : c.unauth);
-              }
-            }}
-          >
+          <p id="key-help">{c.tokenHint}</p>
+          <form autoComplete="off" onSubmit={async (event) => {
+            event.preventDefault();
+            if (connecting) return;
+            const form = event.currentTarget;
+            const field = form.querySelector("input")!;
+            const key = field.value.trim();
+            if (!key) { field.focus(); return; }
+            setKeyRejected(false);
+            setAuthError("");
+            setConnecting(true);
+            try {
+              await api.authLocal(key);
+              form.reset();
+              syncProviderConfig(await loadState());
+            } catch (error) {
+              form.reset();
+              if (error instanceof Error && /401|unauthorized/i.test(error.message)) setKeyRejected(true);
+              else setAuthError(c.unauth);
+              field.focus();
+            } finally {
+              setConnecting(false);
+            }
+          }}>
             <label className="auth-label">
               {c.token}
-              <input
-                autoFocus
-                type="password"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                placeholder="lile_…"
-              />
+              <input autoFocus type="password" autoComplete="off" autoCapitalize="none"
+                spellCheck={false} required readOnly={connecting} placeholder="sk-…"
+                aria-describedby="key-help key-recovery" aria-invalid={keyRejected}
+                onChange={() => setKeyRejected(false)} />
             </label>
-            <button className="primary-button" type="submit">
-              {c.connect}
-              <ArrowUpRight size={15} />
+            {keyRejected && <p role="alert">{lang === "zh"
+              ? "密钥不匹配。请使用此工作区当前保存的密钥。"
+              : "That key didn’t match. Use the current key for this workspace."}</p>}
+            {authError && !/401|unauthorized/i.test(authError) &&
+              <p role="alert">{lang === "zh" ? "无法连接工作区。请重新打开桌面应用。" : "Couldn’t reach the workspace. Reopen the desktop app."}</p>}
+            <button className="primary-button" disabled={connecting} type="submit">
+              {connecting ? c.loading : c.connect}
             </button>
           </form>
+          <p id="key-recovery">{lang === "zh" ? "尚未配置密钥？重新打开 Lite Cowork 桌面应用即可自动连接。" : "No key configured? Reopen the Lite Cowork desktop app to connect automatically."}</p>
           <div className="auth-alt">
             <Languages size={15} />
             <button onClick={() => setLang(lang === "zh" ? "en" : "zh")}>
