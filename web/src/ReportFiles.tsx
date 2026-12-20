@@ -1,3 +1,4 @@
+import {WorkspaceTask, type StartTask} from "./WorkspaceTask";
 import { FileSpreadsheet, FileText, X } from "lucide-react";
 import type { ReportEdit } from "./reportEdits";
 import { useEffect, useRef, useState } from "react";
@@ -20,7 +21,7 @@ export function selectionError(files: File[], zh: boolean) {
 type Sheet = { name: string; rows: string[][] };
 type Answered = (question: string, answer: string) => void;
 type Props = {
-  runInApp?: (question: string, context: string) => void;
+  runInApp?: StartTask;
   useCopies: (files: File[]) => void;
   answered?: Answered;
   files: File[];
@@ -120,9 +121,8 @@ export function ReportFiles({
         )}
         {open === "all" &&
           createPortal(
-            <Combined
+            runInApp ? <WorkspaceTask {...{files, zh, initial:prompt, start:runInApp}} close={()=>select()}/> : <Combined
               useCopies={useCopies}
-              runInApp={runInApp}
               files={files}
               zh={zh}
               initial={prompt}
@@ -383,10 +383,8 @@ function Combined({
   close,
   save,
   useCopies,
-  runInApp,
 }: {
   useCopies: Props["useCopies"];
-  runInApp?: Props["runInApp"];
   save: Answered;
   files: File[];
   zh: boolean;
@@ -553,13 +551,6 @@ function Combined({
           ? "发送时，所选文件的文件名、所有工作表（包括隐藏表）和可读取的文本将交给已配置的 AI 服务。取消勾选无关或无法读取的文件。"
           : "Asking sends the selected filenames, all sheets (including hidden sheets) and extracted text to your configured AI provider. Uncheck unrelated or unreadable files."}
       </small>
-      {runInApp && new Blob([context]).size > 16384 && (
-        <p role="status">
-          {zh
-            ? "酒铺联动限 16 KiB 文本。请减少勾选，或在应用中核对导入。"
-            : "Run in Cellar accepts 16 KiB of text. Select fewer files or use Review import in app."}
-        </p>
-      )}
       {large && (
         <p role="alert">
           {zh
@@ -584,17 +575,6 @@ function Combined({
         >
           {zh ? "预览修改" : "Preview edits"}
         </button>
-        {runInApp && (
-          <button
-            disabled={waiting || !ready || new Blob([context]).size > 16384}
-            onClick={() => {
-              close();
-              runInApp(question, context);
-            }}
-          >
-            {zh ? "在酒铺中执行" : "Run in Cellar"}
-          </button>
-        )}
         <button disabled={waiting || !ready} onClick={() => ask()}>
           {waiting ? "…" : zh ? "发送给 AI" : "Ask AI"}
         </button>

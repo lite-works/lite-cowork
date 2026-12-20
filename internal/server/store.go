@@ -30,20 +30,21 @@ type Project struct {
 	Path string `json:"path,omitempty"`
 }
 type Task struct {
-	ChatOnly  bool               `json:"chatOnly,omitempty"`
-	RepeatOf  string             `json:"repeatOf,omitempty"`
-	ID        string             `json:"id"`
-	Workspace string             `json:"workspace"`
-	Engine    string             `json:"engine"`
-	Prompt    string             `json:"prompt"`
-	Parent    string             `json:"parent,omitempty"`
-	Skill     string             `json:"skill,omitempty"`
-	Created   time.Time          `json:"created"`
-	Status    string             `json:"status"`
-	Error     string             `json:"error,omitempty"`
-	Changes   []workspace.Change `json:"changes"`
-	Report    json.RawMessage    `json:"report,omitempty"`
-	Billing   []provider.Billing `json:"billing,omitempty"`
+	ChatOnly       bool               `json:"chatOnly,omitempty"`
+	RequireSandbox bool               `json:"requireSandbox,omitempty"`
+	RepeatOf       string             `json:"repeatOf,omitempty"`
+	ID             string             `json:"id"`
+	Workspace      string             `json:"workspace"`
+	Engine         string             `json:"engine"`
+	Prompt         string             `json:"prompt"`
+	Parent         string             `json:"parent,omitempty"`
+	Skill          string             `json:"skill,omitempty"`
+	Created        time.Time          `json:"created"`
+	Status         string             `json:"status"`
+	Error          string             `json:"error,omitempty"`
+	Changes        []workspace.Change `json:"changes"`
+	Report         json.RawMessage    `json:"report,omitempty"`
+	Billing        []provider.Billing `json:"billing,omitempty"`
 }
 type Event struct {
 	Seq  int64  `json:"seq"`
@@ -379,6 +380,11 @@ func (a *App) startWithAttachment(t Task, attachments []sandbox.Attachment) (Tas
 	if err := sandbox.ValidateAttachments(attachments); err != nil {
 		return Task{}, err
 	}
+	if t.RequireSandbox && len(attachments) > 0 {
+		if os.Getenv("LILE_TASK_RUNTIME") == "builtin" {
+			return Task{}, errors.New("This task needs the isolated Docker sandbox to read its attachments. Remove LILE_TASK_RUNTIME=builtin or start Docker Desktop with Linux containers, then retry.")
+		}
+	}
 	attachments = append([]sandbox.Attachment(nil), attachments...)
 	for i := range attachments {
 		attachments[i].Bytes = append([]byte(nil), attachments[i].Bytes...)
@@ -503,6 +509,12 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 		return errors.New("Configure the AI service in Settings on this PC.")
 	}
 	runner := a.runTask
+	if t.RequireSandbox && len(attachments) > 0 {
+		// Attached files must stay in the task sandbox. Never hand them to the
+		// built-in provider path, which cannot give Claude Code or Codex file
+		// access and would duplicate attachment contents into a prompt.
+		runner = sandbox.Task.Run
+	}
 	if runner == nil {
 		// Choose once, before any provider calls. File directives always stay
 		// in the constrained runner, even when a Docker image exists.

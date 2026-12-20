@@ -69,6 +69,7 @@ export const api = {
       body: JSON.stringify({ token }),
     }),
   createTask: (input: {
+    requireSandbox?: boolean;
     workspace: string;
     engine: "claude" | "codex";
     prompt: string;

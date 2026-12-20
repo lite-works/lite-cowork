@@ -269,7 +269,7 @@ export function Composer({
   compact = false,
 }: {
   appPlaceholder?: string;
-  runInApp?: (question:string,context:string)=>void;
+  runInApp?: import('./WorkspaceTask').StartTask;
   onReportAnswer?: (question:string,answer:string)=>void;
   documentName?: string;
   accessControl: React.ReactNode;
@@ -307,6 +307,7 @@ export function Composer({
     if (!file) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
   };
   const send = () => {
+    if (attachment?.length && runInApp) return setPreview('all');
     if (attachment && attachment.length>1 && !skill) return setPreview("all");
     const report = attachment?.find(f=>/\.(csv|tsv|xlsx?|xlsm|xlsb|ods|txt|md|json|docx|pdf)$/i.test(f.name));
     if (report && !skill) setPreview(report);
