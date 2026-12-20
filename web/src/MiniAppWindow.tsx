@@ -1,3 +1,4 @@
+import { confirmLiteAction } from "./confirmLiteAction";
 import { LiteComposer } from "./LiteComposer";
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, CircleDot, Languages } from "lucide-react";
@@ -15,8 +16,8 @@ export type WindowProps = {
 
 async function invoke(session: string, {app, lang, onDocument}: WindowProps, method: string, args: Record<string, unknown>) {
   if (!app.permissions?.includes(method.split(".")[0])) throw new Error("Permission denied");
-  function approve(en: string, zh: string, content: string) {
-    if (!window.confirm(`${app.name[lang] || app.name.en} (${app.id})\n\n${lang === "zh" ? zh : en}\n\n${content}`))
+  async function approve(en: string, zh: string, content: string) {
+    if (!await confirmLiteAction(`${app.name[lang] || app.name.en} (${app.id})\n\n${lang === "zh" ? zh : en}\n\n${content}`))
       throw new Error("Cancelled");
   }
   switch (method) {
@@ -30,19 +31,19 @@ async function invoke(session: string, {app, lang, onDocument}: WindowProps, met
     }
     case "clipboard.writeText":
       if (typeof args.text !== "string") throw new Error("Invalid text");
-      approve("Copy this text to the clipboard?", "将以下内容复制到剪贴板？", args.text);
+      await approve("Copy this text to the clipboard?", "将以下内容复制到剪贴板？", args.text);
       return navigator.clipboard.writeText(args.text);
     case "openExternal": {
       const url = new URL(String(args.url));
       if (url.protocol !== "https:" || url.username || url.password || url.port ||
           !app.allowedHosts?.includes(url.hostname)) throw new Error("Invalid link");
-      approve("Open this link in your browser?", "在浏览器中打开以下链接？", url.href);
+      await approve("Open this link in your browser?", "在浏览器中打开以下链接？", url.href);
       await api.openBrowser(url.href);
       return;
     }
     case "ai.generate":
       if (typeof args.prompt !== "string") throw new Error("Invalid prompt");
-      approve("Send this text to the AI provider? Charges may apply.", "将以下内容发送给 AI 服务商？可能产生费用。", args.prompt);
+      await approve("Send this text to the AI provider? Charges may apply.", "将以下内容发送给 AI 服务商？可能产生费用。", args.prompt);
       return (await api.invoke(session,app.id, method, {prompt: args.prompt})).value;
     case "storage.get": case "storage.set": case "request":
       return (await api.invoke(session,app.id, method, args)).value;
@@ -176,6 +177,9 @@ function AuthorizedWindow(props: WindowProps & {launch: Launch}) {
           </button>
         </div>}
       </div>
+      <button className="miniapp-language" onClick={props.onLanguage} aria-label={t("Switch to Chinese", "切换到英文")}>
+        <Languages size={16}/>{t("中文", "English")}
+      </button>
       <div className="miniapp-capsule">
         <button data-testid="back-to-miniapps" title={t("Back", "返回")} aria-label={t("Back", "返回")} onClick={() => navigate("back")}><ChevronLeft size={20}/></button>
         <button data-testid="close-miniapp" title={t("Close mini app", "关闭小程序")} aria-label={t("Close mini app", "关闭小程序")} onClick={() => navigate("close")}><CircleDot size={17}/></button>

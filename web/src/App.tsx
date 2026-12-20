@@ -74,7 +74,7 @@ const ReplyRenderer = lazy(() =>
 const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
-import { TaskEntry } from "./reports/TaskEntry";
+import { taskChips } from "./reports/TaskEntry";
 import { WorkspaceFileTree } from "./WorkspaceFileTree";
 import { ScheduledTasks } from "./ScheduledTasks";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
@@ -1573,35 +1573,22 @@ function App() {
               <div className="home-ai-heading">
                 <Bot size={18} />
                 {lang === "zh" ? "让 AI 处理文件" : "Ask AI to work on files"}
-                {showAIComposer && <button onClick={() => {
-                  setShowAIComposer(false);
-                  requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".file-first-home .task-entry-input")?.focus());
-                }}>{lang === "zh" ? "返回" : "Back"}</button>}
               </div>
-              {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} attachment={activeComposerAttachment} onSelectAttachment={selectComposerAttachment} onRemoveAttachment={clearComposerAttachment} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
-
-              {!showAIComposer && (
-                <TaskEntry
-                  lang={lang}
-                  value={prompt}
-                  onChange={handleType}
-                  onRun={runTaskEntry}
-                  workspaces={state.workspaces}
-                  workspace={workspace}
-                  onWorkspace={changeWorkspace}
-                  onAddWorkspace={addWorkspace}
-                  testId="task-entry-home"
-                  runTestId="show-ai-task"
-                />
-              )}
-              {recentFiles.length > 0 && !showAIComposer && (
+              <div className="ai-task-reveal" data-testid="task-entry-home">
+                <Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} attachment={activeComposerAttachment} onSelectAttachment={selectComposerAttachment} onRemoveAttachment={clearComposerAttachment} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} />
+                {!prompt && !busy && <div className="task-entry-chips">
+                  {taskChips[lang].map(chip => <button type="button" key={chip.key} className="task-chip"
+                    data-testid={`task-chip-${chip.key}`} onClick={() => void runTaskEntry(chip.prompt)}>{chip.label}</button>)}
+                </div>}
+              </div>
+              {recentFiles.length > 0 && !prompt && (
                 <div className="file-first-recent" data-testid="recent-files">
                   <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
                   {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
                 </div>
               )}
 
-              {latestTask && !showAIComposer && !prompt && (
+              {latestTask && !prompt && (
                 <button className="continue-task" data-testid="continue-task" onClick={() => activateTask(latestTask)}>
                   <History size={16}/>
                   <span>

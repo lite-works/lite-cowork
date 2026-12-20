@@ -4,12 +4,29 @@ Lite Cowork can keep local task definitions and run them while the app is
 open. The definitions and the run history live on this computer in
 `schedules.sqlite` beside the other host state, so they survive a restart.
 
+## Schedule a news draft
+
+1. Open the signed News.liteapp package in Lite App Manager. Review its permissions and choose **Install and open**. Set up an AI service in Cowork Settings.
+2. On Home, choose **Schedule a task**, then **New schedule** and **App automation**. Choose the news region, English or Simplified Chinese, and one to ten stories.
+3. Pick a local time and a frequency. Choose **Once** for the next occurrence of that time. Save and check the next run shown on the card.
+4. Keep Cowork running. The News Editor window can be closed. Cowork reads the signed action, checks the permitted sources and sends selected public article text to the configured provider.
+5. Expand **Run history** to check the outcome. Open News Editor and select **My drafts** to compare a draft with its source. If an older editor window is open, reopen it to load new drafts.
+
+Drafts require human review. The scheduler skips existing drafts and preserves earlier saves if a later story fails. If no stories can be collected, check the source availability and network connection. If generation fails, check the AI service in Settings and use **Run now** to retry.
+
+## 计划生成新闻稿
+
+打开 News.liteapp，确认权限并安装。在设置中配置 AI 服务。返回首页，选择「计划任务」并新建应用自动化任务。选择地区、稿件语言、篇数和本地时间，保存后保持 Lite Cowork 运行。新闻编辑器窗口可以关闭。
+
+在「运行记录」中查看结果。重新打开新闻编辑器，进入「我的稿件」核对来源和正文。系统会跳过已有稿件，未审核的稿件不会自动发布。若生成失败，请检查网络和 AI 服务配置后重试。
+
 ## HTTP API
 
 | Method | Path | Body | Answer |
 | --- | --- | --- | --- |
 | `GET` | `/api/schedules` | — | `{"schedules": [...]}` |
 | `POST` | `/api/schedules` | definition | the created schedule |
+| `GET` | `/api/schedules/{id}/runs` | — | `{"runs": [...]}` newest first |
 | `POST` | `/api/schedules/{id}/run` | — | `{"ok": true, "run": {...}}` |
 | `POST` | `/api/schedules/{id}/toggle` | — | the updated schedule |
 | `DELETE` | `/api/schedules/{id}` | — | `{"ok": true, "id": "..."}` |
@@ -23,7 +40,7 @@ A definition is:
   "prompt": "",
   "appId": "news",
   "action": "daily-news",
-  "config": {"region": "Calgary", "count": 5},
+  "config": {"region": "Calgary", "count": 5, "language": "zh-CN"},
   "cadence": "daily",
   "time": "08:00",
   "enabled": true
@@ -53,45 +70,3 @@ next to its definition.
 - A run that was in flight when the host closed is marked `interrupted` in the
   run history on the next start.
 - `once` schedules have no further run after they ran.
-
-## App actions through the companion bridge
-
-An app schedule runs through the automation bridge of the companion suite. The
-contract of the bridge lives in the repository of the apps suite, in
-`docs/automation-bridge.md`.
-
-The host of the Core repository:
-
-1. reads the endpoint file and the local bearer of the companion from the data
-   directory of the companion. The default is
-   `%LOCALAPPDATA%\lite-cowork-apps\data`; `LILE_APPS_DATA_DIR` and
-   `LITE_COWORK_APPS_DATA_DIR` point at another one, for example a companion
-   that runs with its own `LILE_DATA_DIR`. The bearer never reaches a log
-   line or an error message.
-2. starts the companion with the trusted launcher and the existing
-   `openApps` path when no endpoint file is there yet, and waits at most 30
-   seconds for the companion to publish its endpoint.
-3. refuses an endpoint that does not point to this machine, because the
-   companion accepts the bearer only for a direct loopback request.
-4. calls `POST /api/automation/actions/{appId}` with the bearer and the body
-   `{"action": ..., "config": {...}}` of the schedule.
-
-The answer of the companion becomes the outcome of the run:
-
-| Answer of the companion | Result of the schedule |
-| --- | --- |
-| `200` with `ok: true` | `result` of the schedule and the `flow` of the card |
-| `200` with `ok: false` | the `error` of the answer becomes `lastError`, the `flow` is kept |
-| `400` | the reason of the answer, or the refusal of the request |
-| `403` | the answer did not come from this machine |
-| `409` | the app already runs an action, the companion holds one run per app |
-
-A run of an app that is not installed therefore fails with the reason of the
-companion, for example `the app is not installed`.
-
-## Prompt schedules
-
-A prompt schedule runs in the Core host: it becomes a host task in the default
-workspace and the run history keeps the task id, the outcome and the last
-output of the task.
-

@@ -1,3 +1,4 @@
+import { confirmLiteAction } from "./confirmLiteAction";
 import { useEffect, useState } from "react";
 import { api as core } from "./api";
 import { api, type MiniApp } from "./liteAppApi";
@@ -42,11 +43,22 @@ export default function LiteAppManager() {
     document.title = current?.name[lang] || current?.name.en || "Lite App Manager";
   }, [lang, current, zh]);
 
+  async function returnToLibrary() {
+    try {
+      await api.library();
+      setPending(undefined);
+      setCurrent(undefined);
+    } catch { setFailed(true); }
+  }
   async function saveDocument(doc: ArticleDocument) {
-    if (!window.confirm((zh ? "保存文档？" : "Save document?") + "\n" + doc.title)) throw new Error("Cancelled");
+    if (!await confirmLiteAction((zh ? "保存文档？" : "Save document?") + "\n" + doc.title)) throw new Error("Cancelled");
+    const { makeArticleWord } = await import("./word");
+    const bytes = await makeArticleWord(doc, lang);
     const link = document.createElement("a");
-    link.download = doc.title.replace(/[\\/:*?"<>|]/g, "-").slice(0, 100) + ".md";
-    link.href = URL.createObjectURL(new Blob([doc.body, "\n", ...(doc.sources || []).map(s => "\n" + s)], {type:"text/markdown"}));
+    link.download = doc.title.replace(/[\\/:*?"<>|]/g, "-").slice(0, 100) + ".docx";
+    link.href = URL.createObjectURL(new Blob([new Uint8Array(bytes)], {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }));
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
@@ -55,8 +67,12 @@ export default function LiteAppManager() {
       {failed ? <p role="alert">{zh ? "请从 Lite Cowork 重新打开 Lite Apps，并检查应用包的签名。" : "Reopen Lite Apps from Lite Cowork and check the package signature."}</p>
         : !ready ? <p role="status">{zh ? "正在打开…" : "Opening…"}</p>
         : <MiniApps lang={lang} pending={pending} clearPending={() => setPending(undefined)}
-            current={current} onOpen={setCurrent} onExit={() => setCurrent(undefined)}
-            onLanguage={() => setLang(zh ? "en" : "zh")} onDocument={saveDocument}/>}
+            current={current} onOpen={setCurrent} onExit={returnToLibrary}
+            onLanguage={() => {
+              const next = zh ? "en" : "zh";
+              localStorage.setItem("lile-lang", next);
+              setLang(next);
+            }} onDocument={saveDocument}/>}
     </main>
   </EditorLanguage.Provider>;
 }

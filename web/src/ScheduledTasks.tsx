@@ -38,6 +38,28 @@ const text = {
   zh: { title: "计划任务", subtitle: "按计划运行提示词或 LiteApp。", add: "新建计划", name: "名称", nameDefault: "计划任务", task: "提示词", app: "LiteApp", newsEditor: "新闻编辑器", modePrompt: "提示词任务", modeApp: "应用自动化", action: "操作", when: "频率", once: "一次", daily: "每天", weekly: "每周", time: "时间", weekday: "星期", days: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], save: "保存计划", cancel: "取消", loading: "正在加载计划…", empty: "还没有计划任务。", run: "立即运行", pause: "暂停", resume: "恢复", delete: "删除", flow: "新闻流程", example: "每日新闻", region: "地区", stories: "条数", drafts: "草稿待审核", error: "无法加载计划。", status: { pending: "等待中", running: "运行中", done: "已完成", error: "失败" } },
 };
 
+function newsMessage(value: string, lang: Lang) {
+  if (lang === "en") return value.replace(/^1 stories /, "1 story ").replace(/^1 drafts /, "1 draft ")
+    .replace(/^Wrote 1 drafts for (.+)\. They wait for review in News Editor\.$/, "One draft for $1 is ready for review in News Editor.");
+  const labels: Record<string,string> = {
+    "Waiting for manual review":"等待人工审核", "No story collected":"未获取到新闻",
+    "No story selected":"未选中新闻", "No new stories":"没有新报道",
+    "Draft failed":"稿件生成失败", "No draft written":"未生成稿件",
+    "Drafts already saved":"稿件已保存", "Another session saved these drafts.":"其他会话已保存这些稿件。",
+    "All matching stories already have drafts.":"所有匹配的报道均已有稿件。",
+    "no source returned a story":"未获取到新闻，请检查网络和来源。",
+    "no story matched the requested region":"未找到符合所选地区的报道。",
+    "the provider returned no usable draft":"AI 服务未返回可用稿件。请检查模型设置后重试。",
+  };
+  if (Object.hasOwn(labels, value)) return labels[value];
+  return value.replace(/^Source (.+) failed$/, "无法读取来源 $1")
+    .replace(/^(\d+) stories collected$/, "已获取 $1 条新闻")
+    .replace(/^(\d+) stories selected$/, "已选择 $1 条新闻")
+    .replace(/^(\d+) drafts written$/, "已生成 $1 篇稿件")
+    .replace(/^Wrote (\d+) drafts for (.+)\. They wait for review in News Editor\.$/, "已为 $2 生成 $1 篇稿件，请在新闻编辑器中审核。")
+    .replace(/^the draft could not be written \((\d+) already saved\).+$/, "生成失败，已保存 $1 篇。请检查 AI 服务设置后重试。");
+}
+
 type Run = {id: string; started: string; status: "running"|"done"|"error"|"interrupted"; result?: string; error?: string};
 
 function RunHistory({id, lang}: {id:string; lang: Lang}) {
@@ -72,7 +94,7 @@ function RunHistory({id, lang}: {id:string; lang: Lang}) {
       : runs.map(run => <div key={run.id}>
           <time dateTime={run.started}>{new Date(run.started).toLocaleString(zh ? "zh-CN" : "en-US")}</time>
           <strong>{labels[run.status]}</strong>
-          {(run.error || run.result) && <p>{run.error || run.result}</p>}
+          {(run.error || run.result) && <p>{newsMessage(run.error || run.result || "", lang)}</p>}
         </div>)}
   </details>;
 }
@@ -147,7 +169,7 @@ export function ScheduledTasks({ lang, onClose }: { lang: Lang; onClose: () => v
     {loading ? <div className="scheduled-empty"><RefreshCw size={18}/>{t.loading}</div> : rows.length === 0 ? <div className="scheduled-empty"><Clock3 size={20}/>{t.empty}</div> : <div className="schedule-list">{rows.map(row => {
       const cadenceLabel = row.cadence === "weekly" ? `${t.weekly} · ${t.days[row.weekday ?? 0]}` : row.cadence === "daily" ? t.daily : t.once;
       const nextRunLabel = row.nextRun ? new Date(row.nextRun).toLocaleString(lang === "zh" ? "zh-CN" : "en-US") : "";
-      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}</h2><p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{row.lastError}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3><ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{step.label}</li>)}</ol>{row.result && !row.lastError && <button type="button" className="secondary-button" onClick={() => void api.openApps("news").catch(e => setError(e.message))}>{lang === "zh" ? "打开新闻编辑器" : "Open News Editor"}</button>}{row.result && <p className="news-detail">{row.result}</p>}</section>}<RunHistory id={row.id} lang={lang}/></article>;
+      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}</h2><p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{newsMessage(row.lastError, lang)}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3>{!row.flow?.length && !row.lastRun && <p>{lang === "zh" ? "等待首次运行" : "Waiting for the first run"}</p>}<ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{newsMessage(step.label, lang)}</li>)}</ol>{row.result && !row.lastError && <button type="button" className="secondary-button" onClick={() => void api.openApps("news").catch(e => setError(e.message))}>{lang === "zh" ? "打开新闻编辑器" : "Open News Editor"}</button>}{row.result && <p className="news-detail">{newsMessage(row.result, lang)}</p>}</section>}<RunHistory id={row.id} lang={lang}/></article>;
     })}</div>}
   </main>;
 }

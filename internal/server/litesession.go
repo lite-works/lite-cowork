@@ -17,10 +17,10 @@ import (
 )
 
 type liteSession struct {
-	manifest             miniapp.Manifest
-	id, key, token, host string
-	owner                *App
-	server               *http.Server
+	manifest                     miniapp.Manifest
+	id, key, token, host, window string
+	owner                        *App
+	server                       *http.Server
 }
 
 func (s *liteSession) live() bool {
@@ -85,13 +85,45 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 		}
 		respond(w, object{"appId": target, "window": window}, nil)
 		return nil
+	case "/api/liteapp/library":
+		// Only the local manager parent holds the window token. Switching to
+		// the library ends that window's app sessions without affecting other windows.
+		old := r.Header.Get("X-LiteApp-Window")
+		a.miniappsMu.Lock()
+		defer a.miniappsMu.Unlock()
+		if _, ok := a.windows.LoadAndDelete(old); !ok {
+			http.Error(w, "launch required", http.StatusForbidden)
+			return nil
+		}
+		a.sessions.Range(func(_, v any) bool {
+			session := v.(*liteSession)
+			if session.window == old {
+				a.stopSession(session)
+			}
+			return true
+		})
+		a.pendingPackages.Range(func(key, _ any) bool {
+			if strings.HasPrefix(key.(string), old+":") {
+				a.pendingPackages.Delete(key)
+			}
+			return true
+		})
+		window := rand.Text()
+		a.windows.Store(window, "")
+		time.AfterFunc(12*time.Hour, func() { a.windows.Delete(window) })
+		respond(w, object{"window": window}, nil)
+		return nil
 	case "/api/liteapp/install":
+		a.miniappsMu.Lock()
+		defer a.miniappsMu.Unlock()
+		if _, ok := a.windows.Load(r.Header.Get("X-LiteApp-Window")); !ok {
+			http.Error(w, "launch required", http.StatusForbidden)
+			return nil
+		}
 		value, ok := a.pendingPackages.LoadAndDelete(r.Header.Get("X-LiteApp-Window") + ":" + r.Header.Get("X-LiteApp-Pending"))
 		if !ok {
 			return errors.New("package expired")
 		}
-		a.miniappsMu.Lock()
-		defer a.miniappsMu.Unlock()
 		m, e := a.installPackage(value.([]byte))
 		respond(w, m, e)
 		return nil
@@ -148,7 +180,7 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 
 		return e
 	}
-	s := &liteSession{manifest: m, id: m.ID, owner: a, key: rand.Text(), token: rand.Text(), host: l.Addr().String()}
+	s := &liteSession{window: window, manifest: m, id: m.ID, owner: a, key: rand.Text(), token: rand.Text(), host: l.Addr().String()}
 	prefix := "/lite/" + m.ID + "/"
 	cookie := "lite_" + s.key
 	parent := "http://" + r.Host

@@ -1,3 +1,4 @@
+import { confirmLiteAction } from "./confirmLiteAction";
 import { useEffect, useRef, useState } from "react";
 import { Languages, Boxes, FileUp, Plus, Trash2 } from "lucide-react";
 import { api, type MiniApp } from "./liteAppApi";
@@ -83,7 +84,7 @@ export default function MiniApps(props: Props) {
     finally { setBusy(false); }
   }
   async function remove(app: MiniApp) {
-    if (busy || !window.confirm(t(`Remove ${name(app)}? Saved data will be kept.`, `移除“${name(app)}”？已保存的数据会保留。`))) return;
+    if (busy || !await confirmLiteAction(t(`Remove ${name(app)}? Saved data will be kept.`, `移除“${name(app)}”？已保存的数据会保留。`))) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -100,7 +101,7 @@ export default function MiniApps(props: Props) {
         <strong>Lite Cowork</strong>
         <button className="icon-button" title={t("中文", "English")} onClick={props.onLanguage}><Languages size={17}/></button>
       </div>
-      <header><h1>Lite App Manager</h1>
+      <header><h1>{t("Lite App Manager","轻应用管理器")}</h1>
         <button className="primary-button" disabled={busy} onClick={() => input.current?.click()}>
           <Plus size={16}/> {t("Add .liteapp", "添加 .liteapp")}
         </button>
@@ -116,7 +117,7 @@ export default function MiniApps(props: Props) {
         <p>{file?.name ?? preview.id} · {t("Signature verified", "签名已验证")}</p>
         <AppAccess app={preview}/>
         <p>{t("Review these permissions before installing.", "安装前请确认以上权限。")}</p></div>
-        <button className="secondary-button" disabled={busy} onClick={() => {props.clearPending();setFile(undefined);setError(undefined);}}>{t("Cancel", "取消")}</button>
+        <button className="secondary-button" disabled={busy} onClick={() => {if (props.pending) props.onExit("back");setFile(undefined);setError(undefined);}}>{t("Cancel", "取消")}</button>
         <button className="primary-button" disabled={busy} onClick={install} data-testid="install-miniapp">
           {busy ? t("Installing…","正在安装…") : t("Install and open", "安装并打开")}
         </button>

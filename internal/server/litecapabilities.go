@@ -389,7 +389,7 @@ func appAgentPayload(cfg provider.Config, protocol, prompt, name, description st
 			"max_output_tokens": 1200,
 		})
 	default:
-		return json.Marshal(object{
+		return marshalChatPayload(cfg, object{
 			"model":       model,
 			"messages":    []object{{"role": "system", "content": appAgentSystem}, {"role": "user", "content": prompt}},
 			"tools":       []object{{"type": "function", "function": object{"name": name, "description": description, "parameters": schema}}},

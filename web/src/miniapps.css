@@ -106,3 +106,14 @@
 .lite-consent > div { display: flex; justify-content: flex-end; gap: 8px; }
 .lite-consent button { border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; padding: 6px 12px; }
 .lite-consent button:last-child { background: var(--text); color: var(--bg); }
+
+.miniapp-bar .miniapp-language { display:flex; align-items:center; gap:5px; margin-left:auto; padding:6px; color:var(--text); white-space:nowrap; border-radius:8px; }
+.miniapp-language:hover { background:var(--hover); }
+.miniapp-bar .breadcrumbs { min-width:0; }
+@media(max-width: 480px) { .miniapp-bar { gap:5px; padding:0 6px; } .miniapp-language svg { display:none; } }
+.lite-confirm { width:min(460px, 86vw); border:1px solid var(--line); border-radius:14px; background:var(--bg); color:var(--text); padding:20px; overflow-wrap:anywhere; }
+.lite-confirm::backdrop { background:#10182755; }
+.lite-confirm p { white-space:pre-wrap; max-height:48vh; overflow:auto; font-size:14px; }
+.lite-confirm footer { display:flex; justify-content:flex-end; gap:10px; }
+.lite-confirm button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 15px; }
+.lite-confirm button:last-child { background:var(--text); color:var(--bg); }

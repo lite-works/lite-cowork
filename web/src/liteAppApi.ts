@@ -37,6 +37,10 @@ export type MiniApp = {
 export type Launch = {session: string; url: string; app: MiniApp};
 let windowKey = "";
 export const api = {
+  library: async () => {
+    const result = await request<{window:string}>("/api/liteapp/library", {method:"POST"});
+    windowKey = result.window;
+  },
   installPending: (key:string) => request<MiniApp>("/api/liteapp/install",{method:"POST",headers:{"X-LiteApp-Pending":key,"X-LiteApp-Window":windowKey}}),
   claim: async (ticket: string) => {
     const launch = await request<{appId?: string;preview?: MiniApp;pending?: string;window:string}>("/api/liteapp/claim", {method:"POST", headers:{"X-LiteApp-Launch":ticket}});

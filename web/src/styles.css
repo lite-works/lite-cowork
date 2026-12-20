@@ -3837,7 +3837,7 @@ button:focus-visible, [role="switch"]:focus-visible {
 @media (max-height: 550px) {
   .app-shell .thread-composer { padding: 4px 0 8px; }
   .app-shell .composer-card .composer-input-wrap { padding: 8px 14px 0; }
-  .app-shell .composer-card textarea { height: 34px; min-height: 34px; }
+  .app-shell .composer-card textarea { height: 3em; min-height: 3em; }
   .app-shell .thread-scroll { padding-block: 8px 16px; }
   .thread-scroll .agent-card { margin-top: 12px; }
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -103,6 +104,19 @@ func providerModel(config provider.Config) string {
 	return Model
 }
 
+// Local Ollama Qwen 3.5 can spend the entire response budget on
+// reasoning, leaving the editor with an empty draft or tool call.
+func marshalChatPayload(cfg provider.Config, body object) ([]byte, error) {
+	model, _, _ := strings.Cut(strings.ToLower(providerModel(cfg)), ":")
+	if model == "qwen3.5" {
+		if u, err := url.Parse(cfg.BaseURL); err == nil && u.Port() == "11434" &&
+			(strings.EqualFold(u.Hostname(), "localhost") || net.ParseIP(u.Hostname()).IsLoopback()) {
+			body["reasoning_effort"] = "none"
+		}
+	}
+	return json.Marshal(body)
+}
+
 // providerPayload builds a request body for the given protocol.
 func providerPayload(config provider.Config, protocol, system, user string, maxTokens int) ([]byte, error) {
 	model := providerModel(config)
@@ -124,7 +138,7 @@ func providerPayload(config provider.Config, protocol, system, user string, maxT
 			"messages":   []object{{"role": "user", "content": user}},
 		})
 	default:
-		return json.Marshal(object{
+		return marshalChatPayload(config, object{
 			"model":       model,
 			"messages":    []object{{"role": "system", "content": system}, {"role": "user", "content": user}},
 			"max_tokens":  maxTokens,

@@ -431,3 +431,75 @@ func mustJSONLaunch(t *testing.T, path string) []byte {
 	}
 	return body
 }
+
+func TestManagerLibraryRotatesScopedWindow(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	a, _, h := testApp(t)
+	data, pub := signedPackage(t, "news", []string{"storage"})
+	trustPackage(t, pub)
+	if _, err := a.installPackage(data); err != nil {
+		t.Fatal(err)
+	}
+	a.windows.Store("old", "ordering")
+	a.windows.Store("other", "news")
+	a.pendingPackages.Store("old:package", data)
+	open := func(window string) *httptest.ResponseRecorder {
+		return managerRequest(t, h, "POST", "/api/liteapp/open", map[string]string{"X-LiteApp-Window": window}, []byte(`{"id":"news"}`))
+	}
+	if open("old").Code == 200 {
+		t.Fatal("opened another installed app without navigation")
+	}
+	other := open("other")
+	if other.Code != 200 {
+		t.Fatal(other.Body.String())
+	}
+	t.Cleanup(func() { a.stopSessions("") })
+	var otherSession struct{ Session string }
+	if err := json.Unmarshal(other.Body.Bytes(), &otherSession); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/liteapp/library"
+	nav := func(window string) *httptest.ResponseRecorder {
+		return managerRequest(t, h, "POST", path, map[string]string{"X-LiteApp-Window": window}, nil)
+	}
+	for _, window := range []string{"", "unknown", otherSession.Session} {
+		if nav(window).Code != 403 {
+			t.Fatalf("accepted invalid window %q", window)
+		}
+	}
+	remote := httptest.NewRequest("POST", path, nil)
+	remote.Header.Set("X-LiteApp-Window", "old")
+	rejected := httptest.NewRecorder()
+	h.ServeHTTP(rejected, remote)
+	if rejected.Code == 200 {
+		t.Fatal("remote navigation allowed")
+	}
+	if managerRequest(t, h, "GET", path, map[string]string{"X-LiteApp-Window": "old"}, nil).Code == 200 {
+		t.Fatal("GET allowed")
+	}
+	w := nav("old")
+	var response struct{ Window string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &response) != nil || response.Window == "" || response.Window == "old" {
+		t.Fatalf("rotation failed: %d %s", w.Code, w.Body.String())
+	}
+	if nav("old").Code != 403 || open("old").Code != 403 {
+		t.Fatal("old window reused")
+	}
+	if _, ok := a.pendingPackages.Load("old:package"); ok {
+		t.Fatal("pending package survived rotation")
+	}
+	active := open(response.Window)
+	var opened struct{ Session string }
+	if active.Code != 200 || json.Unmarshal(active.Body.Bytes(), &opened) != nil || opened.Session == "" {
+		t.Fatalf("open after rotation: %s", active.Body.String())
+	}
+	if nav(response.Window).Code != 200 {
+		t.Fatal("second navigation failed")
+	}
+	if _, ok := a.sessions.Load(opened.Session); ok {
+		t.Fatal("app still active after library navigation")
+	}
+	if _, ok := a.sessions.Load(otherSession.Session); !ok {
+		t.Fatal("unrelated window lost its session")
+	}
+}

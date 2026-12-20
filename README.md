@@ -14,6 +14,8 @@ Lite Cowork runs on its own. LiteApps are optional. Once installed, each LiteApp
 
 Opening a LiteApp and using its manual controls requires no language model or AI service key. If you want AI to operate a LiteApp, configure an AI service first and grant the necessary tool access. Opening an app does not start an AI task or grant AI access.
 
+[Scheduled tasks](docs/scheduled-tasks.md) can run a prompt or collect and draft news in an installed News Editor. Keep Cowork open at the scheduled time.
+
 An installed LiteApp can also run a turn of the Lite Cowork composer of this host. Core sends the request of the app and the attached files to the AI service you configured and returns the answer to the app, so the app needs no key of its own. See the [application host](docs/liteapp-v1.md) for the bridge.
 
 ## Connect on this computer
