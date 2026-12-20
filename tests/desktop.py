@@ -157,7 +157,11 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
             page.locator(".file-first-home .hero h1", has_text="Start with a file").wait_for(timeout=5_000)
         assert page.get_by_test_id("open-native-file").count() == 1
         assert page.get_by_test_id("new-native-draft").count() == 1
-        assert page.get_by_test_id("show-ai-task").count() == 1
+        home = page.get_by_test_id("task-entry-home")
+        for control in ("textarea", ".workspace-select", ".attach-button", ".voice-button", ".send-button .lucide-arrow-up"):
+            assert home.locator(control).is_visible(), f"Home composer missing {control}"
+        assert page.get_by_test_id("schedule-task-home").is_visible()
+        assert page.get_by_test_id("show-ai-task").count() == 0
         assert page.get_by_test_id("recent-files").count() == 0, "empty recent-files section should be hidden"
         assert page.get_by_test_id("sales-report-action").count() == 0
         page.screenshot(path=str(output / "home-empty-light-en-large.png"), full_page=True)
@@ -177,7 +181,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("language-en").click()
         page.locator(".modal-card .modal-head button").click()
-        results["home"] = "minimal file-first home has Open file and New draft; empty recents are hidden; English and Chinese at desktop and mobile sizes"
+        results["home"] = "Home displays the full composer, Open file, New document and Schedule a task; empty recents are hidden; English and Chinese at desktop and mobile sizes"
 
         # The home was captured with no workspace. Add a disposable fixture only
         # for the independent preview checks below.

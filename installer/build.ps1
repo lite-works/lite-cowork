@@ -2,6 +2,7 @@
 param(
     [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.4.0',
     [string] $CompilerRoot = '',
+    [ValidatePattern('^[0-9a-fA-F]{64}$')][string] $PublisherPublicKey = '290334964dd92cb748bf388b61a039808fc59a0d781516c3fc9a2f0c24434ad1',
     [switch] $UseExistingWebDist
 )
 
@@ -132,7 +133,7 @@ try {
 
     Push-Location $repo
     try {
-        $hostLdflags = "-s -w -X main.version=$Version"
+        $hostLdflags = "-s -w -X main.version=$Version -X lile/internal/miniapp.PublicKeyHex=$PublisherPublicKey"
         go build -trimpath -ldflags $hostLdflags -o (Join-Path $build $stagedCore) ./cmd/lile
         if ($LASTEXITCODE -ne 0) { throw "go build CLI failed with exit code $LASTEXITCODE." }
         $launcherSource = Join-Path $build 'launcher-src'
