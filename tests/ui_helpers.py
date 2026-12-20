@@ -14,4 +14,10 @@ def close_file_viewer(page: Page) -> None:
     if close_preview.count() and close_preview.first.is_visible():
         close_preview.first.click()
         return
-    page.locator("button.files-back:visible").first.click()
+    back = page.locator("button.files-back:visible")
+    if back.count():
+        back.first.click()
+        return
+    page.screenshot(path="build/office-navigation-debug.png", full_page=True)
+    buttons = page.locator("button").evaluate_all("nodes => nodes.map(node => ({text:node.innerText, aria:node.getAttribute('aria-label'), testid:node.getAttribute('data-testid'), visible:!!(node.offsetWidth||node.offsetHeight)}))")
+    raise AssertionError(f"No visible file viewer exit control. Buttons: {buttons}")

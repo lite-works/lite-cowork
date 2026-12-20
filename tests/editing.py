@@ -253,10 +253,9 @@ def save_copy(page: Page, filename: str, workspace: Path | None = None) -> None:
 
 def ensure_english(page: Page) -> None:
     """Open the current file-first home and select English through settings."""
-    page.locator(".file-first-home").wait_for(state="visible", timeout=10_000)
-    page.get_by_test_id("open-settings").click()
-    page.get_by_test_id("language-en").click()
-    page.locator(".modal-card .modal-head button").click()
+    page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
+    page.evaluate("localStorage.setItem('lile-lang', 'en')")
+    page.reload(wait_until="networkidle")
     page.locator(".file-first-home").wait_for(state="visible", timeout=10_000)
 
 
