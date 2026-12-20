@@ -720,7 +720,7 @@ namespace LileBrowser
                 }
             };
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
+            core.WebResourceRequested += async delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
             {
                 int voiceSeqValue = 0;
                 if (tab.Kind == ViewKind.App && IsVoicePath(e.Request.Uri))
@@ -735,8 +735,42 @@ namespace LileBrowser
                     return;
                 }
                 Uri resource;
-                if (!AllowedResource(tab, e.Request.Uri, out resource))
-                    e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "Content-Type: text/plain");
+                if (AllowedResource(tab, e.Request.Uri, out resource)) return;
+                if (appAddress.Contains("?liteapps=1") && tab.Kind == ViewKind.App && resource != null && resource.IsAbsoluteUri &&
+                    resource.Scheme == "http" && resource.Host == "127.0.0.1" &&
+                    resource.UserInfo.Length == 0 && resource.Port > 1023 &&
+                    e.Request.Method == "GET" && resource.AbsolutePath.StartsWith("/lite/", StringComparison.Ordinal))
+                {
+                    // The signed runtime uses a per-launch port. Only the trusted shell's
+                    // sole sandboxed frame may designate it. Never grant a whole port.
+                    using (var hold = e.GetDeferral())
+                    {
+                        try
+                        {
+                            Uri shell;
+                            if (TryHttpUri(core.Source, out shell) && IsAppOrigin(shell))
+                            {
+                                string path = await core.ExecuteScriptAsync(
+                                    @"(() => {
+                                      const f = document.querySelector('iframe.internal-panel-frame');
+                                      if (!f || window.length !== 1 || window[0] !== f.contentWindow ||
+                                          f.contentWindow.length || !f.hasAttribute('sandbox')) return '';
+                                      const u = new URL(f.src);
+                                      return u.origin + u.pathname;
+                                    })()");
+                                Uri current;
+                                string[] parts = resource.AbsolutePath.Split('/');
+                                if (parts.Length >= 4 && System.Text.RegularExpressions.Regex.IsMatch(parts[2], "^[a-z0-9][a-z0-9-]*$") &&
+                                    path == "\"" + resource.GetLeftPart(UriPartial.Authority) + "/lite/" + parts[2] + "/\"" &&
+                                    TryHttpUri(core.Source, out current) && current == shell) return;
+                            }
+                        }
+                        catch (Exception) { /* A navigation or closed tab revokes the frame. */ }
+                        e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "Content-Type: text/plain");
+                    }
+                    return;
+                }
+                e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "Content-Type: text/plain");
             };
             core.NavigationStarting += delegate(object sender, CoreWebView2NavigationStartingEventArgs e)
             {
@@ -798,7 +832,7 @@ namespace LileBrowser
                         "document.documentElement.lang.toLowerCase().startsWith('zh')");
                     if (tab.View.IsDisposed || IsDisposed) return;
                     chineseUi = isChinese == "true";
-                    Text = "Lite Cowork";
+                    Text = appAddress.Contains("?liteapps=1") ? "Lite App Manager" : "Lite Cowork";
                     go.Text = chineseUi ? "前往" : "Go";
                     if (status.Text == "Ready" || status.Text == "就绪") status.Text = chineseUi ? "就绪" : "Ready";
                 }
