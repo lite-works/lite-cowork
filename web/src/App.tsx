@@ -2238,8 +2238,20 @@ function Composer({
   }, [voiceHint]);
   return (
     <div data-voice-composer="main"
-      onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault()}}
-      onDrop={e=>{e.preventDefault();e.stopPropagation();if(!busy && e.dataTransfer.files.length) onSelectAttachment?.(Array.from(e.dataTransfer.files))}} className={`composer-card ${compact ? "compact" : ""}`}>
+      onDragOver={e=>{
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        if (!busy) e.currentTarget.dataset.dropping = "true";
+      }}
+      onDragLeave={e=>{
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) delete e.currentTarget.dataset.dropping;
+      }}
+      onDrop={e=>{
+        e.preventDefault();
+        e.stopPropagation();
+        delete e.currentTarget.dataset.dropping;
+        if (!busy && e.dataTransfer.files.length) onSelectAttachment?.(Array.from(e.dataTransfer.files));
+      }} className={`composer-card ${compact ? "compact" : ""}`}>
       <div className="composer-input-wrap" title={c.command}>
         <textarea
           ref={input}

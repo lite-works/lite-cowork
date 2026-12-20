@@ -298,6 +298,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
         <div><button onClick={()=>consent.decide(false)}>{t("Cancel","取消")}</button>
         <button onClick={()=>consent.decide(true)}>{t("Allow once","允许一次")}</button></div>
       </section>}
+      <div className="lite-file-actions">
       {filesEnabled && <div className="lite-import">
         <input hidden multiple type="file" ref={picker} accept={cellar?".csv,.tsv,.xls,.xlsx,.xlsb,.ods,.pdf":".txt,.md,.csv,.tsv,.docx"}
           onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void attach(files)}}/>
@@ -305,6 +306,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       </div>}
       {issue && <small role="alert">{issue}</small>}
       {filesEnabled && reports.length>0 && <button className="report-action" disabled={busy || reading} onClick={()=>void attach(reports)}>{t("Review import in app","在应用中核对导入")}</button>}
+      </div>
       <Composer compact onReportAnswer={(question,answer)=>{
         setHistory(h=>[...h.slice(-24),{role:"user",text:question},{role:"assistant",text:answer}]);
         setPrompt("");
