@@ -1,4 +1,3 @@
-from ui_helpers import close_file_viewer
 #!/usr/bin/env python3
 """Headless PDF preview and page-specific annotation regression.
 
@@ -9,6 +8,8 @@ the fixture dependencies used by tests/fixtures/generate_previews.py.
 Example: python tests/pdf_editing.py --exe build/lile-ui.exe --output-dir %TEMP%/lile-pdf-qa
 """
 from __future__ import annotations
+
+from ui_helpers import close_file_viewer
 
 import argparse
 import hashlib

@@ -1,4 +1,3 @@
-from ui_helpers import close_file_viewer
 #!/usr/bin/env python3
 """Run a disposable headless desktop-browser regression against Lile.
 
@@ -11,6 +10,8 @@ Example: python tests/desktop.py --output-dir %TEMP%/lile-desktop-qa
 """
 
 from __future__ import annotations
+
+from ui_helpers import close_file_viewer
 
 import argparse
 import json

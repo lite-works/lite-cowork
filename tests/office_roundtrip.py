@@ -1,4 +1,3 @@
-from ui_helpers import close_file_viewer
 #!/usr/bin/env python3
 """Roundtrip DOCX, PPTX, and XLSX edits through the standalone local app.
 
@@ -8,6 +7,8 @@ native file picker is used. Ctrl+S is sent only through Playwright to reproduce
 an editor keyboard event.
 """
 from __future__ import annotations
+
+from ui_helpers import close_file_viewer
 
 import argparse
 import base64

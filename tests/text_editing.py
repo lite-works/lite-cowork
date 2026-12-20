@@ -1,6 +1,7 @@
-from ui_helpers import close_file_viewer
 """Headless literal text editing checks using synthetic native-document routes."""
 from __future__ import annotations
+
+from ui_helpers import close_file_viewer
 
 import argparse
 import base64
