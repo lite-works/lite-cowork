@@ -196,6 +196,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("local only")
 		}
 		respond(w, object{"apps": appCatalog()}, nil)
+	case "POST /api/apps/composer":
+		if !local {
+			return errors.New("run application tasks on the Windows host only")
+		}
+		return a.appComposerHTTP(w, r)
 	case "POST /api/apps/open":
 		if !local {
 			return errors.New("open applications on the Windows host only")

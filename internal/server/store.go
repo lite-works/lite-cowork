@@ -87,6 +87,8 @@ func Open(dir string, stop func()) (*App, error) {
 		return nil, err
 	}
 	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pickWorkspace, pickSkill: pickSkillFolder}
+	// The host bridge serves the composer requests of the installed apps.
+	registerComposerBridge(a.runAppComposerBridge)
 	if err := a.ensureDefaultWorkspace(); err != nil {
 		db.Close()
 		return nil, err
@@ -110,6 +112,7 @@ func Open(dir string, stop func()) (*App, error) {
 }
 func (a *App) Close() {
 	stopApps()
+	registerComposerBridge(nil)
 	a.db.Close()
 }
 func terminal(s string) bool { return s != "queued" && s != "running" }
