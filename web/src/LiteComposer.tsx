@@ -114,6 +114,18 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       }
       // The two explicit draft commands already specify a single action and language.
       const normalized = command.toLowerCase().replace(/[.。!]$/, "");
+      if (cellar && ["show blocked items", "显示暂时无法订货的商品"].includes(normalized)) {
+        const step = {name:"filter", args:{filter:"blocked"}};
+        const result = await call<Result>("execute", {step,revision:plan.revision,lang:commandLang}, signal);
+        const filtered = JSON.parse(result.text);
+        if (filtered?.kind !== "filter" || filtered.filter !== "blocked" || !Array.isArray(filtered.products))
+          throw new Error(t("Could not verify the filtered list.","无法确认筛选结果。"));
+        const count = filtered.products.length;
+        const answer = t(`Showing ${count} blocked products in the current list.`,`当前列表中有 ${count} 件暂时无法订货的商品。`);
+        report(answer);
+        conversation.current.push({user:command, assistant:answer});
+        return;
+      }
       const draftLanguage = ["draft a chinese article from this source", "根据所选素材撰写中文报道"].includes(normalized)
         ? "zh-CN" : ["draft an english article from this source", "根据所选素材撰写英文报道"].includes(normalized) ? "en" : undefined;
       if (app.id === "news" && draftLanguage && plan.tools.some(tool => tool.name === "draft_story" && tool.writes)) {
