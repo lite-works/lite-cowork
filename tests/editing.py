@@ -252,15 +252,12 @@ def save_copy(page: Page, filename: str, workspace: Path | None = None) -> None:
 
 
 def ensure_english(page: Page) -> None:
-    """Switch to English on the task-first home, which has no file-first hero."""
-    page.locator(".task-home").wait_for(state="visible", timeout=10_000)
-    label = page.locator(".new-task-button")
-    label.wait_for(state="visible", timeout=10_000)
-    if "New task" not in label.inner_text():
-        page.get_by_test_id("open-settings").click()
-        page.get_by_test_id("language-en").click()
-        page.locator(".modal-card .modal-head button").click()
-        label.wait_for(state="visible", timeout=10_000)
+    """Open the current file-first home and select English through settings."""
+    page.locator(".file-first-home").wait_for(state="visible", timeout=10_000)
+    page.get_by_test_id("open-settings").click()
+    page.get_by_test_id("language-en").click()
+    page.locator(".modal-card .modal-head button").click()
+    page.locator(".file-first-home").wait_for(state="visible", timeout=10_000)
 
 
 
