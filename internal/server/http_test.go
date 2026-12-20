@@ -412,7 +412,7 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 		taskMultipartPart{field: "attachment", filename: "second.csv", isFile: true, data: []byte("value,2")},
 		taskMultipartPart{field: "attachment", filename: "order.xls", isFile: true, data: []byte("legacy workbook")},
 		taskMultipartPart{field: "attachment", filename: "prices.xlsx", isFile: true, data: []byte("modern workbook")},
-		taskMultipartPart{field: "attachment", filename: "future.csv", isFile: true, data: []byte("date,price")})
+		taskMultipartPart{field: "attachment", filename: "未来 order.csv", isFile: true, data: []byte("date,price")})
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("multipart task = %d %s", firstResponse.Code, firstResponse.Body)
 	}
@@ -446,20 +446,20 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 			if len(task.Attachments) != 5 {
 				t.Fatalf("attachment count = %d, want five", len(task.Attachments))
 			}
-			for _, name := range []string{"private.txt", "second.csv", "order.xls", "prices.xlsx", "future.csv"} {
-				if !strings.Contains(task.Prompt, "/opt/lile-attachment/"+name) {
+			for _, name := range []string{"private.txt", "second.csv", "order.xls", "prices.xlsx", "未来 order.csv"} {
+				if !strings.Contains(task.Prompt, "/opt/lite-attachment/"+name) {
 					t.Fatalf("task brief omitted attachment %s", name)
 				}
 			}
 			if task.Attachments[0].Name != "private.txt" || !bytes.Equal(task.Attachments[0].Bytes, marker) {
 				t.Fatalf("attachment contents/name changed: %+v", task.Attachments)
 			}
-			if !strings.Contains(task.Prompt, "/opt/lile-attachment/private.txt") {
+			if !strings.Contains(task.Prompt, "/opt/lite-attachment/private.txt") {
 				t.Fatalf("task brief omitted host attachment location: %q", task.Prompt)
 			}
 		} else {
 			withoutAttachment++
-			if strings.Contains(task.Prompt, "/opt/lile-attachment") {
+			if strings.Contains(task.Prompt, "/opt/lite-attachment") {
 				t.Fatal("task without attachment received an attachment location")
 			}
 		}

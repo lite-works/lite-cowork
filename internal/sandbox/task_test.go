@@ -11,7 +11,7 @@ import (
 func TestInputArchiveAttachmentIsPrivateAndReadOnly(t *testing.T) {
 	base := t.TempDir()
 	marker := []byte("private-archive-marker")
-	task := Task{Base: base, Attachments: []Attachment{{Name: "attached.txt", Bytes: marker}, {Name: "second.csv", Bytes: []byte("total,42")}}}
+	task := Task{Base: base, Attachments: []Attachment{{Name: "attached.txt", Bytes: marker}, {Name: "订货 sheet.csv", Bytes: []byte("total,42")}}}
 	var archive bytes.Buffer
 	if err := task.writeInputArchive(&archive); err != nil {
 		t.Fatal(err)
@@ -29,20 +29,20 @@ func TestInputArchiveAttachmentIsPrivateAndReadOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		switch header.Name {
-		case "opt/lile-attachment/":
+		case "opt/lite-attachment/":
 			copy := *header
 			directory = &copy
-		case "opt/lile-attachment/attached.txt":
+		case "opt/lite-attachment/attached.txt":
 			copy := *header
 			file = &copy
 			content, err = io.ReadAll(reader)
 			if err != nil {
 				t.Fatal(err)
 			}
-		case "opt/lile-attachment/second.csv":
+		case "opt/lite-attachment/订货 sheet.csv":
 			b, e := io.ReadAll(reader)
 			second = e == nil && header.Mode == 0444 && string(b) == "total,42"
-		case "work/attached.txt", "work/second.csv":
+		case "work/attached.txt", "work/订货 sheet.csv":
 			t.Fatal("attachment leaked into /work")
 		}
 	}
