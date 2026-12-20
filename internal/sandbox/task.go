@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	image              = "lile-runner:r4"
+	image              = "lile-runner:r5"
 	MaxAttachments     = 20
 	MaxAttachmentBytes = 16 << 20
 )
