@@ -134,6 +134,8 @@ func TestSchedulesAPITogglesAndDeletes(t *testing.T) {
 }
 
 func TestSchedulesAPIRunRecordsTheCompanionReason(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	t.Setenv("LILE_APPS_DATA_DIR", t.TempDir())
 	_, _, h := testApp(t)
 	w := request(t, h, http.MethodPost, "/api/schedules", map[string]any{
 		"name": "Daily News", "kind": "app", "appId": "news", "action": "daily-news", "cadence": "daily", "time": "08:00", "enabled": true,

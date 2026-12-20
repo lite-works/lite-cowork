@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -198,6 +200,9 @@ func (a *App) dispatchSchedule(sc schedule.Schedule) (schedule.Outcome, error) {
 	case schedule.KindPrompt:
 		return a.runScheduledPrompt(sc)
 	case schedule.KindApp:
+		if _, err := os.Lstat(filepath.Join(a.miniappRoot("news"), "package.liteapp")); sc.AppID == "news" && !os.IsNotExist(err) {
+			return a.runInstalledNews(sc)
+		}
 		return a.runScheduledApp(sc)
 	}
 	return schedule.Outcome{}, errors.New("this schedule has no runnable kind")
