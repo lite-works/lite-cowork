@@ -196,7 +196,7 @@ func (t Task) writeInputArchive(dst io.Writer) error {
 	tw := tar.NewWriter(dst)
 	put := func(name string, data []byte, mode int64) error {
 		uid := 1000
-		if strings.HasPrefix(name, "opt/skill/") || strings.HasPrefix(name, "opt/lile-attachment/") || name == "tmp/lile.cjs" {
+		if strings.HasPrefix(name, "opt/skill/") || strings.HasPrefix(name, "opt/lite-attachment/") || name == "tmp/lile.cjs" {
 			uid = 0
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Uid: uid, Gid: uid}); err != nil {
@@ -235,13 +235,13 @@ func (t Task) writeInputArchive(dst io.Writer) error {
 	}
 	if err == nil && len(t.Attachments) > 0 {
 		if err = ValidateAttachments(t.Attachments); err == nil {
-			err = tw.WriteHeader(&tar.Header{Name: "opt/lile-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
+			err = tw.WriteHeader(&tar.Header{Name: "opt/lite-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
 		}
 		for _, file := range t.Attachments {
 			if err != nil {
 				break
 			}
-			err = put(path.Join("opt/lile-attachment", file.Name), file.Bytes, 0444)
+			err = put(path.Join("opt/lite-attachment", file.Name), file.Bytes, 0444)
 		}
 	}
 	return errors.Join(err, tw.Close())
