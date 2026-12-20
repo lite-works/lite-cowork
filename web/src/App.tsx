@@ -1,3 +1,4 @@
+import {ReportFiles, selectionError} from "./ReportFiles";
 import { confirmAction } from "./confirmAction";
 import { SkillIcon, Skills } from "./Skills";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
@@ -83,8 +84,8 @@ type MainPanel = "workspace" | "brain" | "schedules";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied", "rejected"].includes(status);
-const MAX_TASK_ATTACHMENT_BYTES = 16 * 1024 * 1024;
-type ComposerAttachment = { file: File; workspace: string; taskId: string | null };
+
+type ComposerAttachment = { file: File[]; workspace: string; taskId: string | null };
 
 const copy = {
   zh: {
@@ -610,6 +611,10 @@ function App() {
   };
   const dropLocalFile = async (event: React.DragEvent<HTMLElement>) => {
     event.preventDefault();
+    if(event.dataTransfer.files.length>1) {
+      if(!busy) selectComposerAttachment(Array.from(event.dataTransfer.files));
+      return;
+    }
     const picked = event.dataTransfer.files[0];
     if (!picked) return;
     if (picked.size > 16 * 1024 * 1024) { setError(lang === "zh" ? "请选择不超过 16 MiB 的文件" : "Choose a file up to 16 MiB"); return; }
@@ -874,17 +879,17 @@ function App() {
     pendingAttachmentRef.current = attachment;
     setPendingAttachment(attachment);
   };
-  const selectComposerAttachment = (picked: File) => {
-    const context = composerContextRef.current;
-    if (!context.workspace) return;
-    if (picked.size > MAX_TASK_ATTACHMENT_BYTES) {
-      setError(c.attachmentTooLarge);
-      return;
-    }
-    updateComposerAttachment({ ...context, file: picked });
+  const selectComposerAttachment = (picked: File[]) => {
+    const file = [...(activeComposerAttachment || []), ...picked];
+    const issue = selectionError(file, lang === "zh");
+    if (issue) return setError(issue);
+    updateComposerAttachment({ ...composerContextRef.current, file });
     setError("");
   };
-  const clearComposerAttachment = () => updateComposerAttachment(null);
+  const clearComposerAttachment = (removed?:File) => {
+    const file = activeComposerAttachment?.filter(f=>f!==removed);
+    updateComposerAttachment(removed && file?.length ? {...composerContextRef.current,file} : null);
+  };
   useEffect(() => {
     const attachment = pendingAttachmentRef.current;
     if (attachment && (attachment.workspace !== workspace || attachment.taskId !== selected)) {
@@ -2199,9 +2204,9 @@ function Composer({
   insertSuggestion: (v: string, k: "files" | "skills") => void;
   files: string[];
   input: React.RefObject<HTMLTextAreaElement>;
-  attachment: File | null;
-  onSelectAttachment: (file: File) => void;
-  onRemoveAttachment: () => void;
+  attachment: File[] | null;
+  onSelectAttachment: (file: File[]) => void;
+  onRemoveAttachment: (file: File) => void;
   skill: string;
   setSuggestions: (v: "files" | "skills" | null) => void;
   onAddWorkspace: () => void;
@@ -2213,6 +2218,13 @@ function Composer({
       : state.workspaces.length
         ? files
         : [];
+  const [preview,setPreview] = useState<File|"all">();
+  const send = () => {
+    if (attachment && attachment.length>1 && !skill) return setPreview("all");
+    const report = attachment?.find(f=>/\.(csv|tsv|xlsx?|xlsm|xlsb|ods|txt|md|json|docx|pdf)$/i.test(f.name));
+    if (report && !skill) setPreview(report);
+    else onSubmit();
+  };
   const hasWorkspace = !!workspace;
   const composerFileInput = useRef<HTMLInputElement>(null);
   const [stopping, setStopping] = useState(false);
@@ -2225,7 +2237,9 @@ function Composer({
     return () => window.clearTimeout(timer);
   }, [voiceHint]);
   return (
-    <div data-voice-composer="main" className={`composer-card ${compact ? "compact" : ""}`}>
+    <div data-voice-composer="main"
+      onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault()}}
+      onDrop={e=>{e.preventDefault();e.stopPropagation();if(!busy && e.dataTransfer.files.length) onSelectAttachment?.(Array.from(e.dataTransfer.files))}} className={`composer-card ${compact ? "compact" : ""}`}>
       <div className="composer-input-wrap" title={c.command}>
         <textarea
           ref={input}
@@ -2237,7 +2251,7 @@ function Composer({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
-              if (!onStop && !e.repeat) onSubmit();
+              if (!onStop && !e.repeat) send();
             }
             if (e.key === "Escape") setSuggestions(null);
           }}
@@ -2275,15 +2289,10 @@ function Composer({
           </button>
         )}
       </div>
-      {attachment && (
-        <div className="composer-attachment-chip" title={attachment.name} style={{ display: "flex", alignItems: "center", gap: 8, maxWidth: "100%", margin: "0 0 8px", padding: "4px 8px", border: "1px solid currentColor", borderRadius: 8, opacity: 0.8 }}>
-          <Paperclip size={14} aria-hidden="true" />
-          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{attachment.name}</span>
-          <button type="button" title={c.removeAttachment} aria-label={c.removeAttachment} disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={onRemoveAttachment} style={{ display: "flex", alignItems: "center", padding: 2, border: 0, background: "transparent", color: "inherit", cursor: busy ? "default" : "pointer" }}>
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      {!!attachment?.length && prompt.trim() && <button type="button" disabled={busy || !workspace} onClick={onSubmit}>
+        {zh?"用全部附件运行工作区任务（需 Docker）":"Run workspace task with all files (requires Docker)"}
+      </button>}
+      {!!attachment?.length && <ReportFiles open={preview} select={setPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
       {voiceHint && <div role="status" className="voice-hint">{zh
         ? "如未打开语音输入，请按 Win + H。Windows 使用在线语音识别，发送前请检查草稿。"
         : "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review before sending."}</div>}
@@ -2295,7 +2304,7 @@ function Composer({
               if (composerFileInput.current) composerFileInput.current.value = "";
               composerFileInput.current?.click();
             }}
-            disabled={!workspace || busy}
+            disabled={busy}
             aria-label={c.attach} title={c.attach}
           >
             <Paperclip size={18} />
@@ -2333,7 +2342,7 @@ function Composer({
             </button>
           ) : (
             <button type="button" className="send-button" aria-label={c.run} title={c.run}
-              disabled={!prompt.trim() || !workspace || busy} onClick={onSubmit}>
+              disabled={!prompt.trim() || !workspace || busy} onClick={send}>
               {busy ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
             </button>
           )}
@@ -2354,11 +2363,11 @@ function Composer({
       <input
         ref={composerFileInput}
         hidden
-        type="file"
+        type="file" multiple
         onChange={(event) => {
-          const picked = event.currentTarget.files?.[0];
+          const picked = Array.from(event.currentTarget.files || []);
           event.currentTarget.value = "";
-          if (picked) onSelectAttachment(picked);
+          if (picked.length) onSelectAttachment(picked);
         }}
       />
     </div>

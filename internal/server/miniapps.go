@@ -140,6 +140,10 @@ func (a *App) installMiniapp(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) installPackage(data []byte) (miniapp.Manifest, error) {
+	return a.stagePackage(data, true)
+}
+
+func (a *App) stagePackage(data []byte, replace bool) (miniapp.Manifest, error) {
 	var zero miniapp.Manifest
 	base := a.miniappsRoot()
 	if err := os.MkdirAll(base, 0700); err != nil {
@@ -177,7 +181,13 @@ func (a *App) installPackage(data []byte) (miniapp.Manifest, error) {
 	if err = os.WriteFile(filepath.Join(temp, ".lile-manifest.json"), encoded, 0600); err != nil {
 		return zero, err
 	}
-	if err = replaceMiniappDir(base, temp, manifest.ID); err != nil {
+	if replace {
+		err = replaceMiniappDir(base, temp, manifest.ID)
+	} else {
+		// Never replace a package that another host installed during startup.
+		err = os.Rename(temp, filepath.Join(base, manifest.ID))
+	}
+	if err != nil {
 		return zero, err
 	}
 	a.stopSessions(manifest.ID)

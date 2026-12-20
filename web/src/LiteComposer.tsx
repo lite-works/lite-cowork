@@ -1,3 +1,4 @@
+import {selectionError} from "./ReportFiles";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Minus, Paperclip } from "lucide-react";
 import { Composer, copy } from "./Composer";
@@ -253,10 +254,20 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       run.current = undefined; setBusy(false); setUnread(true);
     }
   }
+  const [reports,setReports] = useState<File[]>([]);
+  const [issue,setIssue] = useState("");
+  function addReports(files:File[]){
+    if(busy) return;
+    const next=[...reports,...files];
+    const error=selectionError(next,lang==="zh");
+    setIssue(error);
+    if(!error) setReports(next);
+    setOpen(true);
+  }
   const label = t("Ask Cowork","让 Cowork 操作");
   return <aside className="lite-agent" aria-label={label}
-    onDragOver={e=>{if(filesEnabled && e.dataTransfer.types.includes("Files")) e.preventDefault()}}
-    onDrop={e=>{if(filesEnabled && e.dataTransfer.files.length){e.preventDefault();e.stopPropagation();void attach(Array.from(e.dataTransfer.files))}}}>
+    onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault()}}
+    onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();e.stopPropagation();addReports(Array.from(e.dataTransfer.files))}}}>
     <button className="lite-agent-toggle" hidden={open} aria-expanded={open} onClick={() => setOpen(true)}>
       <Bot size={18}/> {busy ? t("Working…","执行中…") : unread ? t("View result","查看结果") : label}
     </button>
@@ -292,12 +303,14 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
           onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void attach(files)}}/>
         <button disabled={busy||reading} onClick={()=>picker.current?.click()}><Paperclip size={15}/>{reading?t("Reading files…","正在读取…"):cellar?t("Add reports","添加报表"):t("Add sources","添加素材")}</button>
       </div>}
+      {issue && <small role="alert">{issue}</small>}
+      {filesEnabled && reports.length>0 && <button disabled={busy} onClick={()=>void attach(reports)}>{t("Review import in app","在应用中核对导入")}</button>}
       <Composer compact appPlaceholder={t("What should I do in ","想让我在")+name+t("?","中做什么？")}
         documentName={name} c={copy[lang]} input={input} prompt={prompt} setPrompt={setPrompt}
         busy={busy} onSubmit={submit} onStop={busy ? async () => run.current?.abort() : undefined}
         workspace="" workspaces={[]} state={{skills:[],workspaces:[]}} files={[]} skill="" suggestions={null}
         accessControl={null} onWorkspace={()=>{}} onAddWorkspace={()=>{}} setSuggestions={()=>{}}
-        insertSuggestion={()=>{}} attachment={null} onRemoveAttachment={()=>{}}/>
+        insertSuggestion={()=>{}} attachment={reports} onSelectAttachment={addReports} onRemoveAttachment={f=>{setReports(reports.filter(x=>x!==f));setIssue("")}}/>
     </div>
   </aside>;
 }

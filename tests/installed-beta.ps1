@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Install')]
 param(
     [Parameter(Mandatory=$true, ParameterSetName='Install')][string] $SetupPath,
+    [Parameter(ParameterSetName='Install')][switch] $BundledLiteApps,
     [Parameter(ParameterSetName='Install')][string] $UpgradeFrom,
     [Parameter(ParameterSetName='Install')][scriptblock] $BeforeUpgrade,
     [Parameter(Mandatory=$true)][string] $SessionDir,
@@ -92,6 +93,9 @@ try {
     # names for compatibility. Every other staged root keeps its relative path.
     $nameMap = @{ 'Lite-Cowork.exe' = 'lile.exe'; 'Lite-Cowork-Launcher.exe' = 'lile-launcher.exe' }
     $stagedRoots = @('Lite-Cowork.exe','Lite-Cowork-Launcher.exe','browser','demo','docs')
+    if ($BundledLiteApps) {
+        $stagedRoots += @('liteapps\News.liteapp','liteapps\Ordering.liteapp')
+    }
     $staged = @(
         foreach ($entry in $stagedRoots) {
             $source = Join-Path $stage $entry

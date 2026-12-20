@@ -47,7 +47,7 @@ function columnIndexOf(name: string): number {
 }
 
 /** Open a package with hard bounds on entries and decompressed size. */
-async function openPackage(bytes: Uint8Array): Promise<{ zip: JSZip; issues: ReportIssue[] }> {
+export async function openPackage(bytes: Uint8Array): Promise<{ zip: JSZip; issues: ReportIssue[] }> {
   const issues: ReportIssue[] = [];
   const zip = await JSZip.loadAsync(bytes, { checkCRC32: false });
   budgets.set(zip, { used: 0 });

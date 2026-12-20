@@ -407,7 +407,7 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 		return nil
 	}
 	marker := []byte("task-private-attachment-marker-4e6e")
-	firstResponse := postMultipartTask(t, h, Task{Workspace: project.ID, Engine: "codex", Prompt: "read the supplied file"}, taskMultipartPart{field: "attachment", filename: "private.txt", isFile: true, data: marker})
+	firstResponse := postMultipartTask(t, h, Task{Workspace: project.ID, Engine: "codex", Prompt: "read the supplied file"}, taskMultipartPart{field: "attachment", filename: "private.txt", isFile: true, data: marker}, taskMultipartPart{field: "attachment", filename: "second.csv", isFile: true, data: []byte("value,2")})
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("multipart task = %d %s", firstResponse.Code, firstResponse.Body)
 	}
@@ -436,10 +436,13 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 	}
 	withAttachment, withoutAttachment := 0, 0
 	for _, task := range received {
-		if task.Attachment != nil {
+		if len(task.Attachments) > 0 {
 			withAttachment++
-			if task.Attachment.Name != "private.txt" || !bytes.Equal(task.Attachment.Bytes, marker) {
-				t.Fatalf("attachment contents/name changed: %+v", task.Attachment)
+			if len(task.Attachments) != 2 || task.Attachments[1].Name != "second.csv" || string(task.Attachments[1].Bytes) != "value,2" || !strings.Contains(task.Prompt, "/opt/lile-attachment/second.csv") {
+				t.Fatal("second attachment did not reach the task")
+			}
+			if task.Attachments[0].Name != "private.txt" || !bytes.Equal(task.Attachments[0].Bytes, marker) {
+				t.Fatalf("attachment contents/name changed: %+v", task.Attachments)
 			}
 			if !strings.Contains(task.Prompt, "/opt/lile-attachment/private.txt") {
 				t.Fatalf("task brief omitted host attachment location: %q", task.Prompt)
@@ -493,13 +496,20 @@ func TestTaskMultipartRejectsUnsafeAndAmbiguousInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tooMany := make([]taskMultipartPart, sandbox.MaxAttachments+1)
+	for i := range tooMany {
+		tooMany[i] = taskMultipartPart{field: "attachment", filename: fmt.Sprintf("file%d.csv", i), isFile: true}
+	}
 	cases := []struct {
 		name  string
 		input Task
 		parts []taskMultipartPart
 	}{
 		{name: "traversal", parts: []taskMultipartPart{{field: "attachment", filename: "../private.txt", isFile: true}}},
-		{name: "multiple files", parts: []taskMultipartPart{{field: "attachment", filename: "one.txt", isFile: true}, {field: "attachment", filename: "two.txt", isFile: true}}},
+		{name: "empty multipart"},
+		{name: "too many", parts: tooMany},
+		{name: "oversized total", parts: []taskMultipartPart{{field: "attachment", filename: "first.txt", isFile: true, data: make([]byte, sandbox.MaxAttachmentBytes)}, {field: "attachment", filename: "second.txt", isFile: true, data: []byte("x")}}},
+		{name: "duplicate names", parts: []taskMultipartPart{{field: "attachment", filename: "one.txt", isFile: true}, {field: "attachment", filename: "ONE.txt", isFile: true}}},
 		{name: "unexpected field", parts: []taskMultipartPart{{field: "other", data: []byte("x")}}},
 		{name: "caller id", input: Task{ID: "a35b1a39-b908-482a-99a6-adc98cff6521"}},
 		{name: "oversized file", parts: []taskMultipartPart{{field: "attachment", filename: "large.bin", isFile: true, data: make([]byte, sandbox.MaxAttachmentBytes+1)}}},
