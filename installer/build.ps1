@@ -124,11 +124,21 @@ try {
     foreach ($name in @('lile-browser.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt','NOTICE.txt')) {
         if (-not (Test-Path (Join-Path $browserStage $name))) { throw "Browser build output is missing $name." }
     }
-    $webViewBootstrapper = Join-Path $build 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
-    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $webViewBootstrapper
-    $webViewSignature = Get-AuthenticodeSignature -FilePath $webViewBootstrapper
-    if ($webViewSignature.Status -ne 'Valid' -or $webViewSignature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
-        throw "Microsoft WebView2 bootstrapper signature verification failed (status: $($webViewSignature.Status), signer: $($webViewSignature.SignerCertificate.Subject))."
+    # Pin the full x64 Evergreen standalone payload resolved from Microsoft LinkId=2124701.
+    # The small online bootstrapper has the same signer and file description.
+    $runtime = Join-Path $build 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    $runtimeUrl = 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/d12b912b-206f-4527-a4ae-0133f69b69e6/MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    $runtimeHash = '6CC7C2C8B4B220AAC1D593AA80B1BEC425933CFC5C57F2A0156409FC13580E01'
+    if (-not (Test-Path -LiteralPath $runtime -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ne $runtimeHash) {
+        Invoke-WebRequest -Uri $runtimeUrl -OutFile $runtime
+        if ((Get-FileHash -LiteralPath $runtime -Algorithm SHA256).Hash -ne $runtimeHash) {
+            throw 'WebView2 x64 standalone installer checksum mismatch.'
+        }
+    }
+    $signature = Get-AuthenticodeSignature -LiteralPath $runtime
+    if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
+        throw "WebView2 x64 standalone installer signature verification failed ($($signature.Status))."
     }
 
     Push-Location $repo
@@ -162,7 +172,9 @@ try {
     Assert-PublishedDist
     $checksum = ((Get-Content -LiteralPath (Join-Path $out 'Lite-Cowork-Setup.exe.sha256') -Raw).Trim() -split '\s+')[0].ToUpperInvariant()
     if ($checksum -ne $hash.Hash) { throw "The published checksum does not match the setup: expected $($hash.Hash), got $checksum" }
-    Write-Host "Built $setup"
+    $setupBytes = (Get-Item -LiteralPath $setup).Length
+    Write-Host "Built $setup ($setupBytes bytes)"
+    if ($setupBytes -ge 500000000) { Write-Warning 'Setup reached the 500 MB distribution target.' }
     Write-Host "SHA256 $($hash.Hash)"
 } finally {
     if ($temporaryCompiler -and (Test-Path $tempRoot)) {

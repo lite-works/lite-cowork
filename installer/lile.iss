@@ -21,6 +21,7 @@ DefaultDirName={localappdata}\Programs\Lite Cowork
 UsePreviousAppDir=yes
 DefaultGroupName=Lite Cowork
 PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=Lite-Cowork-Setup
@@ -36,12 +37,12 @@ ChangesEnvironment=no
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
+Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy nocompression
 Source: "{#BuildDir}\Lite-Cowork.exe"; DestDir: "{app}"; DestName: "lile.exe"; Flags: ignoreversion
 Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestDir: "{app}"; DestName: "lile-launcher.exe"; Flags: ignoreversion
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.lileapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: createvalueifdoesntexist uninsdeletevalue
@@ -117,7 +118,7 @@ function WebView2RuntimeInstalled: Boolean;
 var
   Version: String;
 begin
-  Result := (RegQueryStringValue(HKLM, WebView2ClientKey, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+  Result := (RegQueryStringValue(HKLM64, WebView2ClientKey, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
             (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
 end;
 
@@ -258,7 +259,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  BootstrapperPath: String;
+  RuntimeInstaller: String;
 begin
   Result := '';
   { Refuse to replace an installation that still owns legacy apps
@@ -296,11 +297,13 @@ begin
     if not WebView2RuntimeInstalled then
     begin
       ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-      BootstrapperPath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-      if not Exec(BootstrapperPath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        Result := 'Could not start the verified Microsoft WebView2 Runtime installer. Confirm network access and retry setup.'
+      RuntimeInstaller := ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+      if not Exec(RuntimeInstaller, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        Result := 'Could not start the verified Microsoft WebView2 Runtime installer. Check local execution permissions and retry setup.'
       else if ResultCode <> 0 then
-        Result := 'Microsoft WebView2 Runtime setup did not complete. Retry setup after checking network access; no Lite Cowork files were replaced.';
+        Result := 'Microsoft WebView2 Runtime setup failed (exit code ' + IntToStr(ResultCode) + '). No Lite Cowork files were replaced.'
+      else if not WebView2RuntimeInstalled then
+        Result := 'Microsoft WebView2 Runtime was not registered after offline installation. Repair WebView2 and retry setup.';
     end;
   end;
 end;

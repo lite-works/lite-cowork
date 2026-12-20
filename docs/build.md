@@ -20,6 +20,10 @@ pwsh -NoProfile -File .\installer\build.ps1 -Version 0.4.0
 
 The build script stages the standalone host, UI, and installer. Inspect its output for the exact artifact path and digest. Do not assume that app-suite packages or business workers are part of the core installer.
 
+The standard x64 setup embeds the Microsoft Evergreen WebView2 standalone installer. The build reuses the verified file in build/MicrosoftEdgeWebView2RuntimeInstallerX64.exe or downloads it on the build machine. To update the pin, resolve [Microsoft x64 standalone link](https://go.microsoft.com/fwlink/p/?LinkId=2124701), verify the Microsoft signature and update the resolved URL and SHA-256 together. Setup checks machine and user registration and installs the bundled runtime if missing.
+
+For offline acceptance, use a disposable Windows x64 image without WebView2, disable networking before setup and verify runtime registration, launch and local editing. Repeat with an existing runtime. Remote AI services require a connection.
+
 ## Staged artifacts and published output
 
 The build stages exactly two standalone executables, `build/Lite-Cowork.exe` and `build/Lite-Cowork-Launcher.exe`. These two files are the only standalone executables ever handed off. The installer renames them on install to `lile.exe` and `lile-launcher.exe`, so existing installations, shortcuts and the `lile` CLI name keep working.
@@ -32,4 +36,4 @@ Run the checks documented by the repository and record their commands and result
 
 ## Footprint and timing
 
-Measure the actual standalone setup bytes and installed core files. Report whether shared Windows components such as WebView2 are excluded. Measure cold and warm launch to a defined ready state separately, with raw samples and machine details. Current targets are ≤25 MiB installer, ≤100 MiB installed footprint, cold P95 ≤3 seconds, and warm P95 ≤1.5 seconds. Stretch targets are ≤10 MiB and ≤30 MiB. These remain goals until measured.
+Measure the actual standalone setup bytes and installed core files. Report whether shared Windows components such as WebView2 are excluded. Measure cold and warm launch to a defined ready state separately, with raw samples and machine details. Current targets are under 500 MB (500,000,000 bytes) including the offline runtime, ≤100 MiB installed footprint, cold P95 ≤3 seconds, and warm P95 ≤1.5 seconds. These remain goals until measured.
