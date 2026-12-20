@@ -65,45 +65,52 @@ func List(dir string) ([]Skill, error) {
 // Import copies a skill directory into dir. The source must contain SKILL.md.
 // Symbolic links, unsafe path names and likely credentials are rejected.
 func Import(dir, path string) error {
+	_, err := ImportSkill(dir, path)
+	return err
+}
+
+// ImportSkill copies a skill directory into dir and returns the imported
+// skill name, which is the lowercased folder name of the source directory.
+func ImportSkill(dir, path string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
-		return errors.New("skills directory is required")
+		return "", errors.New("skills directory is required")
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return errors.New("skill source must be a real directory")
+		return "", errors.New("skill source must be a real directory")
 	}
 	name := strings.ToLower(filepath.Base(filepath.Clean(path)))
 	if !validName(name) {
-		return fmt.Errorf("invalid skill name %q", name)
+		return "", fmt.Errorf("invalid skill name %q", name)
 	}
 	if isBuiltin(name) {
-		return fmt.Errorf("skill %q is built in and cannot be replaced", name)
+		return "", fmt.Errorf("skill %q is built in and cannot be replaced", name)
 	}
 	files, err := inspectTree(path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if _, ok := files["SKILL.md"]; !ok {
-		return errors.New("skill folder must contain SKILL.md")
+		return "", errors.New("skill folder must contain SKILL.md")
 	}
 	if _, err := parseDescription(files["SKILL.md"]); err != nil {
-		return err
+		return "", err
 	}
 
 	if err := ensureStore(dir); err != nil {
-		return err
+		return "", err
 	}
 	target := filepath.Join(dir, name)
 	if _, err := os.Lstat(target); err == nil {
-		return fmt.Errorf("skill %q already exists", name)
+		return "", fmt.Errorf("skill %q already exists", name)
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return "", err
 	}
 	if err := os.Mkdir(target, 0755); err != nil {
-		return err
+		return "", err
 	}
 	ok := false
 	defer func() {
@@ -114,14 +121,14 @@ func Import(dir, path string) error {
 	for rel, data := range files {
 		to := filepath.Join(target, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(to), 0755); err != nil {
-			return err
+			return "", err
 		}
 		if err := os.WriteFile(to, data, 0644); err != nil {
-			return err
+			return "", err
 		}
 	}
 	ok = true
-	return nil
+	return name, nil
 }
 
 // Set persists the enabled state for an installed or built-in skill.

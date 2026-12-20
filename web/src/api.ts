@@ -1,28 +1,19 @@
+import type {ReportEdit} from "./reportEdits";
 import type { AppState, Task, Workspace, Skill } from "./types";
 
 export class ApiError extends Error {
-  readonly status: number;
+  readonly code?: string;
+  readonly upstreamStatus?: number;
 
-  constructor(status: number, message: string) {
+  constructor(message: string, code?: string, upstreamStatus?: number) {
     super(message);
     this.name = "ApiError";
-    this.status = status;
+    this.code = code;
+    this.upstreamStatus = upstreamStatus;
   }
 }
 
-async function errorMessage(response: Response): Promise<string> {
-  const fallback = `${response.status} ${response.statusText}`;
-  try {
-    const body = await response.json() as { error?: unknown } | null;
-    if (body && typeof body.error === "string" && body.error) return body.error;
-    return fallback;
-  } catch {
-    // An intermediary may return an entire HTML page. Keep it out of the UI.
-    return fallback;
-  }
-}
-
-export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     credentials: "same-origin",
     ...init,
@@ -34,12 +25,33 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     },
   });
   if (!response.ok) {
-    throw new ApiError(response.status, await errorMessage(response));
+    let message = `${response.status} ${response.statusText}`;
+    let code: string | undefined;
+    let upstreamStatus: number | undefined;
+    try {
+      const body = await response.json() as {
+        error?: unknown;
+        code?: unknown;
+        upstreamStatus?: unknown;
+      };
+      if (typeof body.error === "string") message = body.error;
+      if (typeof body.code === "string") code = body.code;
+      if (typeof body.upstreamStatus === "number" && Number.isInteger(body.upstreamStatus)) {
+        upstreamStatus = body.upstreamStatus;
+      }
+    } catch {
+      /* Keep HTTP message. */
+    }
+    throw new ApiError(message, code, upstreamStatus);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 export const api = {
+  planReportEdits: (prompt:string, context:string, signal:AbortSignal) =>
+    request<{edits:ReportEdit[]}>("/api/reports/edit", {method:"POST", body:JSON.stringify({prompt,context}),signal}),
+  askReport: (prompt:string, context:string, signal:AbortSignal) =>
+    request<{answer:string}>("/api/reports/ask", {method:"POST", body:JSON.stringify({prompt,context}),signal}),
   installedApps: () => request<{apps: {icon?: string; id: string; name: {en: string; zh?: string}; version: string}[]}>("/api/apps/catalog"),
   openApps: (appId?: string) => request<{ ok: boolean }>("/api/apps/open", {
     method: "POST", body: appId ? JSON.stringify({ appId }) : undefined,
@@ -57,18 +69,25 @@ export const api = {
       body: JSON.stringify({ token }),
     }),
   createTask: (input: {
-    liteIO?: import("./LiteIO").Selection;
+    requireSandbox?: boolean;
     workspace: string;
     engine: "claude" | "codex";
     prompt: string;
     skill?: string;
     parent?: string;
     repeatOf?: string;
-  }) =>
-    request<Task>("/api/tasks", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+  }, attachment?: File[]) => {
+    if (!attachment?.length) {
+      return request<Task>("/api/tasks", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    }
+    const body = new FormData();
+    body.append("input", JSON.stringify(input));
+    for (const file of attachment) body.append("attachment", file, file.name);
+    return request<Task>("/api/tasks", { method: "POST", body });
+  },
   cancel: (id: string) =>
     request<Task>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST",
@@ -99,7 +118,13 @@ export const api = {
       { credentials: "same-origin" },
     );
     if (!response.ok) {
-      throw new ApiError(response.status, await errorMessage(response));
+      let message = `${response.status} ${response.statusText}`;
+      try {
+        message = (await response.json()).error || message;
+      } catch {
+        /* Keep HTTP message. */
+      }
+      throw new Error(message);
     }
     return {
       bytes: new Uint8Array(await response.arrayBuffer()),
@@ -107,10 +132,12 @@ export const api = {
     };
   },
   addWorkspace: (path = "") =>
-    request<Workspace>("/api/workspaces", {
+    request<Workspace | { cancelled: true }>("/api/workspaces", {
       method: "POST",
       body: JSON.stringify({ path }),
     }),
+  restoreDefaultWorkspace: () =>
+    request<Workspace>("/api/workspaces/restore-default", { method: "POST" }),
   settings: (patch: {
     provider?: string;
     baseUrl?: string;
@@ -128,6 +155,11 @@ export const api = {
   clearKey: () => request<void>("/api/settings", { method: "DELETE" }),
   check: () =>
     request<{ ok: boolean }>("/api/check", { method: "POST", body: "{}" }),
+  verifyOpenRouterKey: () =>
+    request<{ ok: boolean }>("/api/check?mode=key", {
+      method: "POST",
+      body: "{}",
+    }),
   openBrowser: (url: string) =>
     request<{ ok: boolean }>("/api/browser", {
       method: "POST",
@@ -138,8 +170,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, enabled }),
     }),
-  importSkill: (path: string) =>
-    request<Skill>("/api/skills", {
+  importSkill: (path = "") =>
+    request<{ name: string } | { cancelled: true }>("/api/skills", {
       method: "POST",
       body: JSON.stringify({ path }),
     }),

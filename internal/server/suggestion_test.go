@@ -58,7 +58,7 @@ func TestDocumentSuggestionUsesGrantedSelectionOnly(t *testing.T) {
 		if err := json.Unmarshal(body, &sent); err != nil {
 			t.Fatal(err)
 		}
-		if sent.Model != Model || len(sent.Messages) != 2 || sent.MaxTokens != 1024 || sent.ToolChoice != "none" {
+		if sent.Model != Model || len(sent.Messages) != 2 || sent.MaxTokens != 1024 || sent.ToolChoice != "" {
 			t.Fatalf("unexpected model request: %#v", sent)
 		}
 		joined := sent.Messages[0].Content + sent.Messages[1].Content

@@ -24,6 +24,7 @@ import time
 from typing import Callable
 import urllib.error
 import urllib.request
+from urllib.parse import urlsplit
 
 from playwright.sync_api import BrowserContext, Page, TimeoutError as PlaywrightTimeoutError, sync_playwright
 
@@ -89,89 +90,10 @@ def close_sidebar(page: Page) -> None:
         shade.wait_for(state="hidden", timeout=5_000)
 
 
-def open_settings(page: Page) -> None:
-    """Open workspace settings, opening the narrow menu first when needed."""
-    trigger = page.get_by_test_id("open-settings")
-    if not trigger.is_visible():
-        menu = page.get_by_test_id("menu")
-        if menu.count() and menu.is_visible():
-            menu.click()
-            trigger.wait_for(state="visible", timeout=10_000)
-    trigger.click()
-
-
-def ensure_english_home(page: Page) -> None:
-    """Switch the UI to English using the stable sidebar new-task label."""
-    label = page.locator(".new-task-button")
-    if not label.is_visible():
-        page.get_by_test_id("menu").click()
-    label.wait_for(state="visible", timeout=15_000)
-    if "New task" in label.inner_text():
-        return
-    open_settings(page)
-    page.get_by_test_id("language-en").click()
-    page.locator(".modal-card .modal-head button").click()
-    label.wait_for(state="visible", timeout=10_000)
-
-
-def check_task_first_regressions(page: Page, output: Path) -> dict[str, object]:
-    """Cover the task-first regressions: cold composer, search Escape, memory return."""
-    results: dict[str, object] = {}
-    io_calls: list[str] = []
-    page.on("request", lambda request: io_calls.append(request.url) if "/api/lite-io" in request.url else None)
-
-    # Cold start: the composer is present and editable without any reveal step.
-    page.reload(wait_until="networkidle", timeout=30_000)
-    io_calls.clear()
-    task_home = page.locator(".task-home")
-    task_home.wait_for(state="visible", timeout=15_000)
-    composer_input = task_home.locator("textarea")
-    composer_input.wait_for(state="visible", timeout=15_000)
-    # The lazy IO capability stays dormant until the composer is engaged.
-    assert not io_calls, f"the IO capability was requested before engagement: {io_calls}"
-    composer_input.click()
-    deadline = time.monotonic() + 10
-    while not io_calls and time.monotonic() < deadline:
-        page.wait_for_timeout(200)
-    assert io_calls, "the IO capability was not requested after the composer was engaged"
-    composer_input.fill("cold start probe")
-    assert composer_input.input_value() == "cold start probe", "the cold composer did not accept input"
-    original_size = page.viewport_size
-    for width, height in [(640, 420), (390, 500), (1366, 768)]:
-        page.set_viewport_size({"width": width, "height": height})
-        page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
-        assert composer_input.input_value() == "cold start probe"
-        for selector in ("textarea", ".attach-button", ".voice-button", ".send-button"):
-            control = page.locator(".composer-dock").locator(selector)
-            assert control.evaluate("""el => {
-                const r = el.getBoundingClientRect()
-                return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
-                    r.right <= innerWidth && r.bottom <= innerHeight &&
-                    el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
-            }"""), f"{selector} clipped or blocked at {width}x{height}"
-        page.screenshot(path=str(output / f"composer-{width}x{height}.png"))
-    if original_size:
-        page.set_viewport_size(original_size)
-    composer_input.fill("")
-    page.screenshot(path=str(output / "task-home-cold-composer.png"), full_page=True)
-    results["cold_composer"] = "the composer is visible and editable on a cold task-first home"
-    results["lazy_io"] = "the IO capability loads only after the composer is engaged"
-
-    # Search opens with the shortcut and closes with Escape.
-    page.locator(".task-home h1").click()
-    page.keyboard.press("Control+/")
-    search_modal = page.locator(".search-modal")
-    search_modal.wait_for(state="visible", timeout=10_000)
-    page.screenshot(path=str(output / "task-home-search-open.png"), full_page=True)
-    page.keyboard.press("Escape")
-    search_modal.wait_for(state="hidden", timeout=10_000)
-    results["search_escape"] = "the search modal closed on Escape"
-    return results
-
-
 def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Path, output: Path) -> dict[str, object]:
     console_errors: list[str] = []
     http_errors: list[dict[str, object]] = []
+    blocked_external_requests: list[dict[str, object]] = []
     results: dict[str, object] = {"themes": {}, "previews": {}}
 
     def capture_preview(name: str, filename: str, verify: Callable[[], dict[str, object]]) -> None:
@@ -206,44 +128,60 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
             results["browser"] = str(executable)
         context: BrowserContext = browser.new_context(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
         context.add_init_script("if (window.top === window) { localStorage.setItem('lile-lang', 'en'); localStorage.setItem('lile-theme', 'light'); }")
+
+        local_port = urlsplit(base_url).port
+
+        def allow_local_request(route) -> None:
+            target = urlsplit(route.request.url)
+            if target.scheme == "http" and target.hostname == "127.0.0.1" and target.port == local_port:
+                route.continue_()
+                return
+            blocked_external_requests.append({
+                "scheme": target.scheme,
+                "host": target.hostname,
+                "port": target.port,
+            })
+            route.abort()
+
+        context.route("**/*", allow_local_request)
         page = context.new_page()
         page.on("pageerror", lambda error: console_errors.append(f"pageerror: {getattr(error, 'stack', str(error))}"))
         page.on("console", lambda message: console_errors.append(f"console.error: {message.text} at {message.location}") if message.type == "error" else None)
         page.on("response", lambda response: http_errors.append({"status": response.status, "url": response.url}) if response.status >= 400 else None)
         page.goto(f"{base_url}/#local={ephemeral_token}", wait_until="networkidle", timeout=20_000)
         assert_visible(page, ".app-shell", "desktop home")
-        # Task-first home: the composer is visible immediately, with no reveal
-        # step, and the direct file actions stay on the home surface.
-        task_home = page.locator(".task-home")
-        task_home.wait_for(state="visible", timeout=15_000)
-        ensure_english_home(page)
-        task_home.locator("textarea").wait_for(state="visible", timeout=15_000)
-        assert page.get_by_test_id("show-ai-task").count() == 0, "the composer must not sit behind a reveal button"
-        assert page.locator(".ai-task-reveal").count() == 0, "the obsolete reveal container must be gone"
+        home_heading = page.locator(".file-first-home .hero h1")
+        home_heading.wait_for(state="visible")
+        if "Start with a file" not in home_heading.inner_text():
+            page.locator(".lang-button").click()
+            page.locator(".file-first-home .hero h1", has_text="Start with a file").wait_for(timeout=5_000)
         assert page.get_by_test_id("open-native-file").count() == 1
         assert page.get_by_test_id("new-native-draft").count() == 1
-        sidebar = page.locator(".app-shell > .sidebar")
-        assert sidebar.is_visible(), "the desktop sidebar must stay visible"
-        sidebar_width = sidebar.bounding_box()["width"]
-        assert sidebar_width <= 320, f"the desktop menu must stay narrow, got {sidebar_width}px"
+        home = page.get_by_test_id("task-entry-home")
+        for control in ("textarea", ".workspace-select", ".attach-button", ".voice-button", ".send-button .lucide-arrow-up"):
+            assert home.locator(control).is_visible(), f"Home composer missing {control}"
+        assert page.get_by_test_id("schedule-task-home").is_visible()
+        assert page.get_by_test_id("show-ai-task").count() == 0
         assert page.get_by_test_id("recent-files").count() == 0, "empty recent-files section should be hidden"
         assert page.get_by_test_id("sales-report-action").count() == 0
         page.screenshot(path=str(output / "home-empty-light-en-large.png"), full_page=True)
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=str(output / "home-empty-light-en-small.png"), full_page=True)
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("language-zh").click()
         page.locator(".modal-card .modal-head button").click()
-        page.locator(".task-home h1").wait_for(timeout=5_000)
+        page.get_by_role("heading", name="从一个文件开始").wait_for(timeout=5_000)
         page.screenshot(path=str(output / "home-empty-light-zh-small.png"), full_page=True)
         page.set_viewport_size({"width": 1440, "height": 1000})
         page.screenshot(path=str(output / "home-empty-light-zh-large.png"), full_page=True)
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("language-en").click()
         page.locator(".modal-card .modal-head button").click()
-        results["home"] = "task-first home shows the composer immediately with Open file and New document actions; empty recents are hidden; English and Chinese at desktop and mobile sizes"
+        results["home"] = "Home displays the full composer, Open file, New document and Schedule a task; empty recents are hidden; English and Chinese at desktop and mobile sizes"
 
         # The home was captured with no workspace. Add a disposable fixture only
         # for the independent preview checks below.
@@ -254,37 +192,39 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
 
         # Exercise the settings surface and verify the theme controls update CSS.
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
         page.get_by_role("heading", name="Workspace settings").wait_for()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_test_id("engine-claude").wait_for()
+        page.get_by_test_id("settings-section-workspace").click()
         page.get_by_test_id("manage-skills").wait_for()
         page.get_by_test_id("manage-memory").wait_for()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_role("button", name="Dark").click()
         dark_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         page.screenshot(path=str(output / "settings-dark.png"), full_page=True)
         page.locator(".modal-card .modal-head button").click()
         page.screenshot(path=str(output / "home-empty-dark-en-large.png"), full_page=True)
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_role("button", name="Light").click()
         light_background = page.locator(".app-shell").evaluate("el => getComputedStyle(el).getPropertyValue('--bg').trim()")
         results["themes"] = {"dark": dark_background, "light": light_background}
         assert dark_background and light_background and dark_background != light_background, (
             f"theme controls did not change --bg (dark={dark_background!r}, light={light_background!r})"
         )
+        page.get_by_test_id("settings-section-workspace").click()
         page.get_by_test_id("manage-memory").click()
         assert_visible(page, ".brain-panel", "Second Brain entry from settings")
         page.screenshot(path=str(output / "settings-memory.png"), full_page=True)
         page.locator(".brain-back").click()
-        # Memory returns to the settings modal it was opened from.
-        page.get_by_role("heading", name="Workspace settings").wait_for(timeout=10_000)
-        results["memory_return"] = "Second Brain returned to the settings modal that opened it"
-        page.locator(".modal-card .modal-head button").click()
 
         # Engine choice now lives in settings; verify it updates there without
         # submitting a task or invoking an engine.
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         codex = page.get_by_test_id("engine-codex")
         codex.wait_for(state="visible")
         page.screenshot(path=str(output / "settings-engine.png"), full_page=True)
@@ -295,7 +235,8 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
 
         # Open the skills manager and confirm the embedded built-ins are visible.
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-workspace").click()
         page.get_by_test_id("manage-skills").click()
         page.get_by_role("heading", name="Skills").wait_for()
         skill_names = page.locator(".skill-info b").all_text_contents()
@@ -303,11 +244,6 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         page.screenshot(path=str(output / "skills.png"), full_page=True)
         results["skills"] = skill_names
         page.locator(".modal-card .modal-head button").click()
-        # Skills, like Memory, returns to its originating settings dialog.
-        settings = page.get_by_role("dialog", name="Workspace settings")
-        settings.wait_for(state="visible")
-        settings.locator(".modal-head button").click()
-        settings.wait_for(state="hidden")
 
         # Browse the four generated formats through the actual artifact drawer.
         page.set_viewport_size({"width": 390, "height": 844})
@@ -386,13 +322,11 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         # Capture the final home in light mode and fail on browser runtime errors.
         page.get_by_role("button", name="Close preview", exact=True).first.click()
         close_sidebar(page)
-        open_settings(page)
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("settings-section-general").click()
         page.get_by_role("button", name="Light").click()
         page.locator(".modal-card .modal-head button").click()
         page.screenshot(path=str(output / "home-final-light.png"), full_page=True)
-
-        # Task-first regressions run last so the flow above stays untouched.
-        results["task_first_regressions"] = check_task_first_regressions(page, output)
         results["console_errors"] = console_errors
         results["http_errors"] = http_errors
         preview_failures = [f"{name}: {result['error']}" for name, result in results["previews"].items() if result["status"] != "passed"]
@@ -400,6 +334,9 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
             preview_failures.append("browser console/runtime errors: " + " | ".join(console_errors))
         if http_errors:
             preview_failures.append("HTTP errors: " + json.dumps(http_errors))
+        results["blocked_external_requests"] = blocked_external_requests
+        if blocked_external_requests:
+            preview_failures.append("non-local browser requests were blocked: " + json.dumps(blocked_external_requests))
         results["failures"] = preview_failures
         context.close()
         browser.close()
@@ -438,6 +375,17 @@ def main() -> int:
             with log_path.open("wb") as log:
                 env = os.environ.copy()
                 env["LILE_DATA_DIR"] = str(data_dir)
+                profile_dir = temp / "user-profile"
+                roaming_dir = profile_dir / "AppData" / "Roaming"
+                local_dir = profile_dir / "AppData" / "Local"
+                for directory in (profile_dir, roaming_dir, local_dir):
+                    directory.mkdir(parents=True, exist_ok=True)
+                env["USERPROFILE"] = str(profile_dir)
+                env["HOME"] = str(profile_dir)
+                env["APPDATA"] = str(roaming_dir)
+                env["LOCALAPPDATA"] = str(local_dir)
+                for name in ("OPENROUTER_API_KEY", "BADLANDS_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"):
+                    env.pop(name, None)
                 process = subprocess.Popen(
                     [str(binary), "serve", "--port", str(port)],
                     cwd=ROOT,

@@ -17,9 +17,11 @@ AppId={{E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}
 AppName=Lite Cowork
 AppVersion={#AppVersion}
 AppPublisher=Lite Cowork
-DefaultDirName={localappdata}\Programs\lile
+DefaultDirName={localappdata}\Programs\Lite Cowork
+UsePreviousAppDir=yes
 DefaultGroupName=Lite Cowork
 PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
 OutputBaseFilename=Lite-Cowork-Setup
@@ -35,12 +37,24 @@ ChangesEnvironment=no
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
 [Files]
-Source: "{#BuildDir}\lile.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#BuildDir}\lile-launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
+#ifdef BundledLiteApps
+Source: "{#BuildDir}\liteapps\News.liteapp"; DestDir: "{app}\liteapps"; Flags: ignoreversion
+Source: "{#BuildDir}\liteapps\Ordering.liteapp"; DestDir: "{app}\liteapps"; Flags: ignoreversion
+#endif
+Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestName: "Cowork-Preflight.exe"; Flags: dontcopy
+Source: "{#BuildDir}\Lite-Cowork.exe"; DestDir: "{app}"; DestName: "lile.exe"; Flags: ignoreversion
+Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestDir: "{app}"; DestName: "lile-launcher.exe"; Flags: ignoreversion
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy
+Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy nocompression
+
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\.lileapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: createvalueifdoesntexist uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.liteapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.lileapp\OpenWithProgids"; ValueType: none; ValueName: "LiteCowork.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package"; ValueType: string; ValueData: "Lite Cowork App"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package\shell\open\command"; ValueType: string; ValueData: """{app}\lile-launcher.exe"" --liteapp ""%1"""
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.lileapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: createvalueifdoesntexist uninsdeletevalue
@@ -50,17 +64,21 @@ Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package"; ValueType: string; Va
 Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package\shell\open\command"; ValueType: string; ValueData: """{app}\lile-launcher.exe"" --liteapp ""%1"""
 
 [Icons]
+Name: "{group}\Lite Cowork connection check"; Filename: "{app}\lile-launcher.exe"; Parameters: "--diagnose"; WorkingDir: "{app}"
 Name: "{group}\Lite Cowork"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"
 Name: "{group}\Quickstart (English)"; Filename: "{app}\docs\Quickstart.en.html"
 Name: "{group}\Quickstart (Simplified Chinese)"; Filename: "{app}\docs\Quickstart.zh-CN.html"
 Name: "{autodesktop}\Lite Cowork"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\lile-launcher.exe"; Parameters: "--diagnose"; Description: "Check local access and contact the saved AI server without a key"; Flags: postinstall unchecked skipifsilent nowait
 
 [UninstallDelete]
 ; Intentionally do not remove {localappdata}\lile\data. User data survives uninstall and upgrades.
 
 [Code]
 const
-  WebView2ClientKey = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2ClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
 function IsOwnedLegacyShortcut(const ShortcutPath, ExpectedTarget: String): Boolean;
 var
@@ -116,8 +134,8 @@ function WebView2RuntimeInstalled: Boolean;
 var
   Version: String;
 begin
-  Result := (RegQueryStringValue(HKLM, WebView2ClientKey, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
-            (RegQueryStringValue(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
+  Result := (RegQueryStringValue(HKLM32, WebView2ClientKey, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0')) or
+            (RegQueryStringValue(HKCU, WebView2ClientKey, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0'));
 end;
 
 function IsSHA256(const Value: String): Boolean;
@@ -257,9 +275,18 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
-  BootstrapperPath: String;
+  RuntimePath: String;
+  FrameworkRelease: Cardinal;
 begin
   Result := '';
+  { The WinForms host uses the net462 WebView2 assemblies. Check the
+    Windows component before attempting to stop a previous installation. }
+  if (not RegQueryDWordValue(HKLM32, 'SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full', 'Release', FrameworkRelease)) or
+     (FrameworkRelease < 394802) then
+  begin
+    Result := 'Lite Cowork needs the Windows .NET Framework 4.6.2 or newer. Repair the Windows .NET Framework component or update Windows, then retry setup.';
+    exit;
+  end;
   { Refuse to replace an installation that still owns legacy apps
     unless the separate migration flow left a receipt for this exact
     target tree and preserved user-data root. This check runs before --stop. }
@@ -290,16 +317,31 @@ begin
     else if ResultCode <> 0 then
       Result := 'The existing Lite Cowork host could not stop cleanly. Finish active jobs, close the host, then retry.';
   end;
+  if Result <> '' then exit;
+  { Probe only the configured loopback port after the previous host exits.
+    The optional AI connection check runs separately after installation. }
+  ExtractTemporaryFile('Cowork-Preflight.exe');
+  if not Exec(ExpandConstant('{tmp}\Cowork-Preflight.exe'), '--check-loopback', '', SW_HIDE,
+      ewWaitUntilTerminated, ResultCode) then
+    Result := 'Windows could not start the local connection check. Check the setup file and application control policy.'
+  else case ResultCode of
+    0: Result := '';
+    10: Result := 'Invalid LILE_PORT. Set a port from 1 to 65535 or remove the variable to use 17841, then restart setup.';
+    11: Result := 'The local port is in use. Save work and close Lite Cowork, or choose a free LILE_PORT (default 17841) and restart setup.';
+    12: Result := 'Windows could not reserve the local port. Check port reservations and security policy for 127.0.0.1, or set LILE_PORT to a free port and restart setup.';
+    13: Result := 'Windows blocked the local connection check. Ask your administrator to check loopback access to 127.0.0.1. No inbound network rule is needed.';
+    else Result := 'The local connection check failed. Check Windows Security protection history, then retry setup.';
+  end;
   if Result = '' then
   begin
     if not WebView2RuntimeInstalled then
     begin
       ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-      BootstrapperPath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-      if not Exec(BootstrapperPath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        Result := 'Could not start the verified Microsoft WebView2 Runtime installer. Confirm network access and retry setup.'
-      else if ResultCode <> 0 then
-        Result := 'Microsoft WebView2 Runtime setup did not complete. Retry setup after checking network access; no Lite Cowork files were replaced.';
+      RuntimePath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+      if not Exec(RuntimePath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+        Result := 'Windows could not start the bundled offline Microsoft WebView2 Runtime installer. Check application control policy and retry setup.'
+      else if not WebView2RuntimeInstalled then
+        Result := 'Microsoft WebView2 Runtime is still unavailable after offline setup (exit code ' + IntToStr(ResultCode) + '). Restart Windows and retry setup. If this persists, repair WebView2 in Windows Settings.';
     end;
   end;
 end;

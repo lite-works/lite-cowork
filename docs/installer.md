@@ -2,11 +2,63 @@
 
 Lite Cowork is a per-user Windows x64 desktop editor. Install the setup package for your Windows account and open Lite Cowork from Start. The core editor does not require administrator access, a workspace folder, an AI account, or the Lite Cowork Apps suite.
 
+The standard installer includes the complete Microsoft WebView2 x64 runtime installer. If Windows does not already have the runtime, Setup installs it locally. You can install, launch, and edit local documents without internet access. Keep the single setup executable if you need to reinstall offline.
+
+Fresh installs default to `%LOCALAPPDATA%\Programs\Lite Cowork`. Upgrades reuse the existing installation directory, including a custom location.
+
 For a first check, open a copy of a local text or Markdown file. Create an untitled document from **New**. Use **Save As** to choose a destination; verify the original stays unchanged when saving a copy.
+
+## Windows prerequisites
+
+Use a Windows x64 system with .NET Framework 4.6.2 or newer. Setup checks this Windows component before upgrading. The included WebView2 runtime supports offline installation. You do not need Node.js, Go or developer tools on the target PC.
+
+Local editing, Composer report previews and LiteApp file imports work without Docker. The private installer includes signed News and Cellar packages. Existing installations are preserved. For an older Cellar, import the new signed Ordering.liteapp in the app manager. The public installer does not contain private packages.
+
+## Work with multiple files
+
+1. Select files together and drag them onto the message box or use the paperclip. Each batch can contain up to 20 files and 16 MiB in total. Expand the count to review or remove individual files.
+2. Enter an instruction and press Enter. Review the selection before sending. The combined request sends filenames and all extracted worksheets, including hidden sheets. To limit the data to one sheet, open one file and filter rows locally.
+3. **Ask AI** sends up to 256 KiB of report text and an 8 KiB question to the configured service. A file without readable text can remain attached. Uncheck it for analysis.
+4. **Preview edits** proposes up to 100 cell changes across CSV, TSV and XLSX files. Review the original and proposed values. **Create copies** lets you download a ZIP or put the changed copies back in Composer. Source files remain unchanged.
+5. In Cellar, add reports or drop them into Cowork. Enter a request, press Send, check the files, workspace and agent, then choose **Run in Cowork**. Claude Code or Codex reads the selected originals in one Docker sandbox (20 files, 16 MiB total). Start Docker Desktop with Linux containers first. The first run downloads the runtime. Review outputs in Lite Cowork Recents. **Review import in app** remains a separate local inventory import.
+
+Use Settings to load OPENROUTER_API_KEY from a local .env file, verify and save. Cloud AI requires a working key and outbound HTTPS. Plain chat and report questions work without Docker. Without a sandbox, plain chat has no access to files or tools.
+
+AI generation in News Editor and scheduled News drafts use the configured provider directly. For container tasks, use Docker Desktop with Linux containers and the desktop-linux context.
+
+**Send all attachments to AI** sends the full attachments for a task, including files outside a filtered report preview. The built-in client handles UTF-8 text, supported images and text extracted from DOCX, PPTX and XLSX. It cannot execute scripts or calculate spreadsheet formulas.
+
+## Connection checks on Windows
+
+Setup briefly opens and connects to a listener on this PC at `127.0.0.1:17841`. It uses `LILE_PORT` instead when set. The check runs after an earlier installation has stopped. It does not change firewall settings. Keep the connection local. Opening a public inbound port is unnecessary.
+
+- **Port in use.** Save your work and close Lite Cowork before retrying. If another application owns the port, choose an unused port and set the Windows user environment variable `LILE_PORT` to that number. Restart setup and launch Cowork from a new session using the same setting.
+- **Unable to bind or connect locally.** Check Windows port reservations, application control and endpoint security logs for the reported connection. Ask your administrator about access to the specific loopback port. Keep existing firewall protections enabled.
+- **WebView2 missing.** Setup includes the full Microsoft WebView2 Evergreen x64 installer and runs it locally when required. If setup cannot detect the runtime afterward, restart Windows and try again. If needed, repair WebView2 in Windows Settings.
+
+At the end of setup, the connection check for AI is optional and unchecked. To repeat it later, choose **Lite Cowork connection check** from Start. A running Cowork instance can itself occupy the port. Close it first for a fresh local check.
+
+When a provider is configured, this diagnostic sends an anonymous `HEAD /` request to the saved server with a six-second timeout. It sends no API key, document, model prompt, saved URL path or query. It does not follow redirects. A response, even HTTP 401 or 405, only confirms that the server answered. If the check fails, review the service address, DNS, VPN, proxy, certificate trust and outbound policy for that destination. Local editing works offline once WebView2 is installed.
 
 ## Optional AI assistance
 
 AI is optional and may require an internet connection and configured service. Read any consent prompt before sending document content. When repeating a task, Lite Cowork should use current file content and show the resulting proposal for review before saving. Do not treat prior output as fresh evidence.
+
+### Chat and workspace files
+
+On a fresh installation, chat runs through the built-in client. You do not need to install Docker, Node.js, Python or an agent CLI. Configure a provider below, then send a short message. A successful connection check confirms that the provider responded to a small request. Send a message as well to check the whole conversation flow.
+
+Start your message with one directive per line. Use `/read` to share an existing file with your provider and `/edit` to allow a new file or share and replace an existing file. For example:
+
+```text
+/read notes.md
+/edit summary.md
+Summarize the notes in summary.md.
+```
+
+Use relative paths without quotes. The built-in client accepts up to eight TXT, Markdown, CSV, TSV or JSON files totaling 512 KiB. Choose Ask mode to review changes. Auto and Full modes can apply edits automatically.
+
+The built-in client cannot run shell commands. If Docker Desktop already has the Lite Cowork Linux image (`lile-runner:r3`), tasks can use the existing isolated agent environment. Set `LILE_TASK_RUNTIME=builtin` before launch to always use the built-in client. Set `LILE_TASK_RUNTIME=docker` to require container execution for tasks without file directives and allow a first-time image build, which needs internet access.
 
 ### Configure the service
 

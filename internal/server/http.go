@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -18,6 +20,7 @@ import (
 	"time"
 
 	"lile/internal/pairing"
+	"lile/internal/provider"
 	"lile/internal/sandbox"
 	"lile/internal/workspace"
 	"lile/skills"
@@ -33,6 +36,9 @@ func respond(w http.ResponseWriter, v any, err error) {
 	}
 	_ = json.NewEncoder(w).Encode(v)
 }
+
+var errFolderPickerCancelled = errors.New("folder selection cancelled")
+
 func pick() (string, error) {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-NonInteractive", "-Command",
 		`[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description='Choose a folder to share with Lite Cowork'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.SelectedPath) }`)
@@ -43,6 +49,103 @@ func pick() (string, error) {
 		return "", errors.New("folder selection cancelled")
 	}
 	return s, err
+}
+
+const (
+	maxTaskInputBytes     = 128 << 10
+	maxTaskMultipartExtra = 256 << 10
+)
+
+func taskRequest(w http.ResponseWriter, r *http.Request) (Task, []sandbox.Attachment, error) {
+	contentType := r.Header.Get("Content-Type")
+	mediaType, _, mediaErr := mime.ParseMediaType(contentType)
+	if mediaErr != nil && strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
+		return Task{}, nil, errors.New("invalid multipart task request")
+	}
+	if mediaType != "multipart/form-data" {
+		var t Task
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTaskInputBytes)).Decode(&t)
+		return t, nil, err
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, sandbox.MaxAttachmentBytes+maxTaskMultipartExtra)
+	reader, err := r.MultipartReader()
+	if err != nil {
+		return Task{}, nil, errors.New("invalid multipart task request")
+	}
+	var input []byte
+	inputSeen := false
+	var attachments []sandbox.Attachment
+	remaining := int64(sandbox.MaxAttachmentBytes)
+	for {
+		part, nextErr := reader.NextPart()
+		if errors.Is(nextErr, io.EOF) {
+			break
+		}
+		if nextErr != nil {
+			return Task{}, nil, errors.New("invalid multipart task request")
+		}
+		_, params, dispositionErr := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		if dispositionErr != nil || params["name"] == "" {
+			return Task{}, nil, errors.New("invalid multipart task field")
+		}
+		field := params["name"]
+		filename, hasFilename := params["filename"]
+		if params["filename*"] != "" {
+			return Task{}, nil, errors.New("extended attachment filenames are not supported")
+		}
+		switch field {
+		case "input":
+			if inputSeen || hasFilename {
+				return Task{}, nil, errors.New("multipart task input must be one JSON field")
+			}
+			inputSeen = true
+			input, err = io.ReadAll(io.LimitReader(part, maxTaskInputBytes+1))
+			if err != nil || len(input) > maxTaskInputBytes {
+				return Task{}, nil, errors.New("task input exceeds 128 KiB")
+			}
+		case "attachment":
+			if len(attachments) >= sandbox.MaxAttachments {
+				return Task{}, nil, errors.New("a task accepts at most 20 attachments")
+			}
+			if !hasFilename || filename == "" || strings.ContainsAny(filename, "/\\") || !workspace.Allowed(filename) {
+				return Task{}, nil, errors.New("invalid attachment filename")
+			}
+			data, readErr := io.ReadAll(io.LimitReader(part, remaining+1))
+			if readErr != nil || int64(len(data)) > remaining {
+				return Task{}, nil, errors.New("attachment exceeds 16 MiB")
+			}
+			remaining -= int64(len(data))
+			attachments = append(attachments, sandbox.Attachment{Name: filename, Bytes: data})
+		default:
+			return Task{}, nil, errors.New("unexpected multipart task field")
+		}
+		if closeErr := part.Close(); closeErr != nil {
+			return Task{}, nil, errors.New("invalid multipart task field")
+		}
+	}
+	if _, err = io.Copy(io.Discard, r.Body); err != nil {
+		return Task{}, nil, errors.New("multipart task request exceeds size limit")
+	}
+	if !inputSeen {
+		return Task{}, nil, errors.New("multipart task input is required")
+	}
+	var t Task
+	decoder := json.NewDecoder(bytes.NewReader(input))
+	if err = decoder.Decode(&t); err != nil {
+		return Task{}, nil, errors.New("invalid task input JSON")
+	}
+	var trailing any
+	if err = decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return Task{}, nil, errors.New("task input must contain one JSON value")
+	}
+	if t.ID != "" {
+		return Task{}, nil, errors.New("multipart task requests cannot choose an id")
+	}
+	if len(attachments) == 0 {
+		return Task{}, nil, errors.New("multipart task requires an attachment")
+	}
+	return t, attachments, nil
 }
 func (a *App) Handler(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
@@ -65,15 +168,61 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	ok := func() { respond(w, object{"ok": true}, nil) }
 	if strings.HasPrefix(r.URL.Path, "/api/lite-io") {
 		if !local {
-			return errors.New("manage Lite IO on the Windows host only")
+			return errors.New("Lite IO is available on the local Windows host only")
 		}
 		return a.liteIOHTTP(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/liteapp/") {
+		return a.runtimeHTTP(w, r)
+	}
+	if r.URL.Path == "/api/miniapps" || strings.HasPrefix(r.URL.Path, "/api/miniapps/") {
+		if _, known := a.windows.Load(r.Header.Get("X-LiteApp-Window")); !known && !strings.HasPrefix(r.URL.Path, "/api/miniapps/icon/") {
+			http.NotFound(w, r)
+			return nil
+		}
+		return a.miniappHTTP(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/app-bridge/") {
+		id := strings.TrimPrefix(r.URL.Path, "/api/app-bridge/")
+		if !a.sessionOK(r, id) {
+			http.NotFound(w, r)
+			return nil
+		}
+		a.capabilityHTTP(w, r, id)
+		return nil
+	}
+	if r.URL.Path == "/api/schedules" || strings.HasPrefix(r.URL.Path, "/api/schedules/") {
+		return a.schedulesHTTP(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/documents/") {
 		if !local {
 			return errors.New("open files on the Windows host only")
 		}
 		return a.documentsHTTP(w, r)
+	}
+	if op == "POST /api/reports/ask" || op == "POST /api/reports/edit" {
+		if !local {
+			http.Error(w, "local only", http.StatusForbidden)
+			return nil
+		}
+		if op == "POST /api/reports/edit" {
+			return a.editReports(w, r)
+		}
+		return a.askReport(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/reports/") {
+		action := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/reports/"), "/")
+		switch action {
+		case "scan", "save", "undo":
+		default:
+			// Business report routes belong to the hosted product only.
+			http.NotFound(w, r)
+			return nil
+		}
+		if !local {
+			return errors.New("reports are available on the Windows host only")
+		}
+		return a.reportsHTTP(w, r, action)
 	}
 	if r.URL.Path == "/api/brain" {
 		return a.brainHTTP(w, r)
@@ -84,7 +233,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if !local || decode(&pkg) != nil || !validPackagePath(pkg.Path) {
 			return errors.New("invalid LiteApp package")
 		}
-		if err := openApps("file:" + pkg.Path); err != nil {
+		if err := a.openManager("file:" + pkg.Path); err != nil {
 			return err
 		}
 		ok()
@@ -93,6 +242,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("local only")
 		}
 		respond(w, object{"apps": appCatalog()}, nil)
+	case "POST /api/apps/composer":
+		if !local {
+			return errors.New("run application tasks on the Windows host only")
+		}
+		return a.appComposerHTTP(w, r)
 	case "POST /api/apps/open":
 		if !local {
 			return errors.New("open applications on the Windows host only")
@@ -108,7 +262,28 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if launch.AppID != "" && !appKey.MatchString(launch.AppID) {
 			return errors.New("invalid app ID")
 		}
-		if err := openApps(launch.AppID); err != nil {
+		if err := a.openInstalledApp(launch.AppID); err != nil {
+			return err
+		}
+		ok()
+	case "POST /api/apps/manager":
+		if !local {
+			return errors.New("open the Lite App Manager on the Windows host only")
+		}
+		var launch struct {
+			AppID   string `json:"appId"`
+			Package string `json:"package"`
+		}
+		if r.ContentLength != 0 {
+			if err := decode(&launch); err != nil {
+				return err
+			}
+		}
+		target, err := managerTarget(launch.AppID, launch.Package)
+		if err != nil {
+			return err
+		}
+		if err = a.openManager(target); err != nil {
 			return err
 		}
 		ok()
@@ -140,18 +315,14 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		if !local {
+			for i := range projects {
+				projects[i].Path = ""
+			}
+		}
 		tasks, err := a.tasks()
 		if err != nil {
 			return err
-		}
-		if !local {
-			visible := tasks[:0]
-			for _, task := range tasks {
-				if task.LiteIO == nil {
-					visible = append(visible, task)
-				}
-			}
-			tasks = visible
 		}
 		list, err := skills.List(sdir)
 		if err != nil {
@@ -168,25 +339,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if strings.TrimSpace(cfg.Model) != "" {
 			model = cfg.Model
 		}
-		respond(w, object{"local": local, "appsAvailable": local && appsLauncher() != "", "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
+		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
 	case "POST /api/tasks":
-		var t Task
-		if err := decode(&t); err != nil {
+		t, attachments, err := taskRequest(w, r)
+		if err != nil {
 			return err
 		}
 		if !local && t.LiteIO != nil {
-			return errors.New("Lite IO tasks must start on this PC")
+			return errors.New("Lite IO is available on the local Windows host only")
 		}
-		if !local {
-			for _, id := range []string{t.ID, t.Parent, t.RepeatOf} {
-				if id != "" {
-					if source, err := a.task(id); err == nil && source.LiteIO != nil {
-						return errors.New("Lite IO tasks are local only")
-					}
-				}
-			}
-		}
-		res, err := a.start(t)
+		res, err := a.startWithAttachment(t, attachments)
 		respond(w, res, err)
 	case "GET /api/files", "GET /api/file", "POST /api/upload":
 		root, err := a.root(q.Get("workspace"))
@@ -198,9 +360,40 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			if e != nil || t.Workspace != q.Get("workspace") || r.Method != "GET" || (t.Status != "done" && t.Status != "applied") {
 				return errors.New("preview unavailable")
 			}
+			// Chat-only tasks deliberately have neither a base nor a stage.
+			// Never substitute the live workspace for an absent snapshot.
+			if t.ChatOnly {
+				if op == "GET /api/files" {
+					respond(w, object{"files": []string{}}, nil)
+					return nil
+				}
+				return errors.New("preview unavailable")
+			}
 			root = a.folder(id, "stage")
 			if q.Get("base") == "1" {
 				root = a.folder(id, "base")
+			}
+			// Older builds recorded this mode only in the first tool event.
+			// Require both that marker and an absent snapshot directory so a
+			// damaged file task still surfaces its original error.
+			if op == "GET /api/files" && t.Status == "done" && len(t.Changes) == 0 {
+				if _, statErr := os.Lstat(root); errors.Is(statErr, fs.ErrNotExist) {
+					var chat bool
+					err := a.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM
+						(SELECT type,text FROM events WHERE task=? AND type='tool' ORDER BY seq LIMIT 1)
+						WHERE type='tool' AND text IN (?,?,?,?))`, id,
+						"Chat only. This turn does not access workspace files or run commands.",
+						"仅对话。本轮不读取工作区文件，也不执行命令。",
+						"Chat only. Docker is unavailable. Workspace files are not accessed and commands cannot run.",
+						"仅对话。Docker 不可用，无法读取工作区文件或执行命令。").Scan(&chat)
+					if err != nil {
+						return err
+					}
+					if chat {
+						respond(w, object{"files": []string{}}, nil)
+						return nil
+					}
+				}
 			}
 		}
 		if op == "GET /api/files" {
@@ -254,9 +447,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				if e != nil {
 					return e
 				}
-				if !local && t.LiteIO != nil {
-					return errors.New("Lite IO tasks are local only")
-				}
 				if action == "events" {
 					return a.stream(w, r, id)
 				}
@@ -271,7 +461,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 					if err != nil {
 						return err
 					}
-					if task.Report != nil || task.LiteIO != nil {
+					if task.Report != nil {
 						return errors.New("review local reports on the Windows host")
 					}
 				}
@@ -284,17 +474,31 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("this action is available on the Windows host only")
 		}
 		switch op {
+		case "POST /api/workspaces/restore-default":
+			project, e := a.restoreDefaultWorkspace()
+			respond(w, project, e)
 		case "POST /api/workspaces":
 			var req struct{ Path string }
 			if err := decode(&req); err != nil {
 				return err
 			}
 			if req.Path == "" {
-				var e error
-				req.Path, e = pick()
+				picker := a.pickWorkspace
+				if picker == nil {
+					picker = pick
+				}
+				selected, e := picker()
+				if errors.Is(e, errFolderPickerCancelled) {
+					respond(w, object{"cancelled": true}, nil)
+					return nil
+				}
 				if e != nil {
 					return e
 				}
+				if selected == "" {
+					return errors.New("folder picker returned an empty path")
+				}
+				req.Path = selected
 			}
 			p, e := a.add(req.Path)
 			respond(w, p, e)
@@ -317,12 +521,32 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			}
 			ok()
 		case "POST /api/check":
+			mode := q.Get("mode")
+			if len(q["mode"]) > 1 || (mode != "" && mode != "key") {
+				respondCheckFailure(w, checkFailure(http.StatusBadRequest, "unsupported", "Unsupported AI service check mode", 0))
+				return nil
+			}
 			cfg, err := a.provider.Active()
 			if err != nil {
+				if mode == "key" {
+					snapshot, _ := a.provider.Snapshot()
+					if snapshot.Provider != "" && snapshot.Provider != provider.ProviderOpenRouter {
+						respondCheckFailure(w, checkFailure(http.StatusBadRequest, "unsupported", "Key verification is only available for native OpenRouter", 0))
+					} else {
+						respondCheckFailure(w, checkFailure(http.StatusBadRequest, "missing_key", "OpenRouter API key is not configured", 0))
+					}
+					return nil
+				}
 				return errors.New("AI service is not configured")
 			}
-			if err = checkProvider(cfg); err != nil {
-				return err
+			if mode == "key" {
+				err = checkOpenRouterKey(cfg)
+			} else {
+				err = checkProvider(cfg)
+			}
+			if err != nil {
+				respondCheckFailure(w, err)
+				return nil
 			}
 			ok()
 		case "POST /api/skills":
@@ -333,20 +557,36 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			if e := decode(&req); e != nil {
 				return e
 			}
+			if req.Name == "" && req.Path == "" {
+				// The dialog is modal, so it runs before any store lock is held.
+				picker := a.pickSkill
+				if picker == nil {
+					picker = pickSkillFolder
+				}
+				selected, e := picker()
+				if errors.Is(e, errFolderPickerCancelled) {
+					respond(w, object{"cancelled": true}, nil)
+					return nil
+				}
+				if e != nil {
+					return e
+				}
+				if selected == "" {
+					return errors.New("skill picker returned an empty path")
+				}
+				req.Path = selected
+			}
 			a.files.Lock()
 			defer a.files.Unlock()
 			if req.Name == "" {
-				if req.Path == "" {
-					var e error
-					req.Path, e = pick()
-					if e != nil {
-						return e
-					}
-				}
-				if e := skills.Import(sdir, req.Path); e != nil {
+				name, e := skills.ImportSkill(sdir, req.Path)
+				if e != nil {
 					return e
 				}
-			} else if e := skills.Set(sdir, req.Name, req.Enabled); e != nil {
+				respond(w, object{"ok": true, "name": name}, nil)
+				return nil
+			}
+			if e := skills.Set(sdir, req.Name, req.Enabled); e != nil {
 				return e
 			}
 			ok()

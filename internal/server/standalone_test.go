@@ -130,3 +130,35 @@ func TestRepeatUsesFreshFilesAndRequiresReview(t *testing.T) {
 	}
 	check(root, "35")
 }
+
+func TestInstalledCatalogUsesPackageIdentity(t *testing.T) {
+	_, _, h := testApp(t)
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	dir := filepath.Join(appsRoot(), "counter")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	put := func(name, value string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(count int) {
+		t.Helper()
+		w := request(t, h, "GET", "/api/apps/catalog", nil)
+		var body struct{ Apps []appSummary }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Apps) != count {
+			t.Fatal(w.Body.String())
+		}
+		if count > 0 && (body.Apps[0].ID != "counter" || body.Apps[0].Name["en"] != "Counter" || body.Apps[0].Icon != "") {
+			t.Fatal(body)
+		}
+	}
+	put(".lile-manifest.json", `{"id":"counter","name":{"en":"Counter"},"icon":"external"}`)
+	check(0)
+	put("package.liteapp", "fixture")
+	check(1)
+	put(".lile-manifest.json", `{"id":"other","name":{"en":"Other"}}`)
+	check(0)
+}

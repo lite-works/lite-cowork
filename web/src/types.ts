@@ -1,6 +1,6 @@
 import type { ProviderConfig } from "./provider";
 
-export type Workspace = { id: string; name: string };
+export type Workspace = { id: string; name: string; path?: string };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type Change = { path: string; kind: "added" | "modified" | "deleted" };
 export type BillingRecord = {
@@ -11,6 +11,7 @@ export type BillingRecord = {
   completionTokens?: number;
 };
 export type Task = {
+  billing?: BillingRecord[];
   id: string;
   workspace: string;
   prompt: string;
@@ -22,7 +23,6 @@ export type Task = {
   error?: string;
   changes: Change[];
   repeatOf?: string;
-  billing?: BillingRecord[];
 };
 export type AppState = {
   local: boolean;

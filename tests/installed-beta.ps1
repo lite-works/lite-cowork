@@ -1,6 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Install')]
 param(
     [Parameter(Mandatory=$true, ParameterSetName='Install')][string] $SetupPath,
+    [Parameter(ParameterSetName='Install')][switch] $BundledLiteApps,
     [Parameter(ParameterSetName='Install')][string] $UpgradeFrom,
     [Parameter(ParameterSetName='Install')][scriptblock] $BeforeUpgrade,
     [Parameter(Mandatory=$true)][string] $SessionDir,
@@ -56,7 +57,7 @@ if (Test-Path -LiteralPath $appRegistration) { throw 'A per-user Lite Cowork ins
 $setup = (Resolve-Path -LiteralPath $SetupPath -ErrorAction Stop).Path
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $stage = Join-Path $repo 'build'
-if (-not (Test-Path -LiteralPath (Join-Path $stage 'lile.exe'))) { throw 'Staged build/lile.exe is missing.' }
+if (-not (Test-Path -LiteralPath (Join-Path $stage 'Lite-Cowork.exe'))) { throw 'Staged build/Lite-Cowork.exe is missing.' }
 $install = Join-Path $session 'install'
 $data = Join-Path $session 'data'
 $group = 'Lite-Cowork-installed-beta-' + [guid]::NewGuid().ToString('N')
@@ -88,7 +89,13 @@ try {
     if ($p.ExitCode -ne 0) { throw "Setup failed with exit code $($p.ExitCode). Session retained for diagnosis or -Cleanup." }
 
     # Require byte-for-byte parity for every staged file and reject unaccounted installed files.
-    $stagedRoots = @('lile.exe','lile-launcher.exe','browser','demo','docs')
+    # The build stages branded executables; the installer keeps the legacy installed
+    # names for compatibility. Every other staged root keeps its relative path.
+    $nameMap = @{ 'Lite-Cowork.exe' = 'lile.exe'; 'Lite-Cowork-Launcher.exe' = 'lile-launcher.exe' }
+    $stagedRoots = @('Lite-Cowork.exe','Lite-Cowork-Launcher.exe','browser','demo','docs')
+    if ($BundledLiteApps) {
+        $stagedRoots += @('liteapps\News.liteapp','liteapps\Ordering.liteapp')
+    }
     $staged = @(
         foreach ($entry in $stagedRoots) {
             $source = Join-Path $stage $entry
@@ -100,14 +107,19 @@ try {
     )
     if (@($staged | Where-Object { $_ -match '^(runtime|ordering|workers|compat|miniapps)(\\|$)' -or [IO.Path]::GetFileName($_) -match '^(node\.exe|NODE-LICENSE\.txt|lile-worker\.exe)$' }).Count) { throw 'The staged core payload contains a mini-app runtime, worker, or compatibility package.' }
     $installed = @(Get-ChildItem -LiteralPath $install -File -Recurse | Where-Object { $_.Name -notlike 'unins*' } | ForEach-Object { $_.FullName.Substring($install.Length).TrimStart('\') })
-    foreach ($relative in $staged) {
-        $dest = Join-Path $install $relative
-        if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw "Installed staged file missing: $relative" }
-        $sourceHash = (Get-FileHash -LiteralPath (Join-Path $stage $relative) -Algorithm SHA256).Hash
+    $expected = @(
+        foreach ($relative in $staged) {
+            if ($nameMap.ContainsKey($relative)) { $nameMap[$relative] } else { $relative }
+        }
+    )
+    for ($index = 0; $index -lt $staged.Count; $index++) {
+        $dest = Join-Path $install $expected[$index]
+        if (-not (Test-Path -LiteralPath $dest -PathType Leaf)) { throw "Installed staged file missing: $($expected[$index])" }
+        $sourceHash = (Get-FileHash -LiteralPath (Join-Path $stage $staged[$index]) -Algorithm SHA256).Hash
         $destHash = (Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash
-        if ($sourceHash -ne $destHash) { throw "Installed file differs from staged build: $relative" }
+        if ($sourceHash -ne $destHash) { throw "Installed file differs from staged build: $($expected[$index])" }
     }
-    $unexpected = @($installed | Where-Object { $_ -notin $staged })
+    $unexpected = @($installed | Where-Object { $_ -notin $expected })
     if ($unexpected.Count) { throw "Installed files are absent from staged build: $($unexpected -join ', ')" }
     $forbiddenPaths = @('runtime','ordering','workers','compat','miniapps')
     foreach ($relative in $forbiddenPaths) {

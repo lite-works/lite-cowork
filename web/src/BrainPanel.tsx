@@ -1,3 +1,4 @@
+import { confirmAction } from "./confirmAction";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -13,7 +14,7 @@ import {
   Plus,
   Search,
   Share2,
-  Sparkles,
+  ListChecks,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -27,7 +28,6 @@ export type BrainPanelProps = {
   workspace: string;
   skills: Skill[];
   onClose: () => void;
-  backToSettings?: boolean;
 };
 
 type BrainNote = {
@@ -115,7 +115,7 @@ function outcomeName(outcome: string, t: (english: string, chinese: string) => s
   return outcome;
 }
 
-export function BrainPanel({ workspace, skills, onClose, backToSettings }: BrainPanelProps) {
+export function BrainPanel({ workspace, skills, onClose }: BrainPanelProps) {
   const t = useEditorText();
   const translateRef = useRef(t);
   translateRef.current = t;
@@ -135,32 +135,6 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
   const [shared, setShared] = useState(false);
   const [sharingPromoted, setSharingPromoted] = useState(false);
   const [showComposer, setShowComposer] = useState(false);
-  const newNoteButton = useRef<HTMLButtonElement>(null);
-  const noteTitle = useRef<HTMLInputElement>(null);
-  const searchField = useRef<HTMLInputElement>(null);
-
-  // Keep the scope and New note row together when the header reflows.
-  useEffect(() => {
-    const button = newNoteButton.current;
-    const panel = button?.closest(".brain-panel");
-    if (!button || !panel) return;
-    const observer = new ResizeObserver(() => {
-      const edge = panel.getBoundingClientRect().top;
-      const row = button.getBoundingClientRect();
-      if (row.top < edge && row.bottom > edge) {
-        panel.scrollTop -= edge - row.top + 8;
-      }
-    });
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [workspace]);
-
-  useEffect(() => {
-    if (!showComposer) return;
-    const field = noteTitle.current;
-    field?.focus({ preventScroll: true });
-    field?.closest(".brain-editor")?.scrollIntoView({ block: "nearest" });
-  }, [showComposer, editing]);
 
   useEffect(() => {
     setScopeSkill("");
@@ -209,7 +183,6 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
   }, [load]);
 
   const resetForm = () => {
-    if (showComposer) newNoteButton.current?.focus();
     setEditing(null);
     setTitle("");
     setContent("");
@@ -251,7 +224,7 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
   };
 
   const deleteNote = async (note: BrainNote) => {
-    if (!window.confirm(t(`Move “${note.title}” to deleted notes?`, `将“${note.title}”移至已删除笔记？`))) return;
+    if (!(await confirmAction(t(`Move “${note.title}” to deleted notes?`, `将“${note.title}”移至已删除笔记？`), t("Move to trash", "移至回收站"), t("Cancel", "取消")))) return;
     setSaving(true);
     try {
       const params = new URLSearchParams({
@@ -340,7 +313,7 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
       <header className="brain-header">
         <button className="brain-back" onClick={onClose}>
           <ArrowLeft size={16} />
-          <span>{backToSettings ? t("Back to settings", "返回设置") : t("Back to workspace", "返回工作区")}</span>
+          <span>{t("Back to workspace", "返回工作区")}</span>
         </button>
         <div className="brain-heading">
           <div className="brain-mark">
@@ -352,7 +325,7 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
           </div>
         </div>
         <p className="brain-intro">
-          {t("Notes stay on this PC unless you share them with a skill.", "未与技能共享的笔记仅保存在本机。")}
+          {t("Keep useful notes on this PC. Memory stays local unless you mark a note shared with a skill.", "在这台电脑上保存有用的笔记。除非标记为与技能共享，否则记忆仅保存在本地。")}
         </p>
       </header>
 
@@ -388,8 +361,6 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
                 <ChevronDown size={15} />
               </label>
               <button
-                ref={newNoteButton}
-                aria-expanded={showComposer && !editing}
                 className="brain-new-button"
                 onClick={() => {
                   if (showComposer && !editing) resetForm();
@@ -423,7 +394,7 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
                   <span className="brain-section-kicker">
                     {editing ? t("EDIT MEMORY", "编辑记忆") : t("NEW MEMORY", "新建记忆")}
                   </span>
-                  <h2>{editing ? t("Edit note", "编辑笔记") : t("New note", "新建笔记")}</h2>
+                  <h2>{editing ? t("Refine a useful note", "完善有用的笔记") : t("Capture something useful", "记录有用的信息")}</h2>
                 </div>
                 <button className="brain-icon-button" onClick={resetForm} aria-label={t("Close editor", "关闭编辑器")}>
                   <X size={16} />
@@ -432,7 +403,6 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
               <label className="brain-field">
                 <span>{t("Title", "标题")}</span>
                 <input
-                  ref={noteTitle}
                   maxLength={160}
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
@@ -475,6 +445,33 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
             </section>
           )}
 
+          <section className="brain-improve-card">
+            <div className="brain-improve-icon"><ListChecks size={16} /></div>
+            <div className="brain-improve-copy">
+              <b>{t("Improve from task outcomes", "根据任务结果改进")}</b>
+              <span>
+                {t("Learn from applied results and your feedback using metadata only. Prompts, file contents, reports, and error text are not saved.", "仅使用元数据从已应用的结果和你的反馈中学习。不会保存提示内容、文件内容、报告或错误文本。")}
+              </span>
+              {data.autoImprove && (data.preference.engine || data.preference.skill) && (
+                <small className="brain-preference-summary">
+                  {t("Current signals: ", "当前信号：")}{data.preference.engine || t("no engine preference", "无引擎偏好")}
+                  {data.preference.skill ? ` · ${data.preference.skill} ${t("skill", "技能")}` : ""}
+                  {data.preference.sampleSize ? ` · ${data.preference.sampleSize} ${t("outcomes", "个结果")}` : ""}
+                </small>
+              )}
+            </div>
+            <label className="brain-switch" title={t("Enable local preference suggestions", "启用本地偏好建议")}>
+              <input
+                type="checkbox"
+                checked={data.autoImprove}
+                disabled={saving}
+                onChange={(event) => void setAutoImprove(event.target.checked)}
+              />
+              <i />
+              <span>{data.autoImprove ? t("On", "开") : t("Off", "关")}</span>
+            </label>
+          </section>
+
           <div className="brain-list-heading">
             <div>
               <span className="brain-section-kicker">{scopeName(scopeSkill, t).toUpperCase()}</span>
@@ -483,13 +480,12 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
             <label className="brain-search">
               <Search size={15} />
               <input
-                ref={searchField}
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
                 placeholder={t("Search this scope", "搜索此范围")}
                 aria-label={t("Search memories", "搜索记忆")}
               />
-              {search && <button onClick={() => { setSearch(""); searchField.current?.focus(); }} aria-label={t("Clear search", "清除搜索")}><X size={13} /></button>}
+              {search && <button onClick={() => setSearch("")} aria-label={t("Clear search", "清除搜索")}><X size={13} /></button>}
             </label>
           </div>
 
@@ -528,7 +524,7 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
           ) : (
             <div className="brain-empty-list">
               <div className="brain-empty-icon"><FilePlus2 size={20} /></div>
-              <h3>{search ? t("No matching memories", "没有匹配的记忆") : t("No saved memories yet", "暂无已保存的记忆")}</h3>
+              <h3>{search ? t("No matching memories", "没有匹配的记忆") : t("A quiet place to start", "从这里开始记录")}</h3>
               <p>
                 {search
                   ? t("Try another search in this workspace and scope.", "请在此工作区和范围内尝试其他搜索词。")
@@ -539,34 +535,6 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
               )}
             </div>
           )}
-
-          <section className="brain-improve-card">
-            <div className="brain-improve-icon"><Sparkles size={16} /></div>
-            <div className="brain-improve-copy">
-              <b>{t("Improve from task outcomes", "根据任务结果改进")}</b>
-              <span>
-                {t("Learn from applied results and your feedback using metadata only. Prompts, file contents, reports, and error text are not saved.", "仅使用元数据从已应用的结果和你的反馈中学习。不会保存提示内容、文件内容、报告或错误文本。")}
-              </span>
-              {data.autoImprove && (data.preference.engine || data.preference.skill) && (
-                <small className="brain-preference-summary">
-                  {t("Current signals: ", "当前信号：")}{data.preference.engine || t("no engine preference", "无引擎偏好")}
-                  {data.preference.skill ? ` · ${data.preference.skill} ${t("skill", "技能")}` : ""}
-                  {data.preference.sampleSize ? ` · ${data.preference.sampleSize} ${t("outcomes", "个结果")}` : ""}
-                </small>
-              )}
-            </div>
-            <label className="brain-switch" title={t("Enable local preference suggestions", "启用本地偏好建议")}>
-              <input
-                type="checkbox"
-                aria-label={t("Improve from task outcomes", "根据任务结果改进")}
-                checked={data.autoImprove}
-                disabled={saving}
-                onChange={(event) => void setAutoImprove(event.target.checked)}
-              />
-              <i />
-              <span>{data.autoImprove ? t("On", "开") : t("Off", "关")}</span>
-            </label>
-          </section>
 
           <section className="brain-learnings">
             <div className="brain-list-heading">

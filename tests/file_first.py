@@ -121,16 +121,24 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 page.set_viewport_size({"width": 1440, "height": 1000})
 
                 page.get_by_test_id("new-native-draft").first.click()
-                editor = page.locator(".writing-editor-input")
+                page.get_by_test_id("new-md").click()
+                markdown_editor_selector = ".writing-editor-codemirror .cm-content[contenteditable]"
+                editor = page.locator(markdown_editor_selector)
                 editor.wait_for(state="visible", timeout=15_000)
+                assert_visible_filename(page, "Untitled.md", "new native draft")
                 assert page.get_by_test_id("dirty-indicator").count() == 0, "draft must start clean and unsaved"
                 editor.fill(DRAFT_TEXT)
                 page.get_by_test_id("dirty-indicator").wait_for(state="visible")
+                check_focus_mode_selection(page, DRAFT_TEXT)
+                page.set_viewport_size({"width": 390, "height": 844})
+                assert_controls_inside(page, "narrow editor")
+                page.set_viewport_size({"width": 1440, "height": 1000})
                 page.screenshot(path=str(output / "new-unsaved-draft.png"), full_page=True)
                 page.get_by_test_id("save-copy").last.click()
                 page.get_by_test_id("dirty-indicator").wait_for(state="detached")
                 assert save_requests and base64.b64decode(save_requests[-1]["content"]).decode() == DRAFT_TEXT
                 assert save_requests[-1]["name"] == "Untitled.md"
+                assert_visible_filename(page, "saved-draft.md", "saved draft")
                 page.screenshot(path=str(output / "saved-draft.png"), full_page=True)
 
                 page.get_by_role("button", name="Close preview", exact=True).click()
@@ -138,9 +146,19 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 expect(recent.get_by_test_id("recent-file-open")).to_have_count(1)
                 assert "saved-draft.md" in recent.inner_text()
                 recent.get_by_test_id("recent-file-open").click()
-                page.get_by_test_id("edit-document").click()
-                page.locator(".writing-editor-input").wait_for(state="visible", timeout=15_000)
-                assert page.locator(".writing-editor-input").input_value() == DRAFT_TEXT
+                reopened_editor = page.locator(markdown_editor_selector)
+                reopened_editor.wait_for(state="visible", timeout=15_000)
+                assert_visible_filename(page, "saved-draft.md", "reopened draft")
+                page.wait_for_function(
+                    """({selector, expected}) => {
+                        const editor = document.querySelector(selector);
+                        if (!editor) return false;
+                        const lines = Array.from(editor.querySelectorAll(".cm-line"), line => line.textContent ?? "");
+                        return JSON.stringify(lines) === JSON.stringify(expected);
+                    }""",
+                    arg={"selector": markdown_editor_selector, "expected": DRAFT_TEXT.split("\n")},
+                    timeout=15_000,
+                )
                 report["create_save_recent_reopen"] = "draft stayed local until Save As; saved content returned from the recent-file route"
                 page.get_by_role("button", name="Close preview", exact=True).click()
 
@@ -150,12 +168,37 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 open_cancel = False
                 page.get_by_test_id("open-native-file").first.click()
                 page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
+                opened_editor = page.locator(markdown_editor_selector)
+                opened_editor.wait_for(state="visible", timeout=15_000)
+                assert_visible_filename(page, "opened.md", "opened native file")
+                page.wait_for_function(
+                    """({selector, expected}) => {
+                        const editor = document.querySelector(selector);
+                        if (!editor) return false;
+                        const lines = Array.from(editor.querySelectorAll(".cm-line"), line => line.textContent ?? "");
+                        return JSON.stringify(lines) === JSON.stringify(expected);
+                    }""",
+                    arg={"selector": markdown_editor_selector, "expected": OPEN_TEXT.split("\n")},
+                    timeout=15_000,
+                )
                 assert "Native open fixture" in page.locator(".file-viewer").inner_text()
                 page.screenshot(path=str(output / "opened-offline-file.png"), full_page=True)
                 page.get_by_role("button", name="Close preview", exact=True).click()
                 expect(page.get_by_test_id("recent-files").get_by_test_id("recent-file-open")).to_have_count(2)
                 page.get_by_test_id("recent-files").get_by_test_id("recent-file-open").filter(has_text="opened.md").click()
                 page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
+                reopened_editor = page.locator(markdown_editor_selector)
+                reopened_editor.wait_for(state="visible", timeout=15_000)
+                page.wait_for_function(
+                    """({selector, expected}) => {
+                        const editor = document.querySelector(selector);
+                        if (!editor) return false;
+                        const lines = Array.from(editor.querySelectorAll(".cm-line"), line => line.textContent ?? "");
+                        return JSON.stringify(lines) === JSON.stringify(expected);
+                    }""",
+                    arg={"selector": markdown_editor_selector, "expected": OPEN_TEXT.split("\n")},
+                    timeout=15_000,
+                )
                 assert "Native open fixture" in page.locator(".file-viewer").inner_text()
                 report["open_cancel_reopen"] = "cancel left the task-first home intact; opened file could be reopened from recents"
                 page.get_by_role("button", name="Close preview", exact=True).click()
@@ -176,6 +219,79 @@ def run(exe: Path, output: Path) -> dict[str, object]:
     report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps({"result": report["result"], "screenshots": len(list(output.glob("*.png"))), "report": str(report_path)}, indent=2))
     return report
+
+
+def assert_visible_filename(page: Page, expected: str, label: str) -> None:
+    """Exactly one visible, non-empty file title must show the expected name."""
+    page.wait_for_function(
+        """({expected}) => {
+            const spans = Array.from(document.querySelectorAll('.file-viewer .file-name span'))
+                .filter(el => el.getClientRects().length > 0);
+            return spans.length === 1 && (spans[0].textContent || '').trim() === expected;
+        }""",
+        arg={"expected": expected},
+        timeout=15_000,
+    )
+    titles = page.locator(".file-viewer .file-name span:visible")
+    count = titles.count()
+    assert count == 1, f"{label}: expected exactly one visible file name, found {count}"
+    shown = titles.first.inner_text().strip()
+    assert shown, f"{label}: the visible file name is empty"
+    assert shown == expected, f"{label}: visible file name {shown!r} != {expected!r}"
+
+
+def check_focus_mode_selection(page: Page, expected_text: str) -> None:
+    """Focus mode keeps a selection, one Escape leaves it, and the draft is unchanged."""
+    editor = page.locator(".writing-editor")
+    editor.wait_for(state="visible", timeout=15_000)
+    focus_button = page.get_by_role("button", name="Focus mode")
+    focus_button.wait_for(state="visible", timeout=10_000)
+    focus_button.click()
+    page.get_by_role("button", name="Exit focus").wait_for(state="visible", timeout=10_000)
+    editor.locator(".writing-editor-codemirror .cm-content[contenteditable]").click()
+    page.keyboard.press("Control+Home")
+    page.keyboard.press("Shift+End")
+    page.wait_for_function(
+        "() => document.querySelector('.writing-editor')?.getAttribute('data-selection') === 'true'",
+        timeout=10_000,
+    )
+    selected = page.evaluate("() => window.getSelection()?.toString() ?? ''")
+    assert selected.strip(), "the editor reported no selection in focus mode"
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Focus mode").wait_for(state="visible", timeout=10_000)
+    lines = page.evaluate(
+        "() => Array.from(document.querySelectorAll('.writing-editor-codemirror .cm-line')).map(line => line.textContent ?? '')"
+    )
+    assert "\n".join(lines).strip() == expected_text.strip(), "the draft changed after leaving focus mode"
+
+
+def assert_controls_inside(page: Page, label: str) -> None:
+    """The Source and Preview controls must stay fully inside the visible editor."""
+    editor = page.locator(".writing-editor")
+    editor.wait_for(state="visible", timeout=10_000)
+    box = editor.bounding_box()
+    assert box, f"{label}: the editor has no visible box"
+    viewport = page.viewport_size
+    assert viewport, f"{label}: the viewport size is unknown"
+    for action in ("source", "preview"):
+        control = page.locator(f"[data-editor-action='{action}']")
+        control.wait_for(state="visible", timeout=10_000)
+        control_box = control.bounding_box()
+        assert control_box, f"{label}: the {action} control has no visible box"
+        inside_editor = (
+            control_box["x"] >= box["x"] - 0.5
+            and control_box["y"] >= box["y"] - 0.5
+            and control_box["x"] + control_box["width"] <= box["x"] + box["width"] + 0.5
+            and control_box["y"] + control_box["height"] <= box["y"] + box["height"] + 0.5
+        )
+        assert inside_editor, f"{label}: the {action} control is not inside the editor: {control_box} vs {box}"
+        inside_viewport = (
+            control_box["x"] >= -0.5
+            and control_box["y"] >= -0.5
+            and control_box["x"] + control_box["width"] <= viewport["width"] + 0.5
+            and control_box["y"] + control_box["height"] <= viewport["height"] + 0.5
+        )
+        assert inside_viewport, f"{label}: the {action} control is clipped by the viewport: {control_box}"
 
 
 def main() -> int:
