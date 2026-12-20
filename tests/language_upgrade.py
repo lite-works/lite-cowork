@@ -48,7 +48,10 @@ def check(exe: Path, root: Path, seed: bool) -> None:
             page.get_by_test_id("open-native-file").first.wait_for(timeout=15_000)
             if seed:
                 if page.locator("html").get_attribute("lang") != "en":
-                    page.locator(".lang-button").click()
+                    # The language control lives in the settings modal now.
+                    page.get_by_test_id("open-settings").click()
+                    page.get_by_test_id("language-en").click()
+                    page.locator(".modal-card .modal-head button").click()
                 expect(page.locator("html")).to_have_attribute("lang", "en")
                 page.screenshot(path=str(root / "language-before-upgrade.png"))
                 print("PASS baseline language preference saved")

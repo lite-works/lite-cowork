@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertCircle, Check, FileText, LoaderCircle, Save, X } from 'lucide-react';
 import { api } from '../api';
 import { useEditorText } from './language';
+import { DiscardDialog } from './DiscardDialog';
 import './editor-toolbar.css';
 
 const OfficeDocumentEditor = lazy(() => import('./OfficeEditor').then(module => ({ default: module.OfficeDocumentEditor })));
@@ -30,6 +31,13 @@ function initialValue(source: Uint8Array, kind: string): EditorValue {
 
 function asBytes(value: EditorValue) {
   return typeof value === 'string' ? new TextEncoder().encode(value) : value.slice();
+}
+
+function savedBytes(value: EditorValue, source: Uint8Array) {
+  // Keep an existing UTF-8 signature without exposing it as an editable character.
+  if (typeof value === 'string' && source[0] === 0xef && source[1] === 0xbb && source[2] === 0xbf)
+    return asBytes('\ufeff' + value);
+  return asBytes(value);
 }
 
 function sameValue(left: EditorValue, right: EditorValue) {
@@ -80,6 +88,7 @@ export function DocumentEditor({
   saveAs,
   workspace,
   path,
+  location,
   kind,
   source,
   readOnly = false,
@@ -87,11 +96,13 @@ export function DocumentEditor({
   onSaved,
   onInPlaceSaved,
   onDirtyChange,
+  documentId,
 }: {
   draft?: boolean;
   saveAs?: (content: Uint8Array) => Promise<void>;
   workspace: string;
   path: string;
+  location?: string;
   kind: string;
   source: Uint8Array;
   readOnly?: boolean;
@@ -99,6 +110,7 @@ export function DocumentEditor({
   onSaved: (path: string, useWorkspaceFile: boolean) => void;
   onInPlaceSaved: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  documentId?: string;
 }) {
   const t = useEditorText();
   const [editing, setEditing] = useState(draft);
@@ -110,7 +122,10 @@ export function DocumentEditor({
   const [confirmedOverwrite, setConfirmedOverwrite] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const dirty = !sameValue(value, baseValue);
+  const [officePending, setOfficePending] = useState(false);
+  const officeFlushRef = useRef<(() => Promise<Uint8Array>) | null>(null);
+  const dirty = !sameValue(value, baseValue) || officePending;
+  const registerOfficeFlush = useCallback((flush: () => Promise<Uint8Array>) => { officeFlushRef.current = flush; }, []);
   const visibleError = error
     .replace(/^Could not read save mode|^无法读取保存模式/, t('Could not read save mode', '无法读取保存模式'))
     .replace(/^Save failed|^保存失败/, t('Save failed', '保存失败'))
@@ -151,9 +166,11 @@ export function DocumentEditor({
     setEditing(true);
   };
 
+  const [discarding, setDiscarding] = useState(false);
   const onDiscard = () => {
-    if (dirty && !window.confirm(t('Discard unsaved changes?', '放弃尚未保存的修改吗？'))) return;
+    setDiscarding(false);
     setValue(baseValue);
+    setOfficePending(false);
     setError('');
     setEditing(false);
   };
@@ -167,6 +184,9 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
+      const finalValue = kind === 'xlsx' || kind === 'docx' || kind === 'pptx'
+        ? await (officeFlushRef.current?.() ?? Promise.resolve(asBytes(value)))
+        : savedBytes(value, source);
       const headers: Record<string, string> = {
         'Content-Type': mimeFor(kind),
         'X-Original-SHA256': await sha256(source),
@@ -177,7 +197,7 @@ export function DocumentEditor({
         method: 'PUT',
         credentials: 'same-origin',
         headers,
-        body: fileData(value, kind),
+        body: fileData(finalValue, kind),
       });
       if (!response.ok) throw await responseError(response);
       setEditing(false);
@@ -202,8 +222,11 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
+      const finalValue = editing && (kind === 'xlsx' || kind === 'docx' || kind === 'pptx')
+        ? await (officeFlushRef.current?.() ?? Promise.resolve(asBytes(value)))
+        : editing ? savedBytes(value, source) : source;
       if (saveAs) {
-        await saveAs(editing && dirty ? asBytes(value) : source);
+        await saveAs(editing && dirty ? finalValue : source);
         return;
       }
       const { files } = await api.files(workspace);
@@ -214,7 +237,7 @@ export function DocumentEditor({
       const occupied = new Set(files.map(file => file.toLowerCase()));
       let unique = desired;
       for (let number = 2; occupied.has(unique.toLowerCase()); number++) unique = `${fileStem}-${number}${ext}`;
-      const result = await api.upload(workspace, new File([fileData(editing ? value : baseValue, kind)], unique, { type: mimeFor(kind) }));
+      const result = await api.upload(workspace, new File([fileData(finalValue, kind)], unique, { type: mimeFor(kind) }));
       onSaved(result.path, true);
     } catch (e) {
       setError(e instanceof Error ? t('Could not save copy', '另存失败') + ' · ' + e.message : t('Could not save copy', '文件副本保存失败。'));
@@ -237,22 +260,27 @@ export function DocumentEditor({
 
   const editorContent = () => {
     const update = (next: EditorValue) => setValue(next);
-    if (textKind(kind)) return <WritingEditor value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
+    if (textKind(kind)) return <WritingEditor documentId={documentId} value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
     if (kind === 'pdf') return <PdfEditor bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
-    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} onChange={bytes => update(bytes)}/>;
+    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} saving={saving} onChange={bytes => update(bytes)} registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} documentId={documentId}/>;
   };
 
   return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
+    {discarding && <DiscardDialog path={path} closing={false} cancel={() => setDiscarding(false)} discard={onDiscard}/>}
     <div className="document-editor-toolbar">
-      <div className="document-editor-file"><FileText size={14}/><span>{path}</span>{dirty && editing && <i data-testid="dirty-indicator">{t('Unsaved', '未保存')}</i>}</div>
+      <div className="document-editor-file">
+        <div className="document-editor-file-main"><FileText size={15}/><span className="document-editor-name">{path}</span></div>
+        {location && <div className="document-editor-location"><span>{t('Location', '位置')}</span><bdi title={location}>{location}</bdi></div>}
+      </div>
       {!saveAs && <label className="document-copy-name"><span>{t('Copy name', '副本文件名')}</span><input data-testid="copy-name" aria-label={t('Copy name', '副本文件名')} value={copyName} onChange={event => setCopyName(event.target.value)}/></label>}
       {!editing ? <div className="document-editor-actions">
         {!readOnly && <button data-testid="edit-document" className="document-button document-primary" type="button" onClick={onEdit}>{t('Edit', '编辑')}</button>}
         <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
       </div> : <div className="document-editor-actions">
+        {dirty && <span className="document-editor-unsaved" data-testid="dirty-indicator" role="status" aria-live="polite">{t('Unsaved', '未保存')}</span>}
         {!saveAs && <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>}
         <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
-        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={onDiscard}><X size={13}/>{t('Discard', '放弃')}</button>
+        <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={() => dirty ? setDiscarding(true) : onDiscard()}><X size={13}/>{t('Discard', '放弃')}</button>
       </div>}
     </div>
     {error && <div className="document-editor-error" role="alert"><AlertCircle size={14}/>{visibleError}</div>}

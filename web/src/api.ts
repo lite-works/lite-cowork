@@ -1,6 +1,28 @@
 import type { AppState, Task, Workspace, Skill } from "./types";
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+async function errorMessage(response: Response): Promise<string> {
+  const fallback = `${response.status} ${response.statusText}`;
+  try {
+    const body = await response.json() as { error?: unknown } | null;
+    if (body && typeof body.error === "string" && body.error) return body.error;
+    return fallback;
+  } catch {
+    // An intermediary may return an entire HTML page. Keep it out of the UI.
+    return fallback;
+  }
+}
+
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(path, {
     credentials: "same-origin",
     ...init,
@@ -12,20 +34,16 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     },
   });
   if (!response.ok) {
-    let message = `${response.status} ${response.statusText}`;
-    try {
-      const body = await response.json();
-      message = body.error || message;
-    } catch {
-      /* Keep HTTP message. */
-    }
-    throw new Error(message);
+    throw new ApiError(response.status, await errorMessage(response));
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 export const api = {
-  openApps: () => request<{ ok: boolean }>("/api/apps/open", { method: "POST" }),
+  installedApps: () => request<{apps: {icon?: string; id: string; name: {en: string; zh?: string}; version: string}[]}>("/api/apps/catalog"),
+  openApps: (appId?: string) => request<{ ok: boolean }>("/api/apps/open", {
+    method: "POST", body: appId ? JSON.stringify({ appId }) : undefined,
+  }),
   state: (diagnostics = false) => request<AppState>(diagnostics ? "/api/state?diagnostics=1" : "/api/state"),
   access: () => request<{ mode: "ask" | "auto" | "full" }>("/api/access"),
   setAccess: (mode: "ask" | "auto" | "full") =>
@@ -39,6 +57,7 @@ export const api = {
       body: JSON.stringify({ token }),
     }),
   createTask: (input: {
+    liteIO?: import("./LiteIO").Selection;
     workspace: string;
     engine: "claude" | "codex";
     prompt: string;
@@ -80,13 +99,7 @@ export const api = {
       { credentials: "same-origin" },
     );
     if (!response.ok) {
-      let message = `${response.status} ${response.statusText}`;
-      try {
-        message = (await response.json()).error || message;
-      } catch {
-        /* Keep HTTP message. */
-      }
-      throw new Error(message);
+      throw new ApiError(response.status, await errorMessage(response));
     }
     return {
       bytes: new Uint8Array(await response.arrayBuffer()),
@@ -99,14 +112,20 @@ export const api = {
       body: JSON.stringify({ path }),
     }),
   settings: (patch: {
+    provider?: string;
+    baseUrl?: string;
+    protocol?: string;
+    model?: string;
+    auth?: string;
+    remember?: boolean;
+    noAuth?: boolean;
     key?: string;
-    recovery?: Record<string, unknown>;
-    password?: string;
   }) =>
     request<void>("/api/settings", {
       method: "POST",
       body: JSON.stringify(patch),
     }),
+  clearKey: () => request<void>("/api/settings", { method: "DELETE" }),
   check: () =>
     request<{ ok: boolean }>("/api/check", { method: "POST", body: "{}" }),
   openBrowser: (url: string) =>

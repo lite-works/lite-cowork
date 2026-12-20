@@ -25,6 +25,9 @@ func main() {
 		port = "17841"
 	}
 	args := []string{"serve", "--open", "--port", port}
+	if len(os.Args) == 3 && os.Args[1] == "--liteapp" {
+		args = append(args, "--liteapp", os.Args[2])
+	}
 	stopping := len(os.Args) > 1 && os.Args[1] == "--stop"
 	if stopping {
 		args = []string{"stop", "--port", port}

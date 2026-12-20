@@ -1,6 +1,7 @@
 export type NativeDocument = {
   documentId: string;
   name: string;
+  path?: string;
   content: string;
   mimeType: string;
 };
@@ -8,6 +9,7 @@ export type NativeDocument = {
 export type RecentDocument = {
   id: string;
   name: string;
+  path?: string;
   modifiedAt?: string;
 };
 

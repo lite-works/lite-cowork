@@ -1,6 +1,8 @@
+import { ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditorText } from './language';
 import JSZip from 'jszip';
+import { Suggest } from './Suggest';
 import './office-editor.css';
 
 export type OfficeKind = 'docx' | 'pptx' | 'xlsx';
@@ -28,11 +30,19 @@ export function OfficeDocumentEditor({
   kind,
   bytes,
   onChange,
+  registerFlush,
+  onPendingChange,
+  documentId,
+  saving = false,
   readOnly = false,
 }: {
   kind: OfficeKind;
   bytes: Uint8Array;
   onChange?: (updatedBytes: Uint8Array) => void;
+  registerFlush?: (flush: () => Promise<Uint8Array>) => void;
+  onPendingChange?: (pending: boolean) => void;
+  documentId?: string;
+  saving?: boolean;
   readOnly?: boolean;
 }) {
   const t = useEditorText();
@@ -42,6 +52,11 @@ export function OfficeDocumentEditor({
   const zipRef = useRef<JSZip | null>(null);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
   const lastEmittedRef = useRef<Uint8Array | null>(null);
+  const currentBytesRef = useRef(bytes);
+  const pendingRef = useRef(false);
+  const pendingEditsRef = useRef(new Map<string, () => Promise<void>>());
+  const editTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const failureRef = useRef<Error | null>(null);
 
   useEffect(() => {
     if (bytes === lastEmittedRef.current) {
@@ -52,6 +67,7 @@ export function OfficeDocumentEditor({
     setModel(null);
     setError('');
     zipRef.current = null;
+    currentBytesRef.current = bytes;
     void (async () => {
       try {
         const zip = await JSZip.loadAsync(bytes.slice());
@@ -67,6 +83,29 @@ export function OfficeDocumentEditor({
     return () => { active = false; };
   }, [bytes, kind]);
 
+  const flush = useCallback(async () => {
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    editTimerRef.current = null;
+    const edits = Array.from(pendingEditsRef.current.values());
+    pendingEditsRef.current.clear();
+    for (const edit of edits) await edit();
+    await queueRef.current;
+    if (failureRef.current) throw failureRef.current;
+    pendingRef.current = false;
+    onPendingChange?.(false);
+    return currentBytesRef.current.slice();
+  }, [bytes, onPendingChange]);
+  useEffect(() => {
+    registerFlush?.(flush);
+    return () => registerFlush?.(async () => bytes.slice());
+  }, [registerFlush, flush, bytes]);
+  useEffect(() => () => {
+    zipRef.current = null;
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    pendingEditsRef.current.clear();
+    pendingRef.current = false;
+  }, []);
+
   const commitXml = useCallback((path: string, mutate: (document: XMLDocument) => void) => {
     if (readOnly || !onChange) return Promise.resolve();
     const operation = queueRef.current.then(async () => {
@@ -76,15 +115,20 @@ export function OfficeDocumentEditor({
       const document = parseXml(await entry.async('string'));
       mutate(document);
       zip.file(path, serializeXml(document));
-      const updatedBytes = await zip.generateAsync({ type: 'uint8array' });
-      const updatedModel = await loadOfficeModel(zip, kind);
-      zipRef.current = zip;
+      const updatedModel: OfficeModel = kind === 'xlsx'
+        ? { type: 'workbook', sheets: await loadWorkbook(zip, true) }
+        : await loadOfficeModel(zip, kind);
+      const updatedBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 3 } });
+      if (zipRef.current !== zip) return; // The draft was closed or discarded.
       lastEmittedRef.current = updatedBytes;
+      currentBytesRef.current = updatedBytes;
       setModel(updatedModel);
       onChange(updatedBytes);
     });
     const settled = operation.catch((cause) => {
-      setError(cause instanceof Error ? cause.message : '保存编辑失败');
+      const failure = cause instanceof Error ? cause : new Error('保存编辑失败');
+      failureRef.current = failure;
+      setError(failure.message);
     });
     queueRef.current = settled;
     return settled.finally(() => setWorking(false));
@@ -109,7 +153,24 @@ export function OfficeDocumentEditor({
     return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry));
   }, [commitXml]);
 
-  if (error) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{officeError(error, t)}</span></div>;
+  const scheduleEdit = useCallback((key: string, edit: () => Promise<void>) => {
+    failureRef.current = null;
+    setError('');
+    pendingEditsRef.current.set(key, edit);
+    pendingRef.current = true;
+    onPendingChange?.(true);
+    if (editTimerRef.current) clearTimeout(editTimerRef.current);
+    editTimerRef.current = setTimeout(() => {
+      editTimerRef.current = null;
+      const edits = Array.from(pendingEditsRef.current.values());
+      pendingEditsRef.current.clear();
+      void Promise.all(edits.map(operation => operation())).then(() => {
+        if (!pendingEditsRef.current.size && !failureRef.current) { pendingRef.current = false; onPendingChange?.(false); }
+      });
+    }, 180);
+  }, [onPendingChange]);
+
+  if (error && !model) return <div className="office-editor office-editor-error" data-testid="office-document-editor" data-office-kind={kind} role="alert"><strong>{t('Cannot open Office file', '无法打开 Office 文件')}</strong><span>{officeError(error, t)}</span></div>;
   if (!model) return <div className="office-editor office-editor-loading" data-testid="office-document-editor" data-office-kind={kind}>{t('Reading file…', '正在读取文件…')}</div>;
 
   return <div className="office-editor" data-testid="office-document-editor" data-office-kind={kind}>
@@ -118,10 +179,11 @@ export function OfficeDocumentEditor({
       <span className="office-editor-hint">{readOnly ? t('Read-only preview', '只读预览') : t('Local edits', '本地编辑')}</span>
       {working && <span className="office-editor-saving" role="status">{t('Updating file…', '正在更新文件…')}</span>}
     </div>
-    {kind === 'xlsx' && model.type === 'workbook'
-      ? <WorkbookEditor model={model} readOnly={readOnly} commitCell={commitCell}/>
+    {error && <div className="office-editor-error" role="alert">{officeError(error, t)}</div>}
+      {kind === 'xlsx' && model.type === 'workbook'
+      ? <WorkbookEditor model={model} readOnly={readOnly || saving} commitCell={commitCell} scheduleEdit={scheduleEdit} documentId={documentId}/>
       : model.type === 'texts' && kind !== 'xlsx'
-        ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly} commitTextRun={commitTextRun}/>
+        ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly || saving} commitTextRun={commitTextRun} scheduleEdit={scheduleEdit} documentId={documentId}/>
         : <div className="office-editor-empty">{t('No editable text found.', '没有找到可编辑的文本内容。')}</div>}
   </div>;
 }
@@ -155,10 +217,9 @@ function directChild(node: Element, localName: string) {
 
 async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeModel> {
   if (kind === 'xlsx') return { type: 'workbook', sheets: await loadWorkbook(zip) };
-  const paths = Object.keys(zip.files).filter((path) => {
-    if (kind === 'docx') return /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(path);
-    return /^ppt\/slides\/slide\d+\.xml$/i.test(path);
-  }).sort((a, b) => naturalCompare(a, b));
+  const paths = kind === 'docx'
+    ? Object.keys(zip.files).filter(path => /^word\/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml$/i.test(path)).sort(naturalCompare)
+    : await orderedSlidePaths(zip);
   if (!paths.length) throw new Error(`文件中未找到 ${kind.toUpperCase()} 正文 XML`);
   const blocks: TextBlock[] = [];
   for (const path of paths) {
@@ -170,8 +231,8 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
         id: `${path}:${index}`,
         value: node.textContent || '',
       }));
-      const slideNumber = blocks.length + 1;
-      if (runs.length) blocks.push({
+      const slideNumber = paths.indexOf(path) + 1;
+      blocks.push({
         id: path,
         title: t => t(`Slide ${slideNumber}`, `第 ${slideNumber} 张幻灯片`),
         runs,
@@ -193,7 +254,16 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       if (!runs.length) continue;
       blocks.push({
         id: `${path}:${paragraphIndex}`,
-        title: t => `${path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
+        title: t => {
+          const part = path.split('/').pop()?.split('.')[0].toLowerCase() || '';
+          const number = part.match(/\d+$/)?.[0];
+          const section = part.startsWith('header') ? t('Header', '页眉')
+            : part.startsWith('footer') ? t('Footer', '页脚')
+            : part === 'footnotes' ? t('Footnotes', '脚注')
+            : part === 'endnotes' ? t('Endnotes', '尾注') : '';
+          const prefix = section ? section + (number ? ' ' + number : '') + ' · ' : '';
+          return prefix + t(`Paragraph ${paragraphIndex + 1}`, `第 ${paragraphIndex + 1} 段`);
+        },
         runs,
       });
     }
@@ -201,7 +271,29 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
   return { type: 'texts', blocks };
 }
 
-async function loadWorkbook(zip: JSZip): Promise<Sheet[]> {
+async function orderedSlidePaths(zip: JSZip) {
+  const presentation = zip.file('ppt/presentation.xml');
+  const rels = zip.file('ppt/_rels/presentation.xml.rels');
+  if (!presentation || !rels) return Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/i.test(path)).sort(naturalCompare);
+  const orderDoc = parseXml(await presentation.async('string'));
+  const relDoc = parseXml(await rels.async('string'));
+  const targets = new Map<string, string>();
+  for (const relation of allElements(relDoc, 'Relationship')) {
+    const id = relation.getAttribute('Id');
+    const target = relation.getAttribute('Target');
+    if (id && target) targets.set(id, resolveZipPath('ppt', target));
+  }
+  const ordered: string[] = [];
+  for (const item of allElements(orderDoc, 'sldId')) {
+    const relId = item.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id')
+      || Array.from(item.attributes).find(attr => attr.localName === 'id')?.value;
+    const path = relId ? targets.get(relId) : undefined;
+    if (path && zip.file(path)) ordered.push(path);
+  }
+  return ordered.length ? ordered : Object.keys(zip.files).filter(path => /^ppt\/slides\/slide\d+\.xml$/i.test(path)).sort(naturalCompare);
+}
+
+async function loadWorkbook(zip: JSZip, invalidateCalculatedValues = false): Promise<Sheet[]> {
   const workbookFile = zip.file('xl/workbook.xml');
   if (!workbookFile) throw new Error('工作簿中缺少 xl/workbook.xml');
   const workbook = parseXml(await workbookFile.async('string'));
@@ -227,18 +319,22 @@ async function loadWorkbook(zip: JSZip): Promise<Sheet[]> {
     if (!file) continue;
     const document = parseXml(await file.async('string'));
     const cells = new Map<string, Cell>();
-    let maxRow = 0;
-    let maxCol = 0;
+    let stale = false;
     for (const cellNode of allElements(document, 'c')) {
       const address = cellNode.getAttribute('r')?.toUpperCase();
       if (!address) continue;
       const coords = parseAddress(address);
       if (!coords) continue;
-      maxRow = Math.max(maxRow, coords.row);
-      maxCol = Math.max(maxCol, coords.col);
+      if (coords.row > 1048576 || coords.col > 16384) throw new Error('Invalid Excel cell address');
       const type = cellNode.getAttribute('t') || 'n';
       const valueNode = directChild(cellNode, 'v');
       const formulaNode = directChild(cellNode, 'f');
+      // Dependencies may cross sheets. Preserve formulas and remove cached
+      // results so an independent spreadsheet reader recalculates them.
+      if (invalidateCalculatedValues && formulaNode && valueNode) {
+        valueNode.remove();
+        stale = true;
+      }
       const inlineNode = directChild(cellNode, 'is');
       let value = valueNode?.textContent || '';
       if (type === 's') {
@@ -251,7 +347,8 @@ async function loadWorkbook(zip: JSZip): Promise<Sheet[]> {
       }
       cells.set(address, { address, type, value, formula: formulaNode?.textContent ?? null });
     }
-    sheets.push({ name, path, cells, rowCount: Math.max(20, Math.min(maxRow, 100)), colCount: Math.max(8, Math.min(maxCol, 26)) });
+    if (stale) zip.file(path, serializeXml(document));
+    sheets.push({ name, path, cells, rowCount: 1048576, colCount: 16384 });
   }
   if (!sheets.length) throw new Error('工作簿中没有可读取的工作表');
   return sheets;
@@ -345,12 +442,13 @@ function updateCellXml(document: XMLDocument, address: string, input: string, fo
     cell.removeAttribute('t');
     return;
   }
-  const numeric = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(input.trim()) && Number.isFinite(Number(input));
+  const trimmed = input.trim();
+  const numeric = input === trimmed && /^(?:[+-]?(?:0|[1-9]\d*)(?:\.\d*)?|[+-]?\.\d+)(?:[eE][+-]?\d+)?$/.test(trimmed) && Number.isFinite(Number(trimmed));
   if (numeric) {
     inline?.remove();
     cell.removeAttribute('t');
     const valueNode = value || document.createElementNS(cell.namespaceURI, 'v');
-    valueNode.textContent = input.trim();
+    valueNode.textContent = trimmed;
     if (!value) cell.appendChild(valueNode);
     return;
   }
@@ -378,46 +476,90 @@ function TextDocumentEditor({
   blocks,
   readOnly,
   commitTextRun,
+  scheduleEdit,
+  documentId,
 }: {
   kind: 'docx' | 'pptx';
   blocks: TextBlock[];
   readOnly: boolean;
   commitTextRun: (path: string, id: string, text: string) => Promise<void>;
+  scheduleEdit: (key: string, edit: () => Promise<void>) => void;
+  documentId?: string;
 }) {
   const t = useEditorText();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  useEffect(() => setDrafts({}), [blocks]);
+  const [activeRun, setActiveRun] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  // Keep unsaved keystrokes visible while a previous edit is being serialized.
   const runCount = blocks.reduce((count, block) => count + block.runs.length, 0);
+  const textBlocks = useRef<HTMLDivElement>(null);
+  const goToSlide = (index: number) => {
+    const target = textBlocks.current?.children.item(index);
+    if (!(target instanceof HTMLElement)) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  };
   const pathFor = (id: string) => id.slice(0, id.lastIndexOf(':'));
   return <div className={`office-text-editor office-text-editor-${kind}`}>
-    <div className="office-content-summary"><span>{blocks.length} {t('paragraphs', '个文本段落')}</span><i>·</i><span>{runCount} {t('text runs', '个文字片段')}</span><span className="office-content-note">{t('Edit each section to keep its formatting', '逐段编辑会保留字体、位置和格式设置')}</span></div>
-    {blocks.length ? <div className="office-text-blocks">
-      {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
-        <header><span>{block.title(t)}</span><small>{block.runs.length} {t('runs', '段文字')}</small></header>
+    <div className="office-content-summary">
+      <span>{kind === 'pptx'
+        ? t(`${blocks.length} ${blocks.length === 1 ? 'slide' : 'slides'}`, `${blocks.length} 张幻灯片`)
+        : t(`${blocks.length} ${blocks.length === 1 ? 'paragraph' : 'paragraphs'}`, `${blocks.length} 个段落`)}</span>
+      <i aria-hidden="true">·</i>
+      <span>{t(`${runCount} text ${runCount === 1 ? 'field' : 'fields'}`, `${runCount} 个文本框`)}</span>
+      {kind === 'pptx' && blocks.length > 1 && (
+        <select aria-label={t('Go to slide', '跳转到幻灯片')} defaultValue="" onChange={event => {
+          const menu = event.currentTarget;
+          goToSlide(Number(menu.value));
+          menu.value = '';
+        }}>
+          <option value="" disabled>{t('Go to slide', '跳转到幻灯片')}</option>
+          {blocks.map((block, index) => <option key={block.id} value={index}>{block.title(t)}</option>)}
+        </select>
+      )}
+      <span className="office-content-note">{t('Edit text without changing its formatting', '分段编辑，保留原有格式')}</span>
+    </div>
+    {blocks.length ? <div className="office-text-blocks" ref={textBlocks}>
+      {blocks.map((block, index) => <section className="office-text-block" key={block.id}
+        tabIndex={kind === 'pptx' ? -1 : undefined} aria-label={block.title(t)}
+        data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
+        <header>
+          <span>{block.title(t)}</span>
+          {block.runs.length > 1 && <small>{t(`${block.runs.length} fields`, `${block.runs.length} 个文本框`)}</small>}
+          {kind === 'pptx' && blocks.length > 1 && <div className="office-slide-links">
+            <button type="button" disabled={index === 0} onClick={() => goToSlide(index - 1)}
+              aria-label={t('Previous slide', '上一张幻灯片')} title={t('Previous slide', '上一张幻灯片')}><ChevronUp size={16}/></button>
+            <button type="button" disabled={index === blocks.length - 1} onClick={() => goToSlide(index + 1)}
+              aria-label={t('Next slide', '下一张幻灯片')} title={t('Next slide', '下一张幻灯片')}><ChevronDown size={16}/></button>
+          </div>}
+        </header>
         <div className="office-text-runs">
-          {block.runs.map((run, runIndex) => <label className="office-text-run" key={run.id}>
+          {block.runs.map((run, runIndex) => <div className="office-text-run" key={run.id}>
             <span className="office-run-index">{String(runIndex + 1).padStart(2, '0')}</span>
             <textarea
               data-testid="office-text-run"
               aria-label={`${block.title(t)} ${t('Text', '文字')} ${runIndex + 1}`}
               value={drafts[run.id] ?? run.value}
+              onFocus={() => setActiveRun(run.id)}
               readOnly={readOnly}
               rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
               placeholder={t('Enter text', '空白文字片段')}
-              onChange={(event) => setDrafts((current) => ({ ...current, [run.id]: event.target.value }))}
-              onBlur={() => {
-                const next = drafts[run.id];
-                if (next !== undefined && next !== run.value) {
-                  void commitTextRun(pathFor(run.id), run.id, next).then(() => {
-                    setDrafts((current) => { const copy = { ...current }; delete copy[run.id]; return copy; });
-                  });
-                }
+              onChange={(event) => {
+                const next = event.target.value;
+                setRevision(value => value + 1);
+                setDrafts((current) => ({ ...current, [run.id]: next }));
+                scheduleEdit(run.id, () => commitTextRun(pathFor(run.id), run.id, next));
               }}
               onKeyDown={(event) => {
                 if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') event.currentTarget.blur();
               }}
             />
-          </label>)}
+            {documentId && !readOnly && activeRun === run.id && <Suggest key={`${run.id}:${revision}`} documentId={documentId} selection={drafts[run.id] ?? run.value} kind="text" onAccept={text => {
+              setDrafts(current => ({ ...current, [run.id]: text }));
+              setRevision(value => value + 1);
+              scheduleEdit(run.id, () => commitTextRun(pathFor(run.id), run.id, text));
+            }}/>}
+          </div>)}
         </div>
       </section>)}
     </div> : <div className="office-editor-empty">{t('No editable text found.', '文档中没有可编辑的文本内容。')}</div>}
@@ -428,30 +570,73 @@ function WorkbookEditor({
   model,
   readOnly,
   commitCell,
+  scheduleEdit,
+  documentId,
 }: {
   model: WorkbookModel;
   readOnly: boolean;
   commitCell: (path: string, address: string, text: string, formulaEntry?: boolean) => Promise<void>;
+  scheduleEdit: (key: string, edit: () => Promise<void>) => void;
+  documentId?: string;
 }) {
   const t = useEditorText();
   const [activeIndex, setActiveIndex] = useState(0);
   const [selected, setSelected] = useState('A1');
+  const [nameDraft, setNameDraft] = useState('A1');
   const [formulaDraft, setFormulaDraft] = useState('');
+  const [formulaEditEnabled, setFormulaEditEnabled] = useState(false);
   const [cellDrafts, setCellDrafts] = useState<Record<string, string>>({});
+  const [revision, setRevision] = useState(0);
+  const [rowPage, setRowPage] = useState(0);
+  const [columnPage, setColumnPage] = useState(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCursor, setSearchCursor] = useState(-1);
   const sheet = model.sheets[Math.min(activeIndex, model.sheets.length - 1)];
   const selectedCell = sheet.cells.get(selected);
   const selectionKey = `${activeIndex}:${selected}`;
   useEffect(() => {
     setActiveIndex((index) => Math.min(index, model.sheets.length - 1));
-    setCellDrafts({});
+    // Retain newer cell drafts across asynchronous serialization.
   }, [model]);
   useEffect(() => {
     const cell = sheet.cells.get(selected);
-    setFormulaDraft(cell?.formula !== null && cell?.formula !== undefined ? `=${cell.formula}` : cell?.value || '');
-  }, [sheet, selected]);
-  const columns = useMemo(() => Array.from({ length: sheet.colCount }, (_, index) => columnLabel(index + 1)), [sheet.colCount]);
-  const rows = useMemo(() => Array.from({ length: sheet.rowCount }, (_, index) => index + 1), [sheet.rowCount]);
-  const range = `A1:${columns[columns.length - 1]}${sheet.rowCount}`;
+    setFormulaDraft(cellDrafts[selectionKey] ?? (cell?.formula != null ? '=' + cell.formula : cell?.value || ''));
+    setNameDraft(selected);
+  }, [sheet, selected, selectionKey, cellDrafts]);
+  useEffect(() => setFormulaEditEnabled(false), [activeIndex, selected]);
+  const columns = useMemo(() => Array.from({ length: Math.min(16, Math.max(1, sheet.colCount - columnPage * 16)) }, (_, index) => columnLabel(columnPage * 16 + index + 1)), [sheet.colCount, columnPage]);
+  const rows = useMemo(() => Array.from({ length: Math.min(30, Math.max(1, sheet.rowCount - rowPage * 30)) }, (_, index) => rowPage * 30 + index + 1), [sheet.rowCount, rowPage]);
+  const range = `${columns[0]}${rows[0]}:${columns[columns.length - 1]}${rows[rows.length - 1]} / ${columnLabel(sheet.colCount)}${sheet.rowCount}`;
+  const searchResults = useMemo(() => {
+    const query = searchQuery.trim().toLocaleLowerCase();
+    if (!query) return [] as Array<{ sheetIndex: number; address: string }>;
+    const results: Array<{ sheetIndex: number; address: string }> = [];
+    model.sheets.forEach((candidate, sheetIndex) => candidate.cells.forEach((cell, address) => {
+      const value = cellDrafts[`${sheetIndex}:${address}`] ?? cell.value;
+      const searchable = `${value}\n${cell.formula ? `=${cell.formula}` : ''}`.toLocaleLowerCase();
+      if (searchable.includes(query)) results.push({ sheetIndex, address });
+    }));
+    return results;
+  }, [model, searchQuery, cellDrafts]);
+  const workbook = useRef<HTMLDivElement>(null);
+  const revealCell = () => requestAnimationFrame(() => {
+    const root = workbook.current;
+    root?.querySelector('[role=tab][aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    root?.querySelector('td.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
+  const goToSearchResult = (index: number) => {
+    if (!searchResults.length) return;
+    const normalized = (index + searchResults.length) % searchResults.length;
+    const result = searchResults[normalized];
+    const coords = parseAddress(result.address);
+    if (!coords) return;
+    revealCell();
+    setSearchCursor(normalized);
+    setActiveIndex(result.sheetIndex);
+    setSelected(result.address);
+    setRowPage(Math.floor((coords.row - 1) / 30));
+    setColumnPage(Math.floor((coords.col - 1) / 16));
+  };
 
   const commitFormulaDraft = () => {
     const current = sheet.cells.get(selected);
@@ -462,53 +647,89 @@ function WorkbookEditor({
       }));
     }
   };
-  const commitGridDraft = (address: string) => {
-    const key = `${activeIndex}:${address}`;
-    const draft = cellDrafts[key];
-    const original = sheet.cells.get(address)?.value || '';
-    if (draft !== undefined && draft !== original) {
-      void commitCell(sheet.path, address, draft, false).then(() => setCellDrafts((drafts) => {
-        const copy = { ...drafts }; delete copy[key]; return copy;
-      }));
-    }
-  };
-
-  return <div className="office-workbook">
+  return <div className="office-workbook" ref={workbook}>
     <div className="office-sheet-tabs" role="tablist" aria-label={t('Worksheets', '工作表')}>
       {model.sheets.map((item, index) => <button
         key={`${item.path}:${item.name}`}
         type="button"
         role="tab"
+        title={item.name}
+        tabIndex={index === activeIndex ? 0 : -1}
+        onKeyDown={event => {
+          const last = model.sheets.length - 1;
+          const target = event.key === 'ArrowRight' ? (index + 1) % (last + 1)
+            : event.key === 'ArrowLeft' ? (index + last) % (last + 1)
+            : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
+          if (target === null) return;
+          event.preventDefault();
+          const tab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=tab]')[target];
+          tab?.focus();
+          tab?.click();
+        }}
         aria-selected={index === activeIndex}
         data-testid="office-sheet-tab"
         className={index === activeIndex ? 'active' : ''}
-        onClick={() => { setActiveIndex(index); setSelected('A1'); }}
+        onClick={() => { setActiveIndex(index); setSelected('A1'); setRowPage(0); setColumnPage(0); }}
       >{item.name}</button>)}
       <span className="office-sheet-spacer"/>
       <span className="office-range-label">{range}</span>
     </div>
+    <div className="office-sheet-search">
+      <Search size={15} aria-hidden="true"/>
+      <input aria-label={t('Search workbook', '搜索工作簿')} placeholder={t('Find in sheets', '搜索工作表')} value={searchQuery} onChange={event => { setSearchQuery(event.target.value); setSearchCursor(-1); }} onKeyDown={event => {
+        if (!event.nativeEvent.isComposing && event.key === 'Enter') { event.preventDefault(); goToSearchResult(searchCursor < 0 ? 0 : searchCursor + (event.shiftKey ? -1 : 1)); }
+      }}/>
+      <span aria-live="polite">{searchQuery.trim() ? searchCursor < 0
+        ? t(searchResults.length === 1 ? '1 result' : `${searchResults.length} results`, `${searchResults.length} 个结果`)
+        : `${searchCursor + 1} / ${searchResults.length}` : ''}</span>
+      <button type="button" aria-label={t('Previous result', '上一个结果')} title={t('Previous result', '上一个结果')} disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor - 1)}><ChevronUp size={16} /></button>
+      <button type="button" aria-label={t('Next result', '下一个结果')} title={t('Next result', '下一个结果')} disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor + 1)}><ChevronDown size={16} /></button>
+      <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor)}>{t('Go to result', '跳转到结果')}</button>
+    </div>
     <div className="office-formula-row">
-      <div className="office-name-box" aria-label={t('Current cell', '当前单元格')}>{selected}</div>
+      <input className="office-name-box" aria-label={t('Current cell', '当前单元格')} value={nameDraft} onChange={event => setNameDraft(event.target.value.toUpperCase())} onKeyDown={event => {
+        if (event.key !== 'Enter') return;
+        const target = nameDraft.trim().toUpperCase();
+        const coords = parseAddress(target);
+        if (!coords || coords.row > sheet.rowCount || coords.col > sheet.colCount) { setNameDraft(selected); return; }
+        revealCell();
+        setSelected(target);
+        setRowPage(Math.floor((coords.row - 1) / 30));
+        setColumnPage(Math.floor((coords.col - 1) / 16));
+        event.currentTarget.blur();
+      }}/>
       <span className="office-fx-mark">fx</span>
       <input
         className="office-formula-input"
         aria-label={t('Formula or cell value', '公式或单元格值')}
         data-testid="office-formula-input"
         value={formulaDraft}
-        readOnly={readOnly}
+        readOnly={readOnly || (selectedCell?.formula != null && !formulaEditEnabled)}
         onFocus={() => undefined}
-        onChange={(event) => setFormulaDraft(event.target.value)}
-        onBlur={commitFormulaDraft}
+        onChange={(event) => {
+          const next = event.target.value;
+          setFormulaDraft(next);
+          setCellDrafts(drafts => ({ ...drafts, [selectionKey]: next }));
+          setSearchCursor(-1);
+          setRevision(value => value + 1);
+          scheduleEdit(`${sheet.path}:${selected}`, () => commitCell(sheet.path, selected, next, true));
+        }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') {
+          if (!event.nativeEvent.isComposing && event.key === 'Enter') {
             event.preventDefault();
             commitFormulaDraft();
             event.currentTarget.blur();
           }
         }}
       />
-      {selectedCell?.formula && <span className="office-formula-badge">{t('Formula', '公式')}</span>}
+      {selectedCell?.formula && <button type="button" className="office-formula-badge" onClick={() => setFormulaEditEnabled(true)} disabled={readOnly || formulaEditEnabled}>{formulaEditEnabled ? t('Editing formula', '正在编辑公式') : t('Edit formula', '编辑公式')}</button>}
     </div>
+    {documentId && !readOnly && selectedCell?.formula == null && <div className="office-cell-suggest"><Suggest key={`${activeIndex}:${selected}:${revision}`} documentId={documentId} selection={cellDrafts[selectionKey] ?? selectedCell?.value ?? ''} kind={selectedCell?.type === 'n' ? 'number' : 'text'} onAccept={text => {
+      setCellDrafts(drafts => ({ ...drafts, [selectionKey]: text }));
+      setRevision(value => value + 1);
+      scheduleEdit(`${sheet.path}:${selected}`, () => commitCell(sheet.path, selected, text, false));
+    }}/></div>}
+    {documentId && selectedCell?.formula != null && <div className="office-formula-explain"><Suggest key={`${activeIndex}:${selected}:formula:${selectedCell.formula}:${revision}`} documentId={documentId} selection={formulaDraft || `=${selectedCell.formula}`} kind="explain"/></div>}
     <div className="office-sheet-grid-wrap">
       <table className="office-sheet-grid" data-testid="office-sheet-grid" aria-label={`${sheet.name} ${t('cell grid', '单元格网格')}`}>
         <thead><tr><th className="office-row-header"/><>{columns.map((column) => <th key={column}>{column}</th>)}</></tr></thead>
@@ -518,18 +739,24 @@ function WorkbookEditor({
             const address = `${column}${row}`;
             const cell = sheet.cells.get(address);
             const draftKey = `${activeIndex}:${address}`;
-            const display = cell?.value || '';
+            const display = cell?.formula != null ? '=' + cell.formula : cell?.value || '';
             return <td key={address} className={selected === address ? 'selected' : ''}>
               <input
                 data-testid={`office-cell-${address}`}
                 aria-label={`${sheet.name} ${address}`}
                 value={cellDrafts[draftKey] ?? display}
-                readOnly={readOnly}
+                readOnly={readOnly || cell?.formula != null}
                 onFocus={() => setSelected(address)}
-                onChange={(event) => setCellDrafts((drafts) => ({ ...drafts, [draftKey]: event.target.value }))}
-                onBlur={() => commitGridDraft(address)}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setFormulaDraft(next);
+                  setSearchCursor(-1);
+                  setRevision(value => value + 1);
+                  setCellDrafts((drafts) => ({ ...drafts, [draftKey]: next }));
+                  scheduleEdit(`${sheet.path}:${address}`, () => commitCell(sheet.path, address, next, false));
+                }}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.currentTarget.blur();
+                  if (!event.nativeEvent.isComposing && event.key === 'Enter') event.currentTarget.blur();
                 }}
                 title={cell?.formula ? `${t('Formula', '公式')}: =${cell.formula}` : display}
               />
@@ -538,6 +765,6 @@ function WorkbookEditor({
         </tr>)}</tbody>
       </table>
     </div>
-    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><span>{sheet.rowCount} {t('rows', '行')} × {sheet.colCount} {t('columns', '列')}</span><i>·</i><span>{readOnly ? t('Read-only preview', '只读网格预览') : t('Select a cell to edit. Formulas do not run here.', '点击单元格编辑；公式不会在浏览器中运行')}</span></footer>
+    <footer className="office-sheet-status"><span>{sheet.name}</span><i>·</i><button type="button" disabled={rowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>{t('Previous rows', '上一页行')}</button><button type="button" disabled={(rowPage + 1) * 30 >= sheet.rowCount} onClick={() => setRowPage(page => page + 1)}>{t('Next rows', '下一页行')}</button><button type="button" disabled={columnPage === 0} onClick={() => setColumnPage(page => Math.max(0, page - 1))}>{t('Previous columns', '上一页列')}</button><button type="button" disabled={(columnPage + 1) * 16 >= sheet.colCount} onClick={() => setColumnPage(page => page + 1)}>{t('Next columns', '下一页列')}</button><i>·</i><span>{range}</span><i>·</i><span>{readOnly ? t('Read-only preview', '只读预览') : t('Formulas do not run here.', '公式不会在浏览器中运行')}</span></footer>
   </div>;
 }

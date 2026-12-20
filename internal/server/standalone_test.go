@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"lile/internal/provider"
 	"lile/internal/sandbox"
 	"lile/internal/workspace"
 )
@@ -64,7 +65,7 @@ func TestRepeatUsesFreshFilesAndRequiresReview(t *testing.T) {
 	if w := request(t, h, "POST", "/api/access", object{"mode": "full"}); w.Code != 200 {
 		t.Fatal(w.Body.String())
 	}
-	a.loadKey = func(string) (string, error) { return "synthetic-only", nil }
+	storeProvider(t, a, provider.Config{Provider: "openrouter", Model: Model, Key: "synthetic-only"})
 	a.runTask = func(run sandbox.Task, ctx context.Context) error {
 		if strings.Contains(run.Prompt, "Earlier result") {
 			return errors.New("prior answer leaked")
