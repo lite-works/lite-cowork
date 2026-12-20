@@ -9,6 +9,8 @@ Example: python tests/pdf_editing.py --exe build/lile-ui.exe --output-dir %TEMP%
 """
 from __future__ import annotations
 
+from ui_helpers import close_file_viewer
+
 import argparse
 import hashlib
 import json
@@ -19,7 +21,7 @@ import tempfile
 import time
 
 from pypdf import PdfReader
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from desktop import ROOT, api_json, reserve_port, wait_server
 from editing import (cancel_copy_dialog, canvas_data_url, confirm_copy_dialog,
@@ -106,7 +108,8 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     page_number = editor.get_by_role("spinbutton", name="PDF page number")
                     page_number.fill("1")
                     page_number.fill("2")
-                    page.locator(".pdf-editor-footer").get_by_text("Page 2 / 2", exact=True).wait_for(timeout=10_000)
+                    expect(page_number).to_have_value("2", timeout=10_000)
+                    expect(page.locator(".pdf-editor-page-total")).to_have_text("/ 2", timeout=10_000)
                     editor.get_by_role("button", name="Zoom in").click()
                     page.locator(".pdf-editor-zoom").get_by_text("110%", exact=True).wait_for(timeout=10_000)
                     marker = "QA-PDF-PAGE2-ANNOTATION-51C9"
@@ -139,7 +142,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     assert after[1] >= before[1] + 1, f"page 2 did not gain annotation image XObject: {before} -> {after}"
                     assert sha256(source.read_bytes()) == source_hash, "original PDF changed"
 
-                    page.get_by_role("button", name="Close preview", exact=True).click()
+                    close_file_viewer(page)
                     open_file(page, "sample-edited.pdf")
                     page.locator(".pdf-toolbar").get_by_text("1 / 2", exact=True).wait_for(timeout=10_000)
                     page.get_by_role("button", name="Next page", exact=True).click()

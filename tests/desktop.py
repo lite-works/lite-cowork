@@ -11,6 +11,8 @@ Example: python tests/desktop.py --output-dir %TEMP%/lile-desktop-qa
 
 from __future__ import annotations
 
+from ui_helpers import close_file_viewer
+
 import argparse
 import json
 import os
@@ -320,7 +322,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         capture_preview("sample.pdf", "preview-pdf.png", check_pdf)
 
         # Capture the final home in light mode and fail on browser runtime errors.
-        page.get_by_role("button", name="Close preview", exact=True).first.click()
+        close_file_viewer(page)
         close_sidebar(page)
         page.get_by_test_id("open-settings").click()
         page.get_by_test_id("settings-section-general").click()
