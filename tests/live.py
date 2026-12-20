@@ -60,7 +60,11 @@ def main():
     parser.add_argument("--live", action="store_true", required=True)
     args = parser.parse_args()
     exe = args.exe.resolve(strict=True)
-    profile = Path(os.environ.get("LILE_DATA_DIR", Path(os.environ["LOCALAPPDATA"]) / "lile" / "data"))
+    if not os.environ.get("LILE_LIVE_TEST_PROFILE"):
+        parser.error("Set LILE_LIVE_TEST_PROFILE to a dedicated, provisioned test profile.")
+    profile = Path(os.environ["LILE_LIVE_TEST_PROFILE"]).resolve(strict=True)
+    if profile == (Path(os.environ["LOCALAPPDATA"]) / "lile" / "data").resolve():
+        parser.error("Refusing to copy a personal profile. Provision a dedicated test key.")
     with tempfile.TemporaryDirectory(prefix="lile-live-") as tmp:
         data = Path(tmp) / "profile"
         data.mkdir()

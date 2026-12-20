@@ -111,7 +111,9 @@ def open_file(page: Page, filename: str) -> None:
 def browse_files(page: Page) -> None:
     browse = page.get_by_test_id("open-documents")
     if not browse.is_visible():
-        page.get_by_test_id("menu").click()
+        menu = page.get_by_test_id("menu")
+        if menu.count() and menu.is_visible():
+            menu.click()
         browse.wait_for(state="visible", timeout=5_000)
     browse.click()
 
@@ -250,13 +252,15 @@ def save_copy(page: Page, filename: str, workspace: Path | None = None) -> None:
 
 
 def ensure_english(page: Page) -> None:
-    heading = page.locator(".file-first-home .hero h1")
-    heading.wait_for(state="visible", timeout=10_000)
-    if "Start with a file" not in heading.inner_text():
+    """Switch to English on the task-first home, which has no file-first hero."""
+    page.locator(".task-home").wait_for(state="visible", timeout=10_000)
+    label = page.locator(".new-task-button")
+    label.wait_for(state="visible", timeout=10_000)
+    if "New task" not in label.inner_text():
         page.get_by_test_id("open-settings").click()
         page.get_by_test_id("language-en").click()
         page.locator(".modal-card .modal-head button").click()
-        page.locator(".file-first-home .hero h1", has_text="Start with a file").wait_for(timeout=5_000)
+        label.wait_for(state="visible", timeout=10_000)
 
 
 

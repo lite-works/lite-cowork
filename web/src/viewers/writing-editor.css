@@ -115,6 +115,40 @@
   opacity: .34;
 }
 
+.writing-editor-tool.is-active { color: var(--accent, #52634f); background: var(--accent-soft, #edf1e9); }
+.writing-editor-tool { position: relative; }
+.writing-editor-replace-icon { position: absolute; right: 1px; bottom: 1px; padding: 1px; background: var(--writing-paper); }
+
+.writing-editor-find {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px;
+  background: var(--writing-side);
+  border-bottom: 1px solid var(--writing-line);
+}
+.writing-editor-find input {
+  width: min(190px, 30vw);
+  height: 30px;
+  padding: 0 8px;
+  color: var(--writing-ink);
+  background: var(--writing-paper);
+  border: 1px solid var(--writing-line);
+  border-radius: 6px;
+}
+.writing-editor-find button {
+  min-height: 30px;
+  padding: 0 8px;
+  color: var(--writing-ink);
+  background: var(--writing-paper);
+  border: 1px solid var(--writing-line);
+  border-radius: 6px;
+  font-size: 11px;
+}
+.writing-editor-find button:disabled { opacity: .45; }
+.writing-editor-find-count { min-width: 42px; color: var(--writing-muted); font-size: 10px; }
+
 .writing-editor-toolbar-divider {
   width: 1px;
   height: 19px;
@@ -271,6 +305,18 @@
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
+
+.writing-editor-csv-preview { overflow: auto; }
+.writing-editor-csv-sort { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-bottom: 12px; color: var(--writing-muted); font-size: 11px; }
+.writing-editor-csv-sort label { display: flex; align-items: center; gap: 6px; }
+.writing-editor-csv-sort select,
+.writing-editor-csv-sort button { min-height: 29px; padding: 0 8px; color: var(--writing-ink); background: var(--writing-paper); border: 1px solid var(--writing-line); border-radius: 6px; font-size: 11px; }
+.writing-editor-csv-sort button[aria-pressed="true"] { color: var(--accent, #52634f); background: var(--accent-soft, #edf1e9); border-color: color-mix(in srgb, var(--accent, #52634f) 25%, var(--writing-line)); }
+.writing-editor-suggest { padding: 10px clamp(18px, 5vw, 56px); border-top: 1px solid var(--writing-line); }
+.writing-editor-csv-preview table { width: max-content; min-width: 100%; border-collapse: collapse; font: 12px/1.5 var(--mono, Consolas, monospace); }
+.writing-editor-csv-preview td { max-width: 360px; padding: 7px 9px; border: 1px solid var(--writing-line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.writing-editor-csv-preview tr:first-child { background: var(--writing-side); font-weight: 600; }
+.writing-editor-plain-preview { white-space: pre-wrap; font-family: var(--mono, Consolas, monospace); }
 
 .writing-editor-preview table {
   width: 100%;

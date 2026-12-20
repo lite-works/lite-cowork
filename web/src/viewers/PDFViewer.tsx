@@ -8,6 +8,15 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 export function PDFViewer({ bytes }: { bytes: Uint8Array }) {
   const t = useEditorText();
+  const stage = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const host = stage.current;
+    if (!host) return;
+    const resize = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
+    resize.observe(host);
+    return () => resize.disconnect();
+  }, []);
   const canvas = useRef<HTMLCanvasElement>(null);
   const documentRef = useRef<pdfjs.PDFDocumentProxy | undefined>(undefined);
   const [page, setPage] = useState(1);
@@ -32,6 +41,7 @@ export function PDFViewer({ bytes }: { bytes: Uint8Array }) {
     setError('');
     setTotal(0);
     setPage(1);
+    setZoom(1);
     setSearchText('');
     setSearchQuery('');
     setMatches([]);
@@ -63,19 +73,22 @@ export function PDFViewer({ bytes }: { bytes: Uint8Array }) {
   useEffect(() => {
     const document = documentRef.current;
     const target = canvas.current;
-    if (!document || !target) return;
+    if (!document || !target || !width) return;
     let alive = true;
     let renderTask: pdfjs.RenderTask | undefined;
     (async () => {
       try {
         const current = await document.getPage(Math.min(page, document.numPages));
         if (!alive) return;
-        const viewport = current.getViewport({ scale: zoom * 1.2 });
-        target.width = Math.ceil(viewport.width);
-        target.height = Math.ceil(viewport.height);
+        const fit = Math.min(1.5, width / current.getViewport({ scale: 1 }).width);
+        const viewport = current.getViewport({ scale: fit * zoom });
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        target.style.width = `${Math.floor(viewport.width)}px`;
+        target.width = Math.ceil(viewport.width * ratio);
+        target.height = Math.ceil(viewport.height * ratio);
         const context = target.getContext('2d');
         if (!context) throw new Error(t('Canvas rendering is unavailable.', '无法使用 Canvas 渲染功能。'));
-        renderTask = current.render({ canvasContext: context, viewport });
+        renderTask = current.render({ canvasContext: context, viewport, transform: [ratio, 0, 0, ratio, 0, 0] });
         await renderTask.promise;
       } catch (e) {
         if (alive && !(e instanceof Error && e.name === 'RenderingCancelledException')) {
@@ -84,7 +97,7 @@ export function PDFViewer({ bytes }: { bytes: Uint8Array }) {
       }
     })();
     return () => { alive = false; renderTask?.cancel(); };
-  }, [page, zoom, total, loading]);
+  }, [page, zoom, total, loading, width]);
 
   useEffect(() => {
     const document = documentRef.current;
@@ -135,8 +148,14 @@ export function PDFViewer({ bytes }: { bytes: Uint8Array }) {
   };
 
   return <div className="pdf-viewer">
-    <div className="pdf-toolbar"><button disabled={page <= 1 || loading} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label={t('Previous page', '上一页')}><ChevronLeft/></button><span>{page} / {total || '—'}</span><button disabled={page >= total || loading} onClick={() => setPage(p => Math.min(total, p + 1))} aria-label={t('Next page', '下一页')}><ChevronRight/></button><div className="toolbar-spacer"/><button disabled={loading} onClick={() => setZoom(z => Math.max(.5, z - .1))} aria-label={t('Zoom out', '缩小')}><ZoomOut/></button><span>{Math.round(zoom * 100)}%</span><button disabled={loading} onClick={() => setZoom(z => Math.min(1.8, z + .1))} aria-label={t('Zoom in', '放大')}><ZoomIn/></button></div>
-    <form className="pdf-searchbar" onSubmit={submitSearch}><label><Search size={13}/><input value={searchText} onChange={event => setSearchText(event.target.value)} placeholder={t('Search PDF pages…', '搜索 PDF 页面…')} aria-label={t('Search PDF pages', '搜索 PDF 页面')} /></label><button type="submit" disabled={loading || searching || !searchText.trim()}>{t('Find', '查找')}</button><span className="pdf-search-status" aria-live="polite">{searching || searchMessage === 'searching' ? t('Searching…', '正在搜索…') : searchMessage === 'no-matches' ? t('No matches', '没有匹配项') : searchMessage.startsWith('pages:') ? t(`${searchMessage.slice(6)} page${searchMessage.slice(6) === '1' ? '' : 's'} found`, `找到 ${searchMessage.slice(6)} 页`) : searchMessage}</span><div className="pdf-search-nav"><button type="button" disabled={!matches.length} onClick={() => moveMatch(-1)} aria-label={t('Previous matching page', '上一匹配页')}><ChevronLeft/></button><button type="button" disabled={!matches.length} onClick={() => moveMatch(1)} aria-label={t('Next matching page', '下一匹配页')}><ChevronRight/></button></div></form>
-    <div className="pdf-page">{error ? <div className="viewer-error" role="alert">{error}</div> : loading ? <div className="viewer-loading">{t('Opening PDF…', '正在打开 PDF…')}</div> : <canvas ref={canvas}/>}</div>
+    {!error && <><div className="pdf-toolbar"><button disabled={page <= 1 || loading} onClick={() => setPage(p => Math.max(1, p - 1))} aria-label={t('Previous page', '上一页')}><ChevronLeft/></button><span>{page} / {total || '—'}</span><button disabled={page >= total || loading} onClick={() => setPage(p => Math.min(total, p + 1))} aria-label={t('Next page', '下一页')}><ChevronRight/></button><div className="toolbar-spacer"/><button disabled={loading || zoom <= .5} onClick={() => setZoom(z => Math.max(.5, Math.round(z * 10 - 1) / 10))} aria-label={t('Zoom out', '缩小')}><ZoomOut/></button><button className="pdf-fit" onClick={() => setZoom(1)} title={t('Fit width', '适合宽度')}>{Math.round(zoom * 100)}%</button><button disabled={loading || zoom >= 2} onClick={() => setZoom(z => Math.min(2, Math.round(z * 10 + 1) / 10))} aria-label={t('Zoom in', '放大')}><ZoomIn/></button></div>
+    <form className="pdf-searchbar" onSubmit={submitSearch}><label><Search size={13}/><input value={searchText} onChange={event => {
+        setSearchText(event.target.value);
+        setSearchQuery('');
+        setSearching(false);
+        setMatches([]);
+        setSearchMessage('');
+      }} placeholder={t('Search PDF pages…', '搜索 PDF 页面…')} aria-label={t('Search PDF pages', '搜索 PDF 页面')} /></label><button type="submit" disabled={loading || searching || !searchText.trim()}>{t('Find', '查找')}</button><span className="pdf-search-status" aria-live="polite">{searching || searchMessage === 'searching' ? t('Searching…', '正在搜索…') : searchMessage === 'no-matches' ? t('No matches', '没有匹配项') : searchMessage.startsWith('pages:') ? t(`${searchMessage.slice(6)} page${searchMessage.slice(6) === '1' ? '' : 's'} found`, `找到 ${searchMessage.slice(6)} 页`) : searchMessage}</span><div className="pdf-search-nav"><button type="button" disabled={!matches.length} onClick={() => moveMatch(-1)} aria-label={t('Previous matching page', '上一匹配页')}><ChevronLeft/></button><button type="button" disabled={!matches.length} onClick={() => moveMatch(1)} aria-label={t('Next matching page', '下一匹配页')}><ChevronRight/></button></div></form></>}
+    <div className="pdf-page" ref={stage}>{error ? <div className="viewer-error" role="alert">{error === 'Invalid PDF structure.' ? t('This PDF appears damaged. Close the preview and open another copy.', '此 PDF 可能已损坏。请关闭预览并打开其他副本。') : error}</div> : loading ? <div className="viewer-loading">{t('Opening PDF…', '正在打开 PDF…')}</div> : <canvas ref={canvas} aria-label={t(`PDF page ${page}`, `PDF 第 ${page} 页`)}/>}</div>
   </div>;
 }

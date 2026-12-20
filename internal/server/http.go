@@ -166,6 +166,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	decode := func(v any) error { return json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(v) }
 	ok := func() { respond(w, object{"ok": true}, nil) }
+	if strings.HasPrefix(r.URL.Path, "/api/lite-io") {
+		if !local {
+			return errors.New("Lite IO is available on the local Windows host only")
+		}
+		return a.liteIOHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/liteapp/") {
 		return a.runtimeHTTP(w, r)
 	}
@@ -338,6 +344,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		t, attachments, err := taskRequest(w, r)
 		if err != nil {
 			return err
+		}
+		if !local && t.LiteIO != nil {
+			return errors.New("Lite IO is available on the local Windows host only")
 		}
 		res, err := a.startWithAttachment(t, attachments)
 		respond(w, res, err)

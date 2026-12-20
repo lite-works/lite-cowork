@@ -119,12 +119,20 @@ func tail(b []byte) string {
 	return strings.TrimSpace(string(b))
 }
 
+// LiteIOBroker is the host side of the optional local capability. It answers
+// the three narrow requests of the task and holds every permit.
+type LiteIOBroker interface {
+	Handle(path string, body []byte) (int, []byte)
+}
+
 type Task struct {
 	Conversation, Request                          string
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
 	Attachments                                    []Attachment
+	// LiteIO is nil when a task may not read a window or tab.
+	LiteIO LiteIOBroker
 }
 
 // settings resolves the destination, the credential and the model of a task.
@@ -244,6 +252,9 @@ func (t Task) writeInputArchive(dst io.Writer) error {
 			err = put(path.Join("opt/lite-attachment", file.Name), file.Bytes, 0444)
 		}
 	}
+	if err == nil && t.LiteIO != nil {
+		err = errors.Join(put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
+	}
 	return errors.Join(err, tw.Close())
 }
 func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
@@ -299,6 +310,9 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		}
 		switch {
 		case frame.ID > 0:
+			if t.liteIOFrame(frame, send) {
+				continue
+			}
 			r := frame.Request
 			if !requests.serve(ctx, p, r, send) {
 				_ = send(gateway.Response{ID: frame.ID, Code: 429, End: true})
@@ -335,6 +349,21 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		return errors.New("agent stopped before returning a model result")
 	}
 	return nil
+}
+
+// liteIOFrame routes only the optional local capability endpoints.
+func (t Task) liteIOFrame(frame struct {
+	gateway.Request
+	Out, Err string
+}, send func(gateway.Response) error) bool {
+	if t.LiteIO == nil || !strings.HasPrefix(frame.Path, "/lite-io/") {
+		return false
+	}
+	go func() {
+		code, body := t.LiteIO.Handle(frame.Path, frame.Data)
+		_ = send(gateway.Response{ID: frame.ID, Code: code, Content: "application/json", Chunk: body, End: true})
+	}()
+	return true
 }
 
 func (t Task) output(ctx context.Context, id string) error {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -16,10 +17,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sys/windows"
 	"lile/internal/pairing"
 )
 
 const maxDocumentBytes = 16 << 20
+
+const documentDialogTimeout = 2 * time.Minute
+const documentDialogWaitDelay = 2 * time.Second
 
 var errDocumentCancelled = errors.New("file dialog cancelled")
 
@@ -28,26 +33,101 @@ type documentDialog interface {
 	save(suggestedName string) (string, error)
 }
 
+type documentSaveFile interface {
+	Name() string
+	Write([]byte) (int, error)
+	Sync() error
+	Close() error
+}
+
+type documentSaveOps interface {
+	CreateTemp(dir, pattern string) (documentSaveFile, error)
+	Publish(tempPath, destination string) error
+	Remove(path string) error
+}
+
+type osDocumentSaveOps struct{}
+
+func (osDocumentSaveOps) CreateTemp(dir, pattern string) (documentSaveFile, error) {
+	return os.CreateTemp(dir, pattern)
+}
+func (osDocumentSaveOps) Publish(tempPath, destination string) error {
+	temp, err := windows.UTF16PtrFromString(tempPath)
+	if err != nil {
+		return err
+	}
+	target, err := windows.UTF16PtrFromString(destination)
+	if err != nil {
+		return err
+	}
+	// MoveFile has no replace flag: publication is atomic and fails on conflict.
+	return windows.MoveFile(temp, target)
+}
+func (osDocumentSaveOps) Remove(path string) error { return os.Remove(path) }
+
 type windowsDocumentDialog struct{}
 
 func (windowsDocumentDialog) open() (string, error) {
-	return runDocumentDialog(`$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Open document'; $d.CheckFileExists=$true; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }`)
+	return runDocumentDialog(`$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Open document'; $d.CheckFileExists=$true; if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }`)
 }
 
 func (windowsDocumentDialog) save(suggestedName string) (string, error) {
 	name := base64.StdEncoding.EncodeToString([]byte(suggestedName))
-	script := `$d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Save document as'; $d.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` + name + `')); $d.AddExtension=$false; $d.OverwritePrompt=$false; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }`
+	script := `$d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Save document as'; $d.FileName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('` + name + `')); $d.AddExtension=$false; $d.OverwritePrompt=$false; if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) }`
 	return runDocumentDialog(script)
 }
 
+func documentDialogCommand(dialog string) string {
+	// Keep a taskbar owner for the native picker without showing a second dialog.
+	return `$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Windows.Forms
+$owner=New-Object System.Windows.Forms.Form
+$d=$null
+try {
+    $owner.Text='Lite Cowork'
+    $owner.StartPosition='CenterScreen'
+    $owner.ShowInTaskbar=$true
+    $owner.Opacity=0
+    $owner.Show()
+    $owner.Activate()
+    ` + dialog + `
+} finally {
+    try { if ($null -ne $d) { $d.Dispose() } }
+    finally { try { $owner.Close() } finally { $owner.Dispose() } }
+}`
+}
+
+func newDocumentDialogCommand(ctx context.Context, dialog string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-STA", "-NonInteractive", "-Command", documentDialogCommand(dialog))
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	cmd.WaitDelay = documentDialogWaitDelay
+	return cmd
+}
+
+func documentDialogCommandError(ctxErr, commandErr error) error {
+	if errors.Is(ctxErr, context.DeadlineExceeded) {
+		return fmt.Errorf("native file picker timed out after %s and was closed; try again, or restart Lite Cowork if it keeps hanging", documentDialogTimeout)
+	}
+	return fmt.Errorf("native file dialog failed: %w", commandErr)
+}
+
 func runDocumentDialog(dialog string) (string, error) {
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-STA", "-NonInteractive", "-Command",
-		`[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; `+dialog)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	ctx, cancel := context.WithTimeout(context.Background(), documentDialogTimeout)
+	defer cancel()
+	cmd := newDocumentDialogCommand(ctx, dialog)
 	b, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("native file dialog failed: %w", err)
+		return "", documentDialogCommandError(ctx.Err(), err)
 	}
+	path, err := parseDocumentDialogOutput(b)
+	if err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func parseDocumentDialogOutput(b []byte) (string, error) {
 	path := strings.TrimSuffix(strings.TrimSuffix(strings.TrimPrefix(string(b), "\ufeff"), "\n"), "\r")
 	if path == "" {
 		return "", errDocumentCancelled
@@ -57,7 +137,7 @@ func runDocumentDialog(dialog string) (string, error) {
 
 type documentRecord struct {
 	ID         string    `json:"id"`
-	Path       string    `json:"-"`
+	Path       string    `json:"path"`
 	Name       string    `json:"name"`
 	ModifiedAt time.Time `json:"modifiedAt,omitempty"`
 }
@@ -65,7 +145,8 @@ type documentRecord struct {
 // documentsState is deliberately separate from workspace permissions. A record
 // grants access to one exact file previously selected through a native dialog.
 type documentsState struct {
-	dialog documentDialog
+	dialog  documentDialog
+	saveOps documentSaveOps
 }
 
 func (a *App) documentDialog() documentDialog {
@@ -77,7 +158,41 @@ func (a *App) documentDialog() documentDialog {
 	if a.documents.dialog == nil {
 		a.documents.dialog = windowsDocumentDialog{}
 	}
+	if a.documents.saveOps == nil {
+		a.documents.saveOps = osDocumentSaveOps{}
+	}
 	return a.documents.dialog
+}
+
+// writeNewDocument stages bytes beside the destination, flushes them, then
+// publishes them with a no-replace move. This keeps a failed or interrupted
+// write from exposing a partial destination and never overwrites an existing file.
+func writeNewDocument(ops documentSaveOps, path string, data []byte) error {
+	temp, err := ops.CreateTemp(filepath.Dir(path), ".lile-save-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temporary document: %w", err)
+	}
+	tempPath := temp.Name()
+	defer ops.Remove(tempPath)
+
+	written, writeErr := temp.Write(data)
+	if writeErr == nil && written != len(data) {
+		writeErr = io.ErrShortWrite
+	}
+	if writeErr == nil {
+		writeErr = temp.Sync()
+	}
+	closeErr := temp.Close()
+	if writeErr != nil {
+		return fmt.Errorf("write document: %w", writeErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close document: %w", closeErr)
+	}
+	if err := ops.Publish(tempPath, path); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (a *App) initDocuments() error {
@@ -164,7 +279,7 @@ func (a *App) openDocument(path string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return object{"documentId": rec.ID, "name": rec.Name, "content": content, "mimeType": contentType}, nil
+	return object{"documentId": rec.ID, "name": rec.Name, "path": rec.Path, "content": content, "mimeType": contentType}, nil
 }
 
 func (a *App) recentDocuments() ([]documentRecord, error) {
@@ -259,30 +374,18 @@ func (a *App) documentsHTTP(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		selected = filepath.Join(parent, filepath.Base(selected))
-		f, err := os.OpenFile(selected, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			if errors.Is(err, os.ErrExist) {
+		a.documentDialog()
+		a.documentsMu.Lock()
+		saveOps := a.documents.saveOps
+		a.documentsMu.Unlock()
+		if err := writeNewDocument(saveOps, selected, data); err != nil {
+			if errors.Is(err, os.ErrExist) || os.IsExist(err) {
 				return errors.New("that file already exists; choose a new name")
 			}
 			return err
 		}
-		var written int
-		if written, err = f.Write(data); err == nil && written != len(data) {
-			err = io.ErrShortWrite
-		}
-		if err == nil {
-			err = f.Sync()
-		}
-		closeErr := f.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err != nil {
-			_ = os.Remove(selected)
-			return err
-		}
 		rec, err := a.rememberDocument(selected, time.Now().UTC())
-		respond(w, object{"documentId": rec.ID, "name": rec.Name}, err)
+		respond(w, object{"documentId": rec.ID, "name": rec.Name, "path": rec.Path}, err)
 		return nil
 	case r.Method == http.MethodPost && path == "suggest":
 		return a.suggestDocumentHTTP(w, r)

@@ -281,7 +281,6 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 		fail(resp.StatusCode, fmt.Sprintf("upstream request failed (HTTP %d)", resp.StatusCode))
 		return
 	}
-	typ := resp.Header.Get("Content-Type")
 	// The billing metadata of the call is read from the response while it
 	// travels to the task. The observer never changes the bytes it reads.
 	var body io.Reader = resp.Body
@@ -290,6 +289,7 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 		body = io.TeeReader(resp.Body, observer)
 		defer func() { p.record(pl.call, observer.Result()) }()
 	}
+	typ := resp.Header.Get("Content-Type")
 	if pl.bridge {
 		// The Codex client only reads a Responses event stream.
 		typ = "text/event-stream"
@@ -336,35 +336,6 @@ func (p *Proxy) Serve(ctx context.Context, r Request, send func(Response) error)
 // bridgeStream converts a chat destination stream into the Responses event
 // stream the Codex client expects. The conversion runs beside the transfer,
 // so the client starts receiving events while the upstream is still writing.
-// record keeps the billing metadata of one upstream model call. A call
-// without a reported cost is kept as unknown.
-func (p *Proxy) record(call int, billing provider.Billing) {
-	if call <= 0 {
-		return
-	}
-	billing.Call = call
-	p.mu.Lock()
-	p.records = append(p.records, billing)
-	p.mu.Unlock()
-	if p.OnBilling != nil {
-		p.OnBilling(billing)
-	}
-}
-
-// Billing returns the billing metadata of the upstream model calls of this
-// task in call order.
-func (p *Proxy) Billing() []provider.Billing {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	records := make([]provider.Billing, len(p.records))
-	copy(records, p.records)
-	sort.SliceStable(records, func(i, j int) bool { return records[i].Call < records[j].Call })
-	return records
-}
-
-// bridgeStream converts a chat destination stream into the Responses event
-// stream the Codex client expects. The conversion runs beside the transfer,
-// so the client starts receiving events while the upstream is still writing.
 //
 // The translator owns the upstream body. It reads the rest of the body after
 // the transfer stopped, so the cost the provider reports at the tail of the
@@ -398,4 +369,30 @@ func (p *Proxy) bridgeStream(body io.Reader, model string, id int, send func(Res
 }
 func (p *Proxy) Summary() string {
 	return fmt.Sprintf("%d model calls · %d gateway requests", p.Calls.Load(), p.Requests.Load())
+}
+
+// record keeps the billing metadata of one upstream model call. A call
+// without a reported cost is kept as unknown.
+func (p *Proxy) record(call int, billing provider.Billing) {
+	if call <= 0 {
+		return
+	}
+	billing.Call = call
+	p.mu.Lock()
+	p.records = append(p.records, billing)
+	p.mu.Unlock()
+	if p.OnBilling != nil {
+		p.OnBilling(billing)
+	}
+}
+
+// Billing returns the billing metadata of the upstream model calls of this
+// task in call order.
+func (p *Proxy) Billing() []provider.Billing {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	records := make([]provider.Billing, len(p.records))
+	copy(records, p.records)
+	sort.SliceStable(records, func(i, j int) bool { return records[i].Call < records[j].Call })
+	return records
 }

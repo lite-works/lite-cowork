@@ -2,13 +2,20 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 type fakeDocumentDialog struct {
@@ -18,6 +25,50 @@ type fakeDocumentDialog struct {
 	saveErr  error
 	suggest  string
 }
+
+type faultDocumentSaveOps struct {
+	createErr error
+	linkErr   error
+	writeErr  error
+}
+
+type faultDocumentSaveFile struct {
+	file     *os.File
+	writeErr error
+}
+
+func (f faultDocumentSaveFile) Name() string { return f.file.Name() }
+func (f faultDocumentSaveFile) Write(data []byte) (int, error) {
+	if f.writeErr != nil {
+		partial := len(data) / 2
+		written, err := f.file.Write(data[:partial])
+		if err != nil {
+			return written, err
+		}
+		return written, f.writeErr
+	}
+	return f.file.Write(data)
+}
+func (f faultDocumentSaveFile) Sync() error  { return f.file.Sync() }
+func (f faultDocumentSaveFile) Close() error { return f.file.Close() }
+
+func (o faultDocumentSaveOps) CreateTemp(dir, pattern string) (documentSaveFile, error) {
+	if o.createErr != nil {
+		return nil, o.createErr
+	}
+	f, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return nil, err
+	}
+	return faultDocumentSaveFile{file: f, writeErr: o.writeErr}, nil
+}
+func (o faultDocumentSaveOps) Publish(tempPath, destination string) error {
+	if o.linkErr != nil {
+		return o.linkErr
+	}
+	return os.Rename(tempPath, destination)
+}
+func (faultDocumentSaveOps) Remove(path string) error { return os.Remove(path) }
 
 func (d *fakeDocumentDialog) open() (string, error) { return d.openPath, d.openErr }
 func (d *fakeDocumentDialog) save(name string) (string, error) {
@@ -51,6 +102,59 @@ func decodeDocumentResponse(t *testing.T, w *httptest.ResponseRecorder) map[stri
 		t.Fatalf("decode response: %v: %s", err, w.Body.String())
 	}
 	return response
+}
+
+func TestDocumentDialogCommandUsesVisibleOwnedPickerAndBoundedChild(t *testing.T) {
+	cmd := newDocumentDialogCommand(context.Background(), "$d=New-Object System.Windows.Forms.OpenFileDialog; $d.ShowDialog($owner)")
+	if cmd.SysProcAttr == nil || cmd.SysProcAttr.HideWindow || cmd.SysProcAttr.CreationFlags != windows.CREATE_NO_WINDOW {
+		t.Fatalf("PowerShell process attributes = %#v", cmd.SysProcAttr)
+	}
+	if cmd.WaitDelay != documentDialogWaitDelay || documentDialogTimeout <= 0 {
+		t.Fatalf("dialog bounds = timeout %s, wait delay %s", documentDialogTimeout, cmd.WaitDelay)
+	}
+	script := cmd.Args[len(cmd.Args)-1]
+	for _, expected := range []string{
+		"$owner.ShowInTaskbar=$true",
+		"$owner.Opacity=0",
+		"$owner.Show()",
+		"$owner.Activate()",
+		"$d.ShowDialog($owner)",
+		"finally",
+		"$d.Dispose()",
+		"$owner.Close()",
+		"$owner.Dispose()",
+	} {
+		if !strings.Contains(script, expected) {
+			t.Errorf("dialog script lacks %q", expected)
+		}
+	}
+	if strings.Contains(script, "$d.ShowDialog()") {
+		t.Fatal("dialog is not owned by the visible form")
+	}
+}
+
+func TestDocumentDialogOutputPreservesUnicodeAndCancellation(t *testing.T) {
+	want := `C:\Users\李雷\文档\résumé.txt`
+	got, err := parseDocumentDialogOutput([]byte("\ufeff" + want + "\r\n"))
+	if err != nil || got != want {
+		t.Fatalf("dialog output = %q, %v; want %q", got, err, want)
+	}
+	if _, err := parseDocumentDialogOutput(nil); !errors.Is(err, errDocumentCancelled) {
+		t.Fatalf("empty dialog output error = %v, want cancellation", err)
+	}
+}
+
+func TestDocumentDialogTimeoutErrorIsActionable(t *testing.T) {
+	err := documentDialogCommandError(context.DeadlineExceeded, errors.New("process killed"))
+	for _, expected := range []string{"timed out", "was closed", "try again"} {
+		if !strings.Contains(err.Error(), expected) {
+			t.Errorf("timeout message %q lacks %q", err, expected)
+		}
+	}
+	commandErr := errors.New("powershell failed")
+	if got := documentDialogCommandError(nil, commandErr); !errors.Is(got, commandErr) {
+		t.Fatalf("command failure %v does not wrap %v", got, commandErr)
+	}
 }
 
 func TestDocumentOpenGrantAndRecentReopenPersist(t *testing.T) {
@@ -129,6 +233,191 @@ func TestDocumentSaveAsUsesExclusiveCreateAndBasename(t *testing.T) {
 	b, err = os.ReadFile(created)
 	if err != nil || string(b) != "draft" {
 		t.Fatalf("created file = %q, %v", b, err)
+	}
+}
+
+func TestDocumentResponsesExposeCanonicalPath(t *testing.T) {
+	a, _, _ := testApp(t)
+	root := t.TempDir()
+	sub := filepath.Join(root, "sub")
+	if err := os.MkdirAll(sub, 0700); err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(sub, "report.txt")
+	want := []byte("canonical path content")
+	if err := os.WriteFile(source, want, 0600); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := filepath.Join(sub, "..", "sub", "report.txt")
+	a.documentDialog()
+	a.documents.dialog = &fakeDocumentDialog{openPath: selected}
+	opened := decodeDocumentResponse(t, documentRequest(t, a, http.MethodPost, "/api/documents/open", nil))
+	openedPath, _ := opened["path"].(string)
+	if openedPath != canonical {
+		t.Fatalf("open path = %q, want %q", openedPath, canonical)
+	}
+	id := opened["documentId"].(string)
+
+	recent := decodeDocumentResponse(t, documentRequest(t, a, http.MethodGet, "/api/documents/recent", nil))
+	entries, ok := recent["documents"].([]any)
+	if !ok || len(entries) != 1 {
+		t.Fatalf("recent = %#v", recent)
+	}
+	record, ok := entries[0].(map[string]any)
+	if !ok {
+		t.Fatalf("recent record = %#v", entries[0])
+	}
+	if record["path"] != canonical {
+		t.Fatalf("recent path = %v, want %q", record["path"], canonical)
+	}
+	if record["name"] != "report.txt" {
+		t.Fatalf("recent name = %v", record["name"])
+	}
+
+	reopened := decodeDocumentResponse(t, documentRequest(t, a, http.MethodPost, "/api/documents/recent/"+id+"/open", nil))
+	if reopened["path"] != canonical {
+		t.Fatalf("reopen path = %v, want %q", reopened["path"], canonical)
+	}
+	content, err := base64.StdEncoding.DecodeString(reopened["content"].(string))
+	if err != nil || !bytes.Equal(content, want) {
+		t.Fatalf("reopened content = %q, err %v", content, err)
+	}
+	if reopened["documentId"] == id {
+		t.Fatal("reopen should issue a fresh file-scoped grant")
+	}
+
+	target := filepath.Join(t.TempDir(), "saved.txt")
+	a.documents.dialog = &fakeDocumentDialog{savePath: target}
+	saved := decodeDocumentResponse(t, documentRequest(t, a, http.MethodPost, "/api/documents/save-as", map[string]string{
+		"name": "saved.txt", "content": base64.StdEncoding.EncodeToString([]byte("saved body")),
+	}))
+	savedPath, _ := saved["path"].(string)
+	if savedPath == "" {
+		t.Fatalf("save-as path missing: %#v", saved)
+	}
+	savedCanonical, err := filepath.EvalSymlinks(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if savedPath != savedCanonical {
+		t.Fatalf("save-as path = %q, want %q", savedPath, savedCanonical)
+	}
+	body, err := os.ReadFile(savedPath)
+	if err != nil || string(body) != "saved body" {
+		t.Fatalf("saved file = %q, err %v", body, err)
+	}
+	info, err := os.Lstat(savedPath)
+	if err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("saved path is not the regular file that was written: %v %v", info, err)
+	}
+	again := documentRequest(t, a, http.MethodPost, "/api/documents/save-as", map[string]string{
+		"name": "saved.txt", "content": base64.StdEncoding.EncodeToString([]byte("second body")),
+	})
+	if again.Code < 400 {
+		t.Fatalf("save over an existing destination succeeded: %d %s", again.Code, again.Body.String())
+	}
+	if _, ok := decodeDocumentResponse(t, again)["path"]; ok {
+	t.Fatalf("failed save reported a path: %s", again.Body.String())
+	}
+	body, err = os.ReadFile(savedPath)
+	if err != nil || string(body) != "saved body" {
+		t.Fatalf("existing destination changed: %q, err %v", body, err)
+	}
+}
+
+func TestDocumentSaveAsFailurePathsPreserveSourceAndHidePartialOutput(t *testing.T) {
+	tests := []struct {
+		name      string
+		faults    faultDocumentSaveOps
+		wantError string
+	}{
+		{name: "read-only destination directory", faults: faultDocumentSaveOps{createErr: os.ErrPermission}, wantError: "create temporary document"},
+		{name: "locked destination", faults: faultDocumentSaveOps{linkErr: os.ErrPermission}, wantError: "permission denied"},
+		{name: "interrupted write", faults: faultDocumentSaveOps{writeErr: io.ErrUnexpectedEOF}, wantError: "write document"},
+		{name: "insufficient disk", faults: faultDocumentSaveOps{writeErr: syscall.ENOSPC}, wantError: "write document"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			a, _, _ := testApp(t)
+			root := t.TempDir()
+			source := filepath.Join(root, "source.txt")
+			if err := os.WriteFile(source, []byte("original source"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(root, "new.txt")
+			a.documentDialog()
+			a.documents.dialog = &fakeDocumentDialog{savePath: target}
+			a.documents.saveOps = tt.faults
+			encoded := base64.StdEncoding.EncodeToString([]byte("replacement document content"))
+			w := documentRequest(t, a, http.MethodPost, "/api/documents/save-as", map[string]string{"name": "new.txt", "content": encoded})
+			if w.Code < 400 || !strings.Contains(w.Body.String(), tt.wantError) {
+				t.Fatalf("save failure response = %d %s", w.Code, w.Body)
+			}
+			if _, err := os.Stat(target); !os.IsNotExist(err) {
+				t.Fatalf("failed save exposed a destination file: %v", err)
+			}
+			matches, err := filepath.Glob(filepath.Join(root, ".lile-save-*.tmp"))
+			if err != nil || len(matches) != 0 {
+				t.Fatalf("failed save left temporary files %v (err %v)", matches, err)
+			}
+			got, err := os.ReadFile(source)
+			if err != nil || string(got) != "original source" {
+				t.Fatalf("source file changed: %q, err %v", got, err)
+			}
+		})
+	}
+}
+
+func TestDocumentSaveAsLockedExistingTargetPreservesItsContents(t *testing.T) {
+	a, _, _ := testApp(t)
+	target := filepath.Join(t.TempDir(), "locked.txt")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.documentDialog()
+	a.documents.dialog = &fakeDocumentDialog{savePath: target}
+	w := documentRequest(t, a, http.MethodPost, "/api/documents/save-as", map[string]string{
+		"name": "locked.txt", "content": base64.StdEncoding.EncodeToString([]byte("new")),
+	})
+	if w.Code < 400 || !strings.Contains(w.Body.String(), "already exists") {
+		t.Fatalf("conflict response = %d %s", w.Code, w.Body)
+	}
+	got, err := os.ReadFile(target)
+	if err != nil || string(got) != "original" {
+		t.Fatalf("existing target changed: %q, err %v", got, err)
+	}
+}
+
+func TestDocumentReadOnlySourceRemainsUntouchedOnSaveAsConflict(t *testing.T) {
+	a, _, _ := testApp(t)
+	source := filepath.Join(t.TempDir(), "protected.txt")
+	want := []byte("protected original")
+	if err := os.WriteFile(source, want, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(source, 0400); err != nil {
+		t.Fatal(err)
+	}
+	a.documentDialog()
+	a.documents.dialog = &fakeDocumentDialog{openPath: source, savePath: source}
+	opened := decodeDocumentResponse(t, documentRequest(t, a, http.MethodPost, "/api/documents/open", nil))
+	content, err := base64.StdEncoding.DecodeString(opened["content"].(string))
+	if err != nil || !bytes.Equal(content, want) {
+		t.Fatalf("read-only content = %q, err %v", content, err)
+	}
+	w := documentRequest(t, a, http.MethodPost, "/api/documents/save-as", map[string]string{
+		"name": "protected.txt", "content": base64.StdEncoding.EncodeToString([]byte("new content")),
+	})
+	if w.Code < 400 {
+		t.Fatalf("save over read-only source succeeded: %d %s", w.Code, w.Body)
+	}
+	got, err := os.ReadFile(source)
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("read-only source changed: %q, err %v", got, err)
 	}
 }
 

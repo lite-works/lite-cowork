@@ -242,16 +242,13 @@ func doctorReport(dir string, port int) map[string]any {
 	return report
 }
 func openWindow(c client) error {
-	return openDesktop(c, "")
-}
-
-// openDesktop opens the desktop window of the host. A launch ticket opens
-// the Lite App Manager of this host instead, scoped to that one launch.
-func openDesktop(c client, ticket string) error {
-	target, err := desktopTarget(c, ticket)
-	if err != nil {
+	var bootstrap struct{ Token string }
+	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
 		return err
 	}
+	// The 0.2.0 offline shell intercepts root navigations, but excludes /api/.
+	// Enter through a local, uncached document even on the first upgraded launch.
+	target := c.url + "/api/desktop#local=" + bootstrap.Token
 	if self, err := os.Executable(); err == nil {
 		exe := filepath.Join(filepath.Dir(self), "browser", "lile-browser.exe")
 		if _, err = os.Stat(exe); err == nil {
@@ -272,22 +269,6 @@ func openDesktop(c client, ticket string) error {
 	}
 	return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target).Start()
 }
-
-// desktopTarget asks the host for a session token and returns the address of
-// the window. A launch ticket opens the Lite App Manager of the host.
-func desktopTarget(c client, ticket string) (string, error) {
-	var bootstrap struct{ Token string }
-	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
-		return "", err
-	}
-	// The 0.2.0 offline shell intercepts root navigations, but excludes /api/.
-	// Enter through a local, uncached document even on the first upgraded launch.
-	target := c.url + "/api/desktop#local=" + bootstrap.Token
-	if ticket != "" {
-		target = c.url + "/api/desktop?liteapps=1#local=" + bootstrap.Token + "&launch=" + ticket
-	}
-	return target, nil
-}
 func main() {
 	// A CLI installed on this machine may have its own unrelated keys.
 	for _, name := range []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} {
@@ -299,11 +280,24 @@ func main() {
 	}
 }
 
-// net/http waits over five seconds before treating a browser preconnect
-// as idle. Allow for polling while staying below the Windows 10s stop wait.
+// desktopTarget obtains a one-use browser bootstrap token before opening the
+// desktop surface. A ticket may direct the window to an installed app.
+func desktopTarget(c client, ticket string) (string, error) {
+	var bootstrap struct{ Token string }
+	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
+		return "", err
+	}
+	target := c.url + "/api/desktop"
+	if ticket != "" {
+		target += "?liteapps=1&launch=" + url.QueryEscape(ticket)
+	}
+	target += "#local=" + bootstrap.Token
+	return target, nil
+}
+
 const shutdownGrace = 7 * time.Second
 
-func command() error {
+func command() (resultErr error) {
 	args := os.Args[1:]
 	if len(args) == 0 {
 		args = []string{"serve", "--open"}
@@ -356,9 +350,6 @@ func command() error {
 	}
 	address := "127.0.0.1:" + strconv.Itoa(*port)
 	c := client{url: "http://" + address}
-	// serveContext is set when this process owns the host. A command that
-	// opens a window of the host keeps it alive until the user stops it.
-	var serveContext context.Context
 	listener, listenErr := net.Listen("tcp4", address)
 	if listenErr != nil {
 		token, err := os.ReadFile(filepath.Join(dir, "local.token"))
@@ -390,7 +381,6 @@ func command() error {
 		c.token = auth.Token()
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
-		serveContext = ctx
 		app, err := server.Open(dir, stop)
 		if err != nil {
 			return err
@@ -400,10 +390,6 @@ func command() error {
 		if err != nil {
 			return err
 		}
-		// The saved AI service key of this workspace may open the browser
-		// session. The check reads the current settings on every attempt.
-		app.OpenManager = func(ticket string) error { return openDesktop(c, ticket) }
-		auth.UseWorkspaceCredential(app.MatchesWorkspaceCredential)
 		wrapped := auth.Wrap(app.Handler(static))
 		local := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !pairing.IsLocal(r) || r.Host != address {
@@ -440,7 +426,7 @@ func command() error {
 				}
 			}
 			<-ctx.Done()
-			shutdown, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+			shutdown, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			return host.Shutdown(shutdown)
 		}
@@ -467,16 +453,6 @@ func command() error {
 		return json.NewEncoder(os.Stdout).Encode(ack)
 	case "check":
 		return c.call(command, map[string]string{}, os.Stdout)
-	case "apps":
-		// The host opens the Lite App Manager window of this workspace.
-		if err := c.call("apps/manager", map[string]string{}, nil); err != nil {
-			return err
-		}
-		if serveContext != nil {
-			// The window of the manager needs a host that stays alive.
-			<-serveContext.Done()
-		}
-		return nil
 	case "list":
 		return c.call("state", nil, os.Stdout)
 	case "run":

@@ -56,6 +56,13 @@ Root: HKCU; Subkey: "Software\Classes\.lileapp\OpenWithProgids"; ValueType: none
 Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package"; ValueType: string; ValueData: "Lite Cowork App"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package\shell\open\command"; ValueType: string; ValueData: """{app}\lile-launcher.exe"" --liteapp ""%1"""
 
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\.lileapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: createvalueifdoesntexist uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.liteapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\.lileapp\OpenWithProgids"; ValueType: none; ValueName: "LiteCowork.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package"; ValueType: string; ValueData: "Lite Cowork App"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\LiteCowork.Package\shell\open\command"; ValueType: string; ValueData: """{app}\lile-launcher.exe"" --liteapp ""%1"""
+
 [Icons]
 Name: "{group}\Lite Cowork connection check"; Filename: "{app}\lile-launcher.exe"; Parameters: "--diagnose"; WorkingDir: "{app}"
 Name: "{group}\Lite Cowork"; Filename: "{app}\lile-launcher.exe"; WorkingDir: "{app}"; IconFilename: "{app}\lile-launcher.exe"

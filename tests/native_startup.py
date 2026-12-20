@@ -131,7 +131,36 @@ def visible_windows(pid: int) -> list[str]:
     return found
 
 
-def run_browser(exe: Path, url: str, profile: Path, report: Path, screenshot: Path, *, timeout: float = 45) -> dict:
+def process_tree_rss(pid: int) -> dict:
+    import psutil
+
+    try:
+        root = psutil.Process(pid)
+        processes = [root, *root.children(recursive=True)]
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        processes = []
+    rows = []
+    for process in processes:
+        try:
+            rows.append({"pid": process.pid, "name": process.name(), "rssBytes": process.memory_info().rss})
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            continue
+    return {"processCount": len(rows), "rssBytes": sum(row["rssBytes"] for row in rows), "processes": rows}
+
+
+def profile_size(profile: Path) -> dict:
+    total = files = 0
+    for directory, _, names in os.walk(profile):
+        for name in names:
+            try:
+                total += (Path(directory) / name).stat().st_size
+                files += 1
+            except OSError:
+                continue
+    return {"bytes": total, "files": files}
+
+
+def run_browser(exe: Path, url: str, profile: Path, report: Path, screenshot: Path, *, host_pid: int | None = None, measure_resources: bool = False, timeout: float = 45) -> dict:
     env = os.environ.copy()
     env["LILE_BROWSER_DATA_DIR"] = str(profile)
     profile.mkdir(parents=True, exist_ok=True)
@@ -147,9 +176,20 @@ def run_browser(exe: Path, url: str, profile: Path, report: Path, screenshot: Pa
     end = time.monotonic() + timeout
     visible: list[str] = []
     ready_seen = None
+    resource_sample = None
     while proc.poll() is None and time.monotonic() < end:
         visible.extend(visible_windows(proc.pid))
-        if ready_seen is None and ready.is_file(): ready_seen = time.perf_counter()
+        if ready_seen is None and ready.is_file():
+            ready_seen = time.perf_counter()
+            if measure_resources:
+                if host_pid is None:
+                    raise ValueError("host_pid is required when resource measurement is enabled")
+                sampled = time.perf_counter()
+                resource_sample = {
+                    "sampledAfterReadyMs": round((sampled - ready_seen) * 1000, 3),
+                    "browserProcessTree": process_tree_rss(proc.pid),
+                    "hostProcessTree": process_tree_rss(host_pid),
+                }
         time.sleep(.010)
     if proc.poll() is None:
         proc.kill(); proc.wait(5)
@@ -170,6 +210,9 @@ def run_browser(exe: Path, url: str, profile: Path, report: Path, screenshot: Pa
         raise RuntimeError("WebView2 did not produce a non-empty render capture")
     windows = sorted(set(visible))
     details.update({"renderWallMs": round((ready_seen - start) * 1000, 1), "processWallMs": round(wall, 1), "visibleWindowsObserved": windows, "screenshot": str(screenshot)})
+    if resource_sample is not None:
+        resource_sample["profileCache"] = profile_size(profile)
+        details["resourceSample"] = resource_sample
     return details
 
 
@@ -215,7 +258,7 @@ def main() -> int:
                 host, data, base_url, host_ready = start_local(core, temp / f"cold-{i+1}", f"cold-{i+1}")
                 url = native_url(base_url, data)
                 profile = temp / f"profile-cold-{i+1}"
-                result = run_browser(browser, url, profile, output / f"cold-{i+1}.json", output / f"cold-{i+1}.png")
+                result = run_browser(browser, url, profile, output / f"cold-{i+1}.json", output / f"cold-{i+1}.png", host_pid=host.pid, measure_resources=i == 0)
                 result["coldCombinedMs"] = round((host_ready - began)*1000 + result["renderWallMs"], 1)
                 result["hostReadyMs"] = round((host_ready - began)*1000, 1)
                 result["profile"] = "new per sample"
@@ -227,7 +270,7 @@ def main() -> int:
             profile = temp / "profile-warm"
             for i in range(args.warm_samples):
                 url = native_url(base_url, data)
-                result = run_browser(browser, url, profile, output / f"warm-{i+1:02d}.json", output / f"warm-{i+1:02d}.png")
+                result = run_browser(browser, url, profile, output / f"warm-{i+1:02d}.json", output / f"warm-{i+1:02d}.png", host_pid=host.pid, measure_resources=i == 0)
                 result["profile"] = "reused"
                 rows.append({"kind":"warm", **result})
         finally: stop_host(host)

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PenLine } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useEditorText } from './language';
 import './suggest.css';
 
@@ -9,20 +9,6 @@ type Selection = {
   kind: 'text' | 'number' | 'explain';
   onAccept?: (text: string) => void;
 };
-
-// Highlight the smallest contiguous replacement, keeping Unicode characters intact.
-function replacementPreview(before: string, after: string) {
-  const a = Array.from(before), b = Array.from(after);
-  let left = 0, right = 0;
-  const limit = Math.min(a.length, b.length);
-  while (left < limit && a[left] === b[left]) left++;
-  while (right < limit - left && a[a.length - 1 - right] === b[b.length - 1 - right]) right++;
-  const render = (chars: string[]) => {
-    const end = chars.length - right;
-    return <>{chars.slice(0, left).join('')}{left < end && <mark>{chars.slice(left, end).join('')}</mark>}{chars.slice(end).join('')}</>;
-  };
-  return { before: render(a), after: render(b) };
-}
 
 // The parent keys this component by target. A different selection cancels
 // the active request and removes any previous edit from review.
@@ -107,23 +93,16 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
   }
 
   if (!selection.trim()) return null;
-  const preview = !explain && proposal !== null ? replacementPreview(selection, proposal) : null;
   return <div className="selection-assist" onKeyDown={event => {
     if (open && event.key === 'Escape') { event.stopPropagation(); close(); }
   }}>
     {!open ? <button data-testid="suggest-open" type="button" onClick={() => setOpen(true)}>
-      <PenLine size={14}/>{explain ? t('Explain formula', '解释公式') : t('Suggest an edit', 'AI 修改建议')}
+      <Sparkles size={14}/>{explain ? t('Explain formula', '解释公式') : t('Suggest an edit', 'AI 修改建议')}
     </button> : <>
-      {proposal !== null && <div className="selection-request">
-        <strong>{t('Your request', '你的要求')}</strong> {instruction.trim()}
-      </div>}
       <div className="selection-compare">
-        <div><strong>{t('Current selection', '当前选区')}</strong><p>{preview?.before ?? selection}</p></div>
-        {proposal !== null && <div role="status"><strong>{explain ? t('Explanation', '解释') : t('Proposed edit', '建议修改')}</strong><p>{preview?.after ?? proposal}</p></div>}
+        <div><strong>{t('Current selection', '当前选区')}</strong><p>{selection}</p></div>
+        {proposal !== null && <div role="status"><strong>{explain ? t('Explanation', '解释') : t('Proposed edit', '建议修改')}</strong><p>{proposal}</p></div>}
       </div>
-      {preview && <small>{proposal === selection
-        ? t('The suggestion matches your selection.', '建议与原文相同。')
-        : t('Applying changes the draft only. Save to update the file.', '应用后只修改草稿，保存才会写入文件。')}</small>}
       {proposal === null ? <>
         <label>{explain ? t('What would you like to understand?', '希望了解什么？') : t('What would you like to change?', '希望怎样修改？')}
           <input data-testid="suggest-instruction" autoFocus maxLength={1024} value={instruction} disabled={pending || !!uncertain}
@@ -139,7 +118,7 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
           <button data-testid="suggest-cancel" type="button" onClick={close}>{t('Cancel', '取消')}</button>
         </div>
       </> : <div className="selection-actions">
-        {!explain && onAccept && <button type="button" disabled={proposal === selection} data-testid="suggest-accept" onClick={() => { onAccept(proposal); close(); }}>
+        {!explain && onAccept && <button type="button" data-testid="suggest-accept" onClick={() => { onAccept(proposal); close(); }}>
           {t('Apply to draft', '应用到草稿')}
         </button>}
         <button type="button" data-testid="suggest-reject" onClick={close}>{explain ? t('Close', '关闭') : t('Reject', '拒绝')}</button>

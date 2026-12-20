@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useEditorText } from './language';
 import JSZip from 'jszip';
@@ -187,22 +188,7 @@ export function OfficeDocumentEditor({
   </div>;
 }
 
-type TextRun = { id: string; value: string; bold: boolean; italic: boolean; startsLine: boolean };
-
-function readRun(node: Element, id: string): TextRun {
-  const run = node.parentElement;
-  const properties = run && directChild(run, 'rPr');
-  const enabled = (name: string) => {
-    if (!properties) return false;
-    const flag = directChild(properties, name);
-    const value = flag ? flag.getAttribute('w:val') ?? '1' : properties.getAttribute(name);
-    return value === '1' || value === 'true' || value === 'on';
-  };
-  return {
-    id, value: node.textContent || '', bold: enabled('b'), italic: enabled('i'),
-    startsLine: !run?.previousElementSibling || ['pPr', 'br'].includes(run.previousElementSibling.localName),
-  };
-}
+type TextRun = { id: string; value: string };
 type TextBlock = { id: string; title: (translate: ReturnType<typeof useEditorText>) => string; runs: TextRun[] };
 type TextModel = { type: 'texts'; blocks: TextBlock[] };
 type Cell = { address: string; type: string; value: string; formula: string | null };
@@ -241,7 +227,10 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
     if (!entry) continue;
     const document = parseXml(await entry.async('string'));
     if (kind === 'pptx') {
-      const runs = allElements(document, 't').map((node, index) => readRun(node, path + ':' + index));
+      const runs = allElements(document, 't').map((node, index) => ({
+        id: `${path}:${index}`,
+        value: node.textContent || '',
+      }));
       const slideNumber = paths.indexOf(path) + 1;
       blocks.push({
         id: path,
@@ -257,7 +246,7 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       while (paragraph && paragraph.localName !== 'p') paragraph = paragraph.parentElement;
       if (!paragraph) return;
       const runs = groupedRuns.get(paragraph) || [];
-      runs.push(readRun(node, path + ':' + runIndex));
+      runs.push({ id: `${path}:${runIndex}`, value: node.textContent || '' });
       groupedRuns.set(paragraph, runs);
     });
     for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex += 1) {
@@ -265,7 +254,16 @@ async function loadOfficeModel(zip: JSZip, kind: OfficeKind): Promise<OfficeMode
       if (!runs.length) continue;
       blocks.push({
         id: `${path}:${paragraphIndex}`,
-        title: t => `${path === 'word/document.xml' ? t('Body', '正文') : path.replace('word/', '').replace('.xml', '')} · ${t('Paragraph', '段落')} ${paragraphIndex + 1}`,
+        title: t => {
+          const part = path.split('/').pop()?.split('.')[0].toLowerCase() || '';
+          const number = part.match(/\d+$/)?.[0];
+          const section = part.startsWith('header') ? t('Header', '页眉')
+            : part.startsWith('footer') ? t('Footer', '页脚')
+            : part === 'footnotes' ? t('Footnotes', '脚注')
+            : part === 'endnotes' ? t('Endnotes', '尾注') : '';
+          const prefix = section ? section + (number ? ' ' + number : '') + ' · ' : '';
+          return prefix + t(`Paragraph ${paragraphIndex + 1}`, `第 ${paragraphIndex + 1} 段`);
+        },
         runs,
       });
     }
@@ -490,43 +488,61 @@ function TextDocumentEditor({
 }) {
   const t = useEditorText();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const fields = useRef(new Map<string, HTMLTextAreaElement>());
   const [activeRun, setActiveRun] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   // Keep unsaved keystrokes visible while a previous edit is being serialized.
   const runCount = blocks.reduce((count, block) => count + block.runs.length, 0);
+  const textBlocks = useRef<HTMLDivElement>(null);
+  const goToSlide = (index: number) => {
+    const target = textBlocks.current?.children.item(index);
+    if (!(target instanceof HTMLElement)) return;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: 'start' });
+  };
   const pathFor = (id: string) => id.slice(0, id.lastIndexOf(':'));
   return <div className={`office-text-editor office-text-editor-${kind}`}>
     <div className="office-content-summary">
-      <span>{blocks.length} {kind === 'pptx' ? t('slides', '张幻灯片') : t('paragraphs', '个文本段落')}</span>
-      <i>·</i><span>{runCount} {t('text segments', '个文字片段')}</span>
-      <span className="office-content-note">{t('Text view · Original layout stays in the file', '文本视图 · 原始版式保留在文件中')}</span>
+      <span>{kind === 'pptx'
+        ? t(`${blocks.length} ${blocks.length === 1 ? 'slide' : 'slides'}`, `${blocks.length} 张幻灯片`)
+        : t(`${blocks.length} ${blocks.length === 1 ? 'paragraph' : 'paragraphs'}`, `${blocks.length} 个段落`)}</span>
+      <i aria-hidden="true">·</i>
+      <span>{t(`${runCount} text ${runCount === 1 ? 'field' : 'fields'}`, `${runCount} 个文本框`)}</span>
+      {kind === 'pptx' && blocks.length > 1 && (
+        <select aria-label={t('Go to slide', '跳转到幻灯片')} defaultValue="" onChange={event => {
+          const menu = event.currentTarget;
+          goToSlide(Number(menu.value));
+          menu.value = '';
+        }}>
+          <option value="" disabled>{t('Go to slide', '跳转到幻灯片')}</option>
+          {blocks.map((block, index) => <option key={block.id} value={index}>{block.title(t)}</option>)}
+        </select>
+      )}
+      <span className="office-content-note">{t('Edit text without changing its formatting', '分段编辑，保留原有格式')}</span>
     </div>
-    {blocks.length ? <div className="office-text-blocks">
-      {blocks.map((block) => <section className="office-text-block" key={block.id} data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
-        <header><span>{block.title(t)}</span>{block.runs.length > 1 && <small>{block.runs.length} {t('segments', '段文字')}</small>}</header>
-        {block.runs.length > 1 && <div className="office-reading" role="group" aria-label={t('Text in context', '上下文')}>
-          {block.runs.map(run => <span key={run.id}>
-            {kind === 'pptx' && run.startsLine && run !== block.runs[0] && <br/>}
-            <button type="button"
-              className={activeRun === run.id ? 'active' : undefined}
-              title={t('Go to text segment', '定位到文字片段')}
-              style={{ fontWeight: run.bold ? 700 : 400, fontStyle: run.italic ? 'italic' : 'normal' }}
-              onClick={() => fields.current.get(run.id)?.focus()}
-            >{(drafts[run.id] ?? run.value) || '…'}</button>
-          </span>)}
-        </div>}
+    {blocks.length ? <div className="office-text-blocks" ref={textBlocks}>
+      {blocks.map((block, index) => <section className="office-text-block" key={block.id}
+        tabIndex={kind === 'pptx' ? -1 : undefined} aria-label={block.title(t)}
+        data-testid={kind === 'pptx' ? 'office-slide' : undefined}>
+        <header>
+          <span>{block.title(t)}</span>
+          {block.runs.length > 1 && <small>{t(`${block.runs.length} fields`, `${block.runs.length} 个文本框`)}</small>}
+          {kind === 'pptx' && blocks.length > 1 && <div className="office-slide-links">
+            <button type="button" disabled={index === 0} onClick={() => goToSlide(index - 1)}
+              aria-label={t('Previous slide', '上一张幻灯片')} title={t('Previous slide', '上一张幻灯片')}><ChevronUp size={16}/></button>
+            <button type="button" disabled={index === blocks.length - 1} onClick={() => goToSlide(index + 1)}
+              aria-label={t('Next slide', '下一张幻灯片')} title={t('Next slide', '下一张幻灯片')}><ChevronDown size={16}/></button>
+          </div>}
+        </header>
         <div className="office-text-runs">
           {block.runs.map((run, runIndex) => <div className="office-text-run" key={run.id}>
             <span className="office-run-index">{String(runIndex + 1).padStart(2, '0')}</span>
             <textarea
-              ref={field => { if (field) fields.current.set(run.id, field); else fields.current.delete(run.id); }}
               data-testid="office-text-run"
               aria-label={`${block.title(t)} ${t('Text', '文字')} ${runIndex + 1}`}
               value={drafts[run.id] ?? run.value}
               onFocus={() => setActiveRun(run.id)}
               readOnly={readOnly}
-              rows={Math.min(4, Math.max(1, Math.ceil(((drafts[run.id] ?? run.value).length || 1) / 54)))}
+              rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
               placeholder={t('Enter text', '空白文字片段')}
               onChange={(event) => {
                 const next = event.target.value;
@@ -602,12 +618,19 @@ function WorkbookEditor({
     }));
     return results;
   }, [model, searchQuery, cellDrafts]);
+  const workbook = useRef<HTMLDivElement>(null);
+  const revealCell = () => requestAnimationFrame(() => {
+    const root = workbook.current;
+    root?.querySelector('[role=tab][aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    root?.querySelector('td.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  });
   const goToSearchResult = (index: number) => {
     if (!searchResults.length) return;
     const normalized = (index + searchResults.length) % searchResults.length;
     const result = searchResults[normalized];
     const coords = parseAddress(result.address);
     if (!coords) return;
+    revealCell();
     setSearchCursor(normalized);
     setActiveIndex(result.sheetIndex);
     setSelected(result.address);
@@ -624,12 +647,25 @@ function WorkbookEditor({
       }));
     }
   };
-  return <div className="office-workbook">
+  return <div className="office-workbook" ref={workbook}>
     <div className="office-sheet-tabs" role="tablist" aria-label={t('Worksheets', '工作表')}>
       {model.sheets.map((item, index) => <button
         key={`${item.path}:${item.name}`}
         type="button"
         role="tab"
+        title={item.name}
+        tabIndex={index === activeIndex ? 0 : -1}
+        onKeyDown={event => {
+          const last = model.sheets.length - 1;
+          const target = event.key === 'ArrowRight' ? (index + 1) % (last + 1)
+            : event.key === 'ArrowLeft' ? (index + last) % (last + 1)
+            : event.key === 'Home' ? 0 : event.key === 'End' ? last : null;
+          if (target === null) return;
+          event.preventDefault();
+          const tab = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role=tab]')[target];
+          tab?.focus();
+          tab?.click();
+        }}
         aria-selected={index === activeIndex}
         data-testid="office-sheet-tab"
         className={index === activeIndex ? 'active' : ''}
@@ -639,12 +675,15 @@ function WorkbookEditor({
       <span className="office-range-label">{range}</span>
     </div>
     <div className="office-sheet-search">
-      <input aria-label={t('Search workbook', '搜索工作簿')} placeholder={t('Search this workbook', '搜索此工作簿')} value={searchQuery} onChange={event => { setSearchQuery(event.target.value); setSearchCursor(-1); }} onKeyDown={event => {
+      <Search size={15} aria-hidden="true"/>
+      <input aria-label={t('Search workbook', '搜索工作簿')} placeholder={t('Find in sheets', '搜索工作表')} value={searchQuery} onChange={event => { setSearchQuery(event.target.value); setSearchCursor(-1); }} onKeyDown={event => {
         if (!event.nativeEvent.isComposing && event.key === 'Enter') { event.preventDefault(); goToSearchResult(searchCursor < 0 ? 0 : searchCursor + (event.shiftKey ? -1 : 1)); }
       }}/>
-      <span aria-live="polite">{searchQuery.trim() ? searchCursor < 0 ? t(`${searchResults.length} results`, `${searchResults.length} 个结果`) : `${searchCursor + 1} / ${searchResults.length}` : ''}</span>
-      <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor - 1)}>{t('Previous result', '上一个结果')}</button>
-      <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor + 1)}>{t('Next result', '下一个结果')}</button>
+      <span aria-live="polite">{searchQuery.trim() ? searchCursor < 0
+        ? t(searchResults.length === 1 ? '1 result' : `${searchResults.length} results`, `${searchResults.length} 个结果`)
+        : `${searchCursor + 1} / ${searchResults.length}` : ''}</span>
+      <button type="button" aria-label={t('Previous result', '上一个结果')} title={t('Previous result', '上一个结果')} disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor - 1)}><ChevronUp size={16} /></button>
+      <button type="button" aria-label={t('Next result', '下一个结果')} title={t('Next result', '下一个结果')} disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor + 1)}><ChevronDown size={16} /></button>
       <button type="button" disabled={!searchResults.length} onClick={() => goToSearchResult(searchCursor < 0 ? 0 : searchCursor)}>{t('Go to result', '跳转到结果')}</button>
     </div>
     <div className="office-formula-row">
@@ -653,6 +692,7 @@ function WorkbookEditor({
         const target = nameDraft.trim().toUpperCase();
         const coords = parseAddress(target);
         if (!coords || coords.row > sheet.rowCount || coords.col > sheet.colCount) { setNameDraft(selected); return; }
+        revealCell();
         setSelected(target);
         setRowPage(Math.floor((coords.row - 1) / 30));
         setColumnPage(Math.floor((coords.col - 1) / 16));

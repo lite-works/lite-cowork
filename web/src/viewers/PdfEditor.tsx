@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import { ChevronLeft, ChevronRight, MousePointer2, PenLine, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
+import { ChevronLeft, ChevronRight, MousePointer2, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
 import { PDFDocument } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
@@ -28,6 +28,7 @@ function knownPdfError(error: string, t: ReturnType<typeof useEditorText>) {
   const translations: Record<string, [string, string]> = {
     'Canvas text is unavailable in this browser.': ['Canvas text is unavailable in this browser.', '此浏览器无法使用 Canvas 文本功能。'],
     'Canvas rendering is unavailable.': ['Canvas rendering is unavailable.', '此浏览器无法使用 Canvas 渲染功能。'],
+    'Invalid PDF structure.': ['This PDF appears damaged. Discard edits and open another copy.', '此 PDF 可能已损坏。请放弃编辑并打开其他副本。'],
     '无法打开这份 PDF': ['Could not open this PDF.', '无法打开这份 PDF'],
     '无法显示这一页': ['Could not display this page.', '无法显示这一页'],
     '写入 PDF 失败': ['Could not write to the PDF.', '写入 PDF 失败'],
@@ -46,7 +47,7 @@ function localizedPdfStatus(status: string, t: ReturnType<typeof useEditorText>)
   };
   if (known[status]) return t(...known[status]);
   const added = /^已添加「(.*)」· 第 (\d+) 页$/.exec(status);
-  return added ? t(`Added “${added[1]}” · page ${added[2]}`, `已添加「${added[1]}」· 第 ${added[2]} 页`) : status;
+  return added ? t(`Added “${added[1]}” · Page ${added[2]}`, `已添加「${added[1]}」· 第 ${added[2]} 页`) : status;
 }
 
 function makeTextImage(text: string, color: string) {
@@ -94,6 +95,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
   const [fitWidth, setFitWidth] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [searchText, setSearchText] = useState('');
+  const [searchRun, setSearchRun] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [matches, setMatches] = useState<number[]>([]);
   const [matchIndex, setMatchIndex] = useState(0);
@@ -231,7 +233,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       }
     })();
     return () => { active = false; };
-  }, [documentProxy, searchQuery]);
+  }, [documentProxy, searchQuery, searchRun]);
 
   const goToPage = (next: number) => {
     setStatus('');
@@ -243,6 +245,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     setSearchStatus('');
     setMatches([]);
     setSearchQuery(searchText.trim());
+    setSearchRun(run => run + 1);
   };
   const moveMatch = (delta: number) => {
     if (!matches.length) return;
@@ -318,8 +321,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
   };
 
   return <section className="pdf-editor" data-testid="pdf-editor" aria-label={t('PDF text annotation', 'PDF 文字标注')}>
-    <div className="pdf-editor-toolbar">
-      <div className="pdf-editor-title"><span className="pdf-editor-icon"><PenLine size={15}/></span><div><strong>{t('Add text overlay', '添加文字叠加层')}</strong><small>{t('Click the page to place · Save or save a copy', '点击页面放置 · 保存或另存副本')}</small></div></div>
+    {!error && <><div className="pdf-editor-toolbar">
       <div className="pdf-editor-pages" aria-label={t('PDF page navigation', 'PDF 页面导航')}>
         <button type="button" onClick={() => goToPage(page - 1)} disabled={page <= 1 || busy} aria-label={t('Previous page', '上一页')}><ChevronLeft size={16}/></button>
         <label><span className="sr-only">{t('Current page', '当前页')}</span><input aria-label={t('PDF page number', 'PDF 页码')} type="number" min={1} max={Math.max(totalPages, 1)} value={page} disabled={!totalPages || busy} onChange={event => {
@@ -330,14 +332,20 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
         <button type="button" onClick={() => goToPage(page + 1)} disabled={page >= totalPages || busy} aria-label={t('Next page', '下一页')}><ChevronRight size={16}/></button>
         <div className="pdf-editor-zoom" aria-label={t('PDF zoom', 'PDF 缩放')}>
           <button type="button" onClick={() => setZoom(value => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))} disabled={zoom <= 0.5 || busy} aria-label={t('Zoom out', '缩小')}><ZoomOut size={14}/></button>
-          <span>{Math.round(zoom * 100)}%</span>
+          <button type="button" className="pdf-fit" disabled={busy} onClick={() => setZoom(1)} title={t('Fit width', '适合宽度')}><span>{Math.round(zoom * 100)}%</span></button>
           <button type="button" onClick={() => setZoom(value => Math.min(2, Math.round((value + 0.1) * 10) / 10))} disabled={zoom >= 2 || busy} aria-label={t('Zoom in', '放大')}><ZoomIn size={14}/></button>
         </div>
       </div>
     </div>
 
     <form className="pdf-editor-search" onSubmit={submitSearch}>
-      <label><Search size={13}/><input aria-label={t('Search PDF pages', '搜索 PDF 页面')} value={searchText} onChange={event => setSearchText(event.target.value)} placeholder={t('Search PDF pages…', '搜索 PDF 页面…')}/></label>
+      <label><Search size={13}/><input aria-label={t('Search PDF pages', '搜索 PDF 页面')} value={searchText} onChange={event => {
+        setSearchText(event.target.value);
+        setSearchQuery('');
+        setSearching(false);
+        setMatches([]);
+        setSearchStatus('');
+      }} placeholder={t('Search PDF pages…', '搜索 PDF 页面…')}/></label>
       <button type="submit" disabled={busy || searching || !searchText.trim()}>{t('Find', '查找')}</button>
       <span aria-live="polite">{searching || searchStatus === 'searching' ? t('Searching…', '正在搜索…') : searchStatus === 'no-matches' ? t('No matches', '没有匹配项') : searchStatus.startsWith('pages:') ? t(`${searchStatus.slice(6)} page${searchStatus.slice(6) === '1' ? '' : 's'} found`, `找到 ${searchStatus.slice(6)} 页`) : searchStatus}</span>
       <button type="button" onClick={() => moveMatch(-1)} disabled={!matches.length} aria-label={t('Previous matching page', '上一匹配页')}><ChevronLeft size={15}/></button>
@@ -345,8 +353,8 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     </form>
 
     <div className="pdf-editor-controls">
-      <label className="pdf-editor-input-wrap"><span>{t('Text', '文字')}</span><input data-testid="pdf-editor-text" value={text} maxLength={160} placeholder={t('Enter Chinese or English', '输入中文或 English')} onChange={event => setText(event.target.value)} onKeyDown={event => {
-        if (event.key === 'Enter') {
+      <label className="pdf-editor-input-wrap"><span className="sr-only">{t('Text', '文字')}</span><input data-testid="pdf-editor-text" value={text} maxLength={160} placeholder={t('Text to add to this page', '输入要添加到本页的文字')} onChange={event => setText(event.target.value)} onKeyDown={event => {
+        if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
           event.preventDefault();
           armPlacement();
         }
@@ -356,8 +364,9 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       </button>
     </div>
 
-    <div className="pdf-editor-status" aria-live="polite" role="status">{busy ? t('Updating PDF…', '正在更新 PDF…') : status ? localizedPdfStatus(status, t) : t('Text is written directly to the selected page', '文字会直接写入所选页面')}</div>
+    <div className="pdf-editor-status" aria-live="polite" role="status">{busy ? t('Updating PDF…', '正在更新 PDF…') : status ? localizedPdfStatus(status, t) : ''}</div>
 
+    </>}
     <div className="pdf-editor-stage" ref={hostRef}>
       {error ? <div className="pdf-editor-error" role="alert">{knownPdfError(error, t)}</div>
         : !documentProxy || !fitWidth ? <div className="pdf-editor-loading">{t('Opening PDF…', '正在打开 PDF…')}</div>
@@ -366,7 +375,6 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
           {placementMode && <div className="pdf-editor-cursor-hint" aria-hidden="true">{t(`Click to place “${text.trim()}”`, `点击页面放置「${text.trim()}」`)}</div>}
         </div>}
     </div>
-    <div className="pdf-editor-footer"><span>{t('Page', '当前页')} {page} / {totalPages || '—'}</span><span>{t('Fit width', '适合宽度')}</span></div>
   </section>;
 }
 

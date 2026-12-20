@@ -1,14 +1,12 @@
 .office-editor {
-  --office-accent: #3478d4;
+  --office-accent: var(--ink-action, #075e70);
+  container: office / inline-size;
   --office-accent-soft: color-mix(in srgb, var(--office-accent) 10%, var(--paper));
   width: 100%;
   min-width: 0;
   color: var(--text);
   background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 8px 24px #20221b0a;
+  overflow: clip;
 }
 .office-editor-topline {
   display: flex;
@@ -17,12 +15,13 @@
   min-height: 38px;
   padding: 0 12px;
   border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, var(--paper), var(--side));
+  flex-wrap: wrap;
+  background: var(--paper);
 }
 .office-editor-kind {
-  color: var(--muted);
-  font: 600 12px/1.4 var(--mono);
-  letter-spacing: .1em;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
 }
 .office-editor-hint,
 .office-editor-saving {
@@ -76,37 +75,13 @@
   font-weight: 600;
 }
 .office-text-block > header small { margin-left: auto; color: var(--soft); font-size: 12px; font-weight: 500; }
-.office-reading {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--line);
-  font-size: 16px;
-  line-height: 1.75;
-  overflow-wrap: anywhere;
-}
-.office-reading button {
-  display: inline;
-  max-width: 100%;
-  border: none;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  text-align: start;
-  vertical-align: baseline;
-}
-.office-reading button:is(:hover, :focus-visible, .active) {
-  background: var(--office-accent-soft);
-  box-shadow: inset 0 -2px var(--office-accent);
-}
 .office-text-runs { display: grid; gap: 0; }
 .office-text-run {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
+  grid-template-columns: 26px minmax(0, 1fr);
   align-items: start;
   gap: 7px;
-  padding: 8px 9px;
+  padding: 5px 8px;
   border-bottom: 1px solid var(--line);
 }
 .office-text-run .selection-assist { grid-column: 2; }
@@ -114,22 +89,22 @@
 .office-run-index {
   padding-top: 7px;
   color: var(--soft);
-  font: 12px var(--mono);
+  font: 13px var(--mono);
   text-align: center;
 }
 .office-text-run textarea {
   display: block;
   width: 100%;
-  min-height: 31px;
-  padding: 7px 8px;
+  min-height: 36px;
+  padding: 6px 8px;
   resize: vertical;
   border: 1px solid transparent;
   border-radius: 6px;
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 15px;
-  line-height: 1.5;
+  font-size: 14px;
+  line-height: 1.55;
   overflow-wrap: anywhere;
 }
 .office-text-run textarea:hover { background: var(--bg); }
@@ -152,6 +127,7 @@
 }
 .office-sheet-tabs button {
   position: relative;
+  flex: none;
   min-width: 70px;
   max-width: 180px;
   height: 32px;
@@ -193,15 +169,16 @@
   background: var(--side);
 }
 .office-sheet-search input {
-  flex: 1 1 180px;
+  flex: 1 1 110px;
   min-width: 0;
-  height: 28px;
-  padding: 4px 7px;
+  height: 32px;
+  padding: 4px 8px;
   border: 1px solid var(--line);
   border-radius: 5px;
   background: var(--paper);
   color: var(--text);
-  font: 12px var(--mono);
+  font-family: inherit;
+  font-size: 13px;
 }
 .office-sheet-search span { min-width: 48px; color: var(--muted); font-size: 12px; text-align: center; }
 .office-sheet-search button {
@@ -210,6 +187,10 @@
   border-radius: 5px;
   background: var(--paper);
   color: var(--text);
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   font-size: 12px;
 }
 .office-sheet-search button:disabled { opacity: .45; }
@@ -232,20 +213,20 @@
   background: var(--paper);
 }
 .office-name-box {
-  width: 94px;
+  width: 76px;
   padding: 5px 4px;
   border: 1px solid var(--line-strong);
   border-radius: 5px;
   background: var(--side);
   color: var(--text);
-  font: 12px var(--mono);
+  font: 13px var(--mono);
   text-align: center;
 }
 .office-fx-mark { color: var(--soft); font: italic 600 12px Georgia, serif; }
 .office-formula-input {
   flex: 1;
   min-width: 0;
-  height: 27px;
+  height: 30px;
   padding: 4px 7px;
   border: 1px solid var(--line);
   border-radius: 5px;
@@ -317,19 +298,87 @@
   .office-sheet-tabs button { min-width: 55px; padding: 0 8px; }
 }
 
-.document-editor-content .office-editor { box-shadow: none; }
-.office-editor .office-editor-topline { background: var(--paper); flex-wrap: wrap; padding-block: 6px; }
-.office-editor .office-editor-kind { letter-spacing: normal; font: 600 14px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif; }
-.office-editor :is(.office-content-summary, .office-editor-hint, .office-content-note, .office-run-index, .office-sheet-status) {
-  color: var(--muted);
-  font-size: 13px;
+
+.office-editor button:focus-visible,
+.office-editor select:focus-visible,
+.office-editor .office-sheet-search input:focus-visible,
+.office-editor .office-name-box:focus-visible {
+  outline: 2px solid var(--office-accent);
+  outline-offset: -2px;
 }
-.office-editor .office-text-blocks { gap: 0; padding-inline: 16px; }
-.office-editor .office-text-block { border: 0; border-radius: 0; border-top: 1px solid var(--line); padding-block: 8px; }
-.office-editor .office-text-block > header { background: transparent; border: 0; font-size: 14px; }
-.office-editor .office-text-block:focus-within > header { color: var(--office-accent); }
-.office-editor .office-text-run textarea { font-size: 16px; line-height: 1.6; }
-.office-editor .office-sheet-grid td input { font-size: 14px; }
-@container (min-width: 801px) {
-  .document-editor-content .original-layout .office-frame iframe { height: max(260px, calc(100dvh - 200px)); }
+.office-editor button:hover:enabled { color: var(--office-accent); background: var(--office-accent-soft); }
+.office-content-summary select {
+  min-height: 32px;
+  padding: 0 8px;
+  background: var(--paper);
+  color: var(--office-accent);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  font: inherit;
+  font-weight: 600;
+}
+.office-text-block { scroll-margin-block-start: 100px; }
+.office-text-block:focus { outline: 2px solid var(--office-accent); outline-offset: -2px; }
+.office-text-block:focus-within > header { color: var(--office-accent); background: var(--office-accent-soft); }
+.office-text-block > header { font-size: 13px; color: var(--text); }
+.office-text-block:has(.office-text-run:only-child) .office-run-index { display: none; }
+.office-text-block:has(.office-text-run:only-child) .office-text-run { grid-template-columns: minmax(0, 1fr); }
+.office-text-block:has(.office-text-run:only-child) .selection-assist { grid-column: 1; }
+.office-text-run textarea { field-sizing: content; max-height: 16em; }
+.office-sheet-search { color: var(--muted); }
+.office-sheet-search span:empty { display: none; }
+.office-sheet-search:has(span:empty) button:last-child { display: none; }
+.office-sheet-tabs button.active { color: var(--office-accent); }
+.office-range-label { white-space: nowrap; }
+.office-sheet-grid-wrap { scroll-padding: 30px 0 0 38px; }
+.office-sheet-grid td.selected { background: var(--office-accent-soft); }
+.office-sheet-grid td.selected input { color: var(--office-accent); }
+.office-sheet-grid th, .office-sheet-grid td { border-color: var(--line-strong); }
+.office-sheet-status button { min-height: 28px; }
+[data-theme="dark"] .office-editor-error { color: #ffbdb6; }
+@container office (max-width: 520px) {
+  .office-content-summary { padding: 6px 9px; }
+  .office-content-note { flex-basis: 100%; margin: 0; }
+  .office-sheet-tabs { min-height: 35px; padding-top: 2px; }
+  .office-sheet-search { padding: 4px 8px; }
+  .office-sheet-search input { flex-basis: 75px; }
+  .office-text-blocks { padding-inline: 6px; }
+  .office-formula-row { gap: 5px; }
+  .office-name-box { width: 62px; }
+}
+@media (max-height: 500px) {
+  .office-editor-topline { min-height: 32px; }
+  .office-content-note { display: none; }
+  .office-text-blocks { gap: 6px; }
+  .office-formula-row { min-height: 34px; padding-block: 2px; }
+}
+.office-slide-links { display: inline-flex; gap: 3px; }
+.office-slide-links button {
+  display: grid;
+  place-items: center;
+  width: 31px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--office-accent);
+  background: transparent;
+}
+.office-slide-links button:disabled { color: var(--soft); opacity: .45; }
+.office-text-editor-pptx .office-text-block > header { min-height: 36px; }
+@media (max-height: 500px) {
+  @container office (min-width: 390px) {
+    .office-workbook {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(216px, 1.1fr);
+    }
+    .office-workbook > :not(.office-sheet-search, .office-sheet-tabs) { grid-column: 1 / -1; }
+    .office-workbook:has(.office-sheet-search span:not(:empty)) :is(.office-sheet-tabs, .office-sheet-search) {
+      grid-column: 1 / -1;
+    }
+    .office-sheet-search { min-width: 0; }
+    .office-sheet-tabs { min-width: 0; }
+    .office-sheet-tabs button { padding: 0 8px; min-width: 56px; }
+    .office-range-label { display: none; }
+  }
 }

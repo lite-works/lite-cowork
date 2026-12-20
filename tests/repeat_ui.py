@@ -111,16 +111,18 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 page.route(f"**/api/tasks/{task_id}/events", event_route)
                 page.route("**/api/tasks", task_route)
                 page.goto(f"{base}/#local={token}", wait_until="networkidle", timeout=30_000)
-                if page.get_by_test_id("menu").count():
-                    page.get_by_test_id("menu").click()
+                menu = page.get_by_test_id("menu")
+                if menu.count() and menu.is_visible():
+                    menu.click()
                 page.locator(".thread-row").filter(has_text=previous["prompt"]).click()
                 expect(page.get_by_text(OLD_RESULT, exact=False)).to_be_visible(timeout=10_000)
                 page.get_by_test_id("repeat-ai-task").click()
-                composer = page.locator(".ai-task-reveal")
+                composer = page.locator(".task-home .composer-card")
                 composer.wait_for(state="visible")
                 prompt = composer.locator("textarea")
                 expect(prompt).to_have_value(previous["prompt"])
                 prompt.fill(NEW_PROMPT)
+                composer.locator(".attach-button").click()
                 composer.locator("select.workspace-select").select_option(changed_workspace)
                 assert "report" in composer.inner_text(), "the source task's skill was not preserved in the repeat composer"
                 page.screenshot(path=str(output / "repeat-edited-before-submit.png"), full_page=True)

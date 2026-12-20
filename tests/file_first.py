@@ -1,4 +1,4 @@
-"""Exercise the standalone offline file flow with a simulated native picker.
+"""Exercise the offline file flow on the task-first home with a simulated native picker.
 
 Picker responses are mocked at the local HTTP boundary so the test can run
 headlessly. Server-side file grants and exclusive writes have separate mocked
@@ -47,7 +47,7 @@ def launch_browser(pw):
 def run(exe: Path, output: Path) -> dict[str, object]:
     report: dict[str, object] = {"result": "failed", "picker": "simulated HTTP responses", "scope": "synthetic text; temporary host profile; no credentials"}
     output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="lile-file-first-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="lile-task-home-file-") as temporary:
         root = Path(temporary)
         data, home = root / "data", root / "home"
         data.mkdir()
@@ -106,13 +106,15 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 page.route("**/api/documents/*", mocked_documents)
                 page.route("**/api/documents/recent/*/open", mocked_reopen)
                 page.goto(f"{base}/#local={token}", wait_until="networkidle", timeout=30_000)
-                page.locator(".file-first-home").wait_for(state="visible", timeout=15_000)
+                page.locator(".task-home").wait_for(state="visible", timeout=15_000)
                 expect(page.get_by_test_id("open-native-file").first).to_be_visible()
                 expect(page.get_by_test_id("new-native-draft").first).to_be_visible()
                 expect(page.get_by_test_id("recent-files").get_by_test_id("recent-file-open")).to_have_count(0)
-                assert page.locator(".file-first-home .project-list").count() == 0
+                assert page.locator(".task-home .project-list").count() == 0
                 assert page.get_by_test_id("sales-report-action").count() == 0
                 assert page.locator(".ai-task-reveal").count() == 0
+                assert page.get_by_test_id("show-ai-task").count() == 0
+                expect(page.locator(".task-home textarea").first).to_be_visible()
                 page.screenshot(path=str(output / "home-minimal-empty.png"), full_page=True)
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.screenshot(path=str(output / "home-minimal-mobile.png"), full_page=True)
@@ -162,7 +164,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
 
                 open_cancel = True
                 page.get_by_test_id("open-native-file").first.click()
-                expect(page.locator(".file-first-home")).to_be_visible()
+                expect(page.locator(".task-home")).to_be_visible()
                 open_cancel = False
                 page.get_by_test_id("open-native-file").first.click()
                 page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
@@ -198,7 +200,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     timeout=15_000,
                 )
                 assert "Native open fixture" in page.locator(".file-viewer").inner_text()
-                report["open_cancel_reopen"] = "cancel left the home intact; opened file could be reopened from recents"
+                report["open_cancel_reopen"] = "cancel left the task-first home intact; opened file could be reopened from recents"
                 page.get_by_role("button", name="Close preview", exact=True).click()
                 for index in range(7):
                     identifier = f"recent-{index}"
