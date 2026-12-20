@@ -95,3 +95,8 @@
 .lite-agent-message.tool { border-left: 2px solid var(--line); color: var(--muted); font-size:12px; }
 .lite-agent-message.tool small { font-weight:600; display:block; margin-bottom:3px; }
 .lite-agent-message.error { border:1px solid #e0a39d; color:#9d3025; }
+.lite-start { padding: 12px 6px; line-height: 1.5; }
+.lite-start p { margin: 5px 0 12px; font-size: 13px; }
+.lite-start button, .lite-import button { display:flex; align-items:center; gap:6px; text-align:left; border:1px solid var(--line); border-radius:12px; background:transparent; color:inherit; margin:5px 0; padding:7px 11px; font-size:13px; cursor:pointer; }
+.lite-start button:hover,.lite-import button:hover { background:#6884b01a; }
+.lite-import button:disabled { opacity:.55; cursor:wait; }

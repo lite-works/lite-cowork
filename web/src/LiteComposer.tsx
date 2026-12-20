@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, Minus } from "lucide-react";
+import { Bot, Minus, Paperclip } from "lucide-react";
 import { Composer, copy } from "./Composer";
 import { api, type Launch } from "./liteAppApi";
 import type { Lang } from "./viewers/language";
@@ -50,7 +50,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       const timer = setTimeout(() => {
         finish();
         reject(new Error(t("No response. Check the app before retrying.","应用未响应，请先检查应用状态再重试。")));
-      },30000);
+      },method==="execute" && (payload as {step?:Step}).step?.name==="draft_story" ? 180000 : 30000);
       signal.addEventListener("abort",stop);
       port1.onmessage = ({data}) => {
         finish();
@@ -59,6 +59,24 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       };
       child.postMessage({type:"lite:agent:1",method,...payload},new URL(launch.url).origin,[port2]);
     });
+  }
+  const cellar=app.id==="ordering";
+  const filesEnabled=cellar || app.id==="news";
+  const picker=useRef<HTMLInputElement>(null);
+  const [reading,setReading]=useState(false);
+  async function attach(files:File[]) {
+    if (reading || !files.length || run.current || !filesEnabled) return;
+    setOpen(true);
+    const controller=new AbortController();
+    run.current=controller;
+    setReading(true);
+    try {
+      await api.session(launch.session,"check");
+      const text=await call<string>("attach",{files,lang},controller.signal);
+      setHistory(h=>[...h,{role:"tool",text}]);
+    } catch(e) {
+      setHistory(h=>[...h,{role:"error",text:e instanceof Error?e.message:String(e)}]);
+    } finally { run.current=undefined; setReading(false); }
   }
   async function submit() {
     const command = prompt.trim();
@@ -191,7 +209,9 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
     }
   }
   const label = t("Ask Cowork","让 Cowork 操作");
-  return <aside className="lite-agent" aria-label={label}>
+  return <aside className="lite-agent" aria-label={label}
+    onDragOver={e=>{if(filesEnabled && e.dataTransfer.types.includes("Files")) e.preventDefault()}}
+    onDrop={e=>{if(filesEnabled && e.dataTransfer.files.length){e.preventDefault();e.stopPropagation();void attach(Array.from(e.dataTransfer.files))}}}>
     <button className="lite-agent-toggle" hidden={open} aria-expanded={open} onClick={() => setOpen(true)}>
       <Bot size={18}/> {busy ? t("Working…","执行中…") : unread ? t("View result","查看结果") : label}
     </button>
@@ -202,6 +222,13 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
         <button aria-label={t("Minimize","最小化")} onClick={() => setOpen(false)}><Minus size={18}/></button>
       </header>
       <div className="lite-agent-log" ref={output} role="log">
+        {filesEnabled && !history.length && <div className="lite-start">
+          <strong>{cellar?t("Work with store reports","分析门店报表"):t("Work with your sources","处理新闻素材")}</strong>
+          <p>{cellar?t("Drop spreadsheets or text PDFs here. Review the matched columns and confirm the import. Up to 20 files, 160 MB total.","拖入表格或文字版 PDF，核对自动匹配的列后确认导入。最多 20 个文件，共 160 MB。"):t("Drop documents here or select a story in the editor.","拖入文件或在编辑器中选择素材。")}</p>
+          {(cellar?[t("Explain the largest proposed order","解释建议订货量最大的商品"),t("Show blocked items","显示暂时无法订货的商品")]:
+            [t("Draft a Chinese article from this source","根据所选素材撰写中文报道"),t("Check dates and figures","核对日期和数字")]).map(q=>
+              <button key={q} onClick={()=>{setPrompt(q);input.current?.focus()}}>{q}</button>)}
+        </div>}
         {history.map((message,i) => <div key={i} className={"lite-agent-message "+message.role}>
           {message.role==="assistant" && <strong>Lite Cowork</strong>}
           {message.role==="tool" && <small>{t("App activity","应用操作")}</small>}
@@ -210,6 +237,11 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
         </div>)}
         {busy && <p role="status">{t("Working…","执行中…")}</p>}
       </div>
+      {filesEnabled && <div className="lite-import">
+        <input hidden multiple type="file" ref={picker} accept={cellar?".csv,.tsv,.xls,.xlsx,.xlsb,.ods,.pdf":".txt,.md,.csv,.tsv,.docx"}
+          onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void attach(files)}}/>
+        <button disabled={busy||reading} onClick={()=>picker.current?.click()}><Paperclip size={15}/>{reading?t("Reading files…","正在读取…"):cellar?t("Add reports","添加报表"):t("Add sources","添加素材")}</button>
+      </div>}
       <Composer compact appPlaceholder={t("What should I do in ","想让我在")+name+t("?","中做什么？")}
         documentName={name} c={copy[lang]} input={input} prompt={prompt} setPrompt={setPrompt}
         busy={busy} onSubmit={submit} onStop={busy ? async () => run.current?.abort() : undefined}
