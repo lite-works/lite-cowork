@@ -3,6 +3,7 @@ param(
     [ValidatePattern('^\d+\.\d+\.\d+(\.\d+)?$')][string] $Version = '0.4.0',
     [string] $CompilerRoot = '',
     [ValidatePattern('^[0-9a-fA-F]{64}$')][string] $PublisherPublicKey = '290334964dd92cb748bf388b61a039808fc59a0d781516c3fc9a2f0c24434ad1',
+    [string] $LiteAppsDir = '',
     [switch] $UseExistingWebDist
 )
 
@@ -11,6 +12,13 @@ $ProgressPreference = 'SilentlyContinue'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $out = Join-Path $PSScriptRoot 'dist'
 $build = Join-Path $repo 'build'
+$bundleFlags = @()
+if ($LiteAppsDir) {
+    # Private installers must never enter the public release directory.
+    $out = Join-Path $build 'private-dist'
+    $LiteAppsDir = (Resolve-Path -LiteralPath $LiteAppsDir).Path
+    $bundleFlags = @('/DBundledLiteApps=1')
+}
 $downloadUrl = 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe'
 $compilerVersion = '7.1.1'
 $compilerSha256 = '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0'
@@ -124,16 +132,37 @@ try {
     foreach ($name in @('lile-browser.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt','NOTICE.txt')) {
         if (-not (Test-Path (Join-Path $browserStage $name))) { throw "Browser build output is missing $name." }
     }
-    $webViewBootstrapper = Join-Path $build 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
-    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $webViewBootstrapper
-    $webViewSignature = Get-AuthenticodeSignature -FilePath $webViewBootstrapper
-    if ($webViewSignature.Status -ne 'Valid' -or $webViewSignature.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation') {
-        throw "Microsoft WebView2 bootstrapper signature verification failed (status: $($webViewSignature.Status), signer: $($webViewSignature.SignerCertificate.Subject))."
+    # Cache the full x64 Evergreen standalone runtime for offline installs.
+    # Both the bootstrapper and the standalone installer are Microsoft-signed
+    # EdgeUpdateSetup files, so reject a bootstrapper-sized payload as well.
+    $runtimeName = 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    $runtimeCache = Join-Path $build "browser-deps/$runtimeName"
+    if (-not (Test-Path -LiteralPath $runtimeCache -PathType Leaf)) {
+        $partial = "$runtimeCache.partial"
+        Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $partial
+        Move-Item -LiteralPath $partial -Destination $runtimeCache
     }
+    $runtimeFile = Get-Item -LiteralPath $runtimeCache
+    $signature = Get-AuthenticodeSignature -LiteralPath $runtimeCache
+    if ($runtimeFile.Length -lt 100MB -or $runtimeFile.VersionInfo.OriginalFilename -ne 'MicrosoftEdgeUpdateSetup.exe' -or
+        $signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
+        throw "Invalid offline Microsoft WebView2 Runtime installer. Remove the cached file at $runtimeCache and rebuild."
+    }
+    Copy-Item -LiteralPath $runtimeCache -Destination (Join-Path $build $runtimeName) -Force
 
     Push-Location $repo
     try {
         $hostLdflags = "-s -w -X main.version=$Version -X lile/internal/miniapp.PublicKeyHex=$PublisherPublicKey"
+        if ($LiteAppsDir) {
+            $stageApps = Join-Path $build 'liteapps'
+            New-Item -ItemType Directory -Force -Path $stageApps | Out-Null
+            foreach ($name in @('News.liteapp','Ordering.liteapp')) {
+                Copy-Item -LiteralPath (Join-Path $LiteAppsDir $name) -Destination (Join-Path $stageApps $name) -Force
+            }
+            go run -ldflags "-X lile/internal/miniapp.PublicKeyHex=$PublisherPublicKey" ./cmd/verify-bundle $stageApps
+            if ($LASTEXITCODE) { throw 'Private LiteApp verification failed.' }
+            $hostLdflags += ' -X lile/internal/server.bundledLiteApps=1'
+        }
         go build -trimpath -ldflags $hostLdflags -o (Join-Path $build $stagedCore) ./cmd/lile
         if ($LASTEXITCODE -ne 0) { throw "go build CLI failed with exit code $LASTEXITCODE." }
         $launcherSource = Join-Path $build 'launcher-src'
@@ -153,7 +182,7 @@ try {
     }
     Assert-StagedCores
     Assert-PublishedDist
-    & $iscc "/DAppVersion=$Version" "/DRepoRoot=$repo" "/DBuildDir=$build" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'lile.iss')
+    & $iscc @bundleFlags "/DAppVersion=$Version" "/DRepoRoot=$repo" "/DBuildDir=$build" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'lile.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
     $setup = Join-Path $out 'Lite-Cowork-Setup.exe'
     if (-not (Test-Path $setup)) { throw "ISCC returned success but did not produce $setup." }

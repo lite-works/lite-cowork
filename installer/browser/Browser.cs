@@ -112,7 +112,7 @@ namespace LileBrowser
         public BrowserTab(ViewKind kind, string title)
         {
             Kind = kind;
-            View = new WebView2 { Dock = DockStyle.Fill, AllowExternalDrop = false };
+            View = new WebView2 { Dock = DockStyle.Fill, AllowExternalDrop = kind == ViewKind.App };
             Page = new TabPage(title);
             Page.Controls.Add(View);
         }

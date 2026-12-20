@@ -28,6 +28,7 @@ import (
 
 const (
 	image              = "lile-runner:r3"
+	MaxAttachments     = 20
 	MaxAttachmentBytes = 16 << 20
 )
 
@@ -42,6 +43,28 @@ func ValidateAttachment(name string, data []byte) error {
 	}
 	if len(data) > MaxAttachmentBytes {
 		return errors.New("attachment exceeds 16 MiB")
+	}
+	return nil
+}
+
+func ValidateAttachments(files []Attachment) error {
+	if len(files) > MaxAttachments {
+		return errors.New("a task accepts at most 20 attachments")
+	}
+	total := 0
+	for i, f := range files {
+		if err := ValidateAttachment(f.Name, f.Bytes); err != nil {
+			return err
+		}
+		total += len(f.Bytes)
+		if total > MaxAttachmentBytes {
+			return errors.New("attachments exceed 16 MiB in total")
+		}
+		for _, prev := range files[:i] {
+			if strings.EqualFold(prev.Name, f.Name) {
+				return errors.New("duplicate attachment filename")
+			}
+		}
 	}
 	return nil
 }
@@ -94,7 +117,7 @@ type Task struct {
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
-	Attachment                                     *Attachment
+	Attachments                                    []Attachment
 }
 
 // settings resolves the destination, the credential and the model of a task.
@@ -203,12 +226,15 @@ func (t Task) writeInputArchive(dst io.Writer) error {
 			return put(target, b, 0755)
 		})
 	}
-	if err == nil && t.Attachment != nil {
-		if err = ValidateAttachment(t.Attachment.Name, t.Attachment.Bytes); err == nil {
+	if err == nil && len(t.Attachments) > 0 {
+		if err = ValidateAttachments(t.Attachments); err == nil {
 			err = tw.WriteHeader(&tar.Header{Name: "opt/lile-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
 		}
-		if err == nil {
-			err = put(path.Join("opt/lile-attachment", t.Attachment.Name), t.Attachment.Bytes, 0444)
+		for _, file := range t.Attachments {
+			if err != nil {
+				break
+			}
+			err = put(path.Join("opt/lile-attachment", file.Name), file.Bytes, 0444)
 		}
 	}
 	return errors.Join(err, tw.Close())
