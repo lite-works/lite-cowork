@@ -286,7 +286,7 @@ export function Composer({
   files: string[];
   input: React.RefObject<HTMLTextAreaElement>;
   attachment: File[] | null;
-  onSelectAttachment?: (file: File[]) => void;
+  onSelectAttachment?: (file: File[], replace?:boolean) => void;
   onRemoveAttachment: (file: File) => void;
   skill: string;
   setSuggestions: (v: "files" | "skills" | null) => void;
@@ -374,7 +374,7 @@ export function Composer({
           </button>
         )}
       </div>
-      {!!attachment?.length && <ReportFiles answered={onReportAnswer} open={preview} select={setPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
+      {!!attachment?.length && <ReportFiles useCopies={copies=>{onSelectAttachment?.(copies,true);setPrompt("");setPreview(undefined)}} answered={onReportAnswer} open={preview} select={setPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
       {voiceHint && <div role="status" className="voice-hint">{zh
         ? "如未打开语音输入，请按 Win + H。Windows 使用在线语音识别，发送前请检查草稿。"
         : "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review before sending."}</div>}

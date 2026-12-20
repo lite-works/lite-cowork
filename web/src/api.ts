@@ -1,3 +1,4 @@
+import type {ReportEdit} from "./reportEdits";
 import type { AppState, Task, Workspace, Skill } from "./types";
 
 export class ApiError extends Error {
@@ -47,6 +48,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 export const api = {
+  planReportEdits: (prompt:string, context:string, signal:AbortSignal) =>
+    request<{edits:ReportEdit[]}>("/api/reports/edit", {method:"POST", body:JSON.stringify({prompt,context}),signal}),
   askReport: (prompt:string, context:string, signal:AbortSignal) =>
     request<{answer:string}>("/api/reports/ask", {method:"POST", body:JSON.stringify({prompt,context}),signal}),
   installedApps: () => request<{apps: {icon?: string; id: string; name: {en: string; zh?: string}; version: string}[]}>("/api/apps/catalog"),

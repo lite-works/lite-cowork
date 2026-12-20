@@ -256,9 +256,9 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
   }
   const [reports,setReports] = useState<File[]>([]);
   const [issue,setIssue] = useState("");
-  function addReports(files:File[]){
+  function addReports(files:File[],replace=false){
     if(busy) return;
-    const next=[...reports,...files];
+    const next=replace?files:[...reports,...files];
     const error=selectionError(next,lang==="zh");
     setIssue(error);
     if(!error) setReports(next);

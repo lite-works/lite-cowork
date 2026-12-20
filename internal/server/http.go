@@ -194,10 +194,13 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		return a.documentsHTTP(w, r)
 	}
-	if op == "POST /api/reports/ask" {
+	if op == "POST /api/reports/ask" || op == "POST /api/reports/edit" {
 		if !local {
 			http.Error(w, "local only", http.StatusForbidden)
 			return nil
+		}
+		if op == "POST /api/reports/edit" {
+			return a.editReports(w, r)
 		}
 		return a.askReport(w, r)
 	}
