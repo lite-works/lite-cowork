@@ -351,9 +351,40 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			if e != nil || t.Workspace != q.Get("workspace") || r.Method != "GET" || (t.Status != "done" && t.Status != "applied") {
 				return errors.New("preview unavailable")
 			}
+			// Chat-only tasks deliberately have neither a base nor a stage.
+			// Never substitute the live workspace for an absent snapshot.
+			if t.ChatOnly {
+				if op == "GET /api/files" {
+					respond(w, object{"files": []string{}}, nil)
+					return nil
+				}
+				return errors.New("preview unavailable")
+			}
 			root = a.folder(id, "stage")
 			if q.Get("base") == "1" {
 				root = a.folder(id, "base")
+			}
+			// Older builds recorded this mode only in the first tool event.
+			// Require both that marker and an absent snapshot directory so a
+			// damaged file task still surfaces its original error.
+			if op == "GET /api/files" && t.Status == "done" && len(t.Changes) == 0 {
+				if _, statErr := os.Lstat(root); errors.Is(statErr, fs.ErrNotExist) {
+					var chat bool
+					err := a.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM
+						(SELECT type,text FROM events WHERE task=? AND type='tool' ORDER BY seq LIMIT 1)
+						WHERE type='tool' AND text IN (?,?,?,?))`, id,
+						"Chat only. This turn does not access workspace files or run commands.",
+						"仅对话。本轮不读取工作区文件，也不执行命令。",
+						"Chat only. Docker is unavailable. Workspace files are not accessed and commands cannot run.",
+						"仅对话。Docker 不可用，无法读取工作区文件或执行命令。").Scan(&chat)
+					if err != nil {
+						return err
+					}
+					if chat {
+						respond(w, object{"files": []string{}}, nil)
+						return nil
+					}
+				}
 			}
 		}
 		if op == "GET /api/files" {

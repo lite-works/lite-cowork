@@ -14,8 +14,19 @@ Use a Windows x64 system with .NET Framework 4.6.2 or newer. Setup checks this W
 
 Local editing, Composer report previews and LiteApp file imports work without Docker. The private installer includes signed News and Cellar packages. Existing installations are preserved. For an older Cellar, import the new signed Ordering.liteapp in the app manager. The public installer does not contain private packages.
 
-Drag files onto the message box or use the paperclip (up to 20 files and 16 MiB total). Drop multiple files together and enter one question to review all selected files before sending. The combined request includes filenames and all extracted sheets. For CSV, TSV and XLSX, Preview edits sends the same selection to the AI service. Review the proposed cells, then choose Create copies. Download a ZIP or use the changed copies in Composer. The source files remain unchanged. To limit data to one sheet, select a filename, choose a sheet and filter rows locally. Ask AI sends the question and all matching rows on that sheet to your configured service, up to 256 KiB. Other binary formats can be attached without a preview. In Cellar, review and save a reviewed order CSV separately from inventory. Use Settings to load OPENROUTER_API_KEY from a local .env file, verify and save. A working key and outbound HTTPS are required for cloud AI. Plain chat and report questions work without Docker. Without a sandbox, plain chat has no access to files or tools.
- AI generation in News Editor and scheduled News drafts use the configured provider directly. To ask about the complete selection instead of a filtered preview, choose **Send all attachments to AI**. This can share all selected files with the provider. The built-in client handles UTF-8 text, supported images and text extracted from DOCX, PPTX and XLSX. It cannot execute scripts or calculate spreadsheet formulas. For container tasks, use Docker Desktop with Linux containers and the desktop-linux context.
+## Work with multiple files
+
+1. Select files together and drag them onto the message box or use the paperclip. Each batch can contain up to 20 files and 16 MiB in total. Expand the count to review or remove individual files.
+2. Enter an instruction and press Enter. Review the selection before sending. The combined request sends filenames and all extracted worksheets, including hidden sheets. To limit the data to one sheet, open one file and filter rows locally.
+3. **Ask AI** sends up to 256 KiB of report text and an 8 KiB question to the configured service. A file without readable text can remain attached. Uncheck it for analysis.
+4. **Preview edits** proposes up to 100 cell changes across CSV, TSV and XLSX files. Review the original and proposed values. **Create copies** lets you download a ZIP or put the changed copies back in Composer. Source files remain unchanged.
+5. In Cellar, **Run in Cellar** uses up to 16 KiB of selected report text together with the active store. Approve sharing with the AI provider for this command. Check the proposed action before confirming a draft change. To load stock reports into the app, use **Review import in app** instead. A reviewed order CSV can be saved as a separate draft without replacing inventory.
+
+Use Settings to load OPENROUTER_API_KEY from a local .env file, verify and save. Cloud AI requires a working key and outbound HTTPS. Plain chat and report questions work without Docker. Without a sandbox, plain chat has no access to files or tools.
+
+AI generation in News Editor and scheduled News drafts use the configured provider directly. For container tasks, use Docker Desktop with Linux containers and the desktop-linux context.
+
+**Send all attachments to AI** sends the full attachments for a task, including files outside a filtered report preview. The built-in client handles UTF-8 text, supported images and text extracted from DOCX, PPTX and XLSX. It cannot execute scripts or calculate spreadsheet formulas.
 
 ## Connection checks on Windows
 

@@ -3817,8 +3817,21 @@ button:focus-visible, [role="switch"]:focus-visible {
 .thread-scroll .billing-heading span:last-child { margin-left: 0; }
 .thread-scroll .billing-card:not([open]) .billing-heading span:last-child { display: none; }
 .app-shell .thread-composer { flex: none; border-top: none; padding: 8px 0 clamp(12px, 2.4vh, 26px); }
-.app-shell .composer-card { border-radius: 22px; box-shadow: 0 2px 9px #12192609; border: 1px solid var(--line-strong); }
-.app-shell .composer-card:focus-within { border-color: var(--muted); box-shadow: 0 2px 12px #1219260d; }
+.app-shell .composer-card, .lite-agent .composer-card.compact {
+  border-radius: 20px;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 2px 4px #12192606, 0 6px 18px #12192606;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.app-shell .composer-card:focus-within, .lite-agent .composer-card.compact:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 42%,var(--line-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb,var(--accent) 7%,transparent), 0 4px 14px #12192609;
+}
+.composer-card .composer-input-wrap textarea { caret-color:var(--accent); }
+.lite-agent .composer-card.compact .composer-input-wrap { padding:12px 14px 2px; }
+.lite-agent .composer-card.compact .composer-toolbar { padding:4px 9px 8px; }
+.lite-agent .composer-card.compact .attach-button { display:grid;place-items:center;width:34px;height:34px;border-radius:50%;border:none;background:transparent;color:var(--text); }
+.lite-agent .composer-card.compact .attach-button:hover { background:var(--hover); }
 .app-shell .composer-card .composer-input-wrap { padding: 14px 17px 3px; }
 .app-shell .composer-card textarea { min-height: 44px; max-height: min(25vh, 170px); resize: none; font-size: 15px; line-height: 1.5; }
 .app-shell .composer-card .composer-toolbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px 9px; }
@@ -3886,3 +3899,12 @@ button:focus-visible, [role="switch"]:focus-visible {
 .auth-card .primary-button { min-height: 42px; background: var(--text); color: var(--bg); }
 .auth-card #key-recovery { margin: 16px 0 0; font-size: 13px; }
 .auth-card [role="alert"] { margin: 10px 0 0; color: var(--text); }
+
+.composer-card[data-voice-composer][data-dropping="true"] {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+  background: color-mix(in srgb,var(--accent) 5%,var(--bg));
+}
+.composer-card .composer-input-wrap textarea::placeholder {
+  color: color-mix(in srgb,var(--muted) 88%,var(--text));
+}

@@ -117,3 +117,9 @@
 .lite-confirm footer { display:flex; justify-content:flex-end; gap:10px; }
 .lite-confirm button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 15px; }
 .lite-confirm button:last-child { background:var(--text); color:var(--bg); }
+
+.lite-file-actions { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+.lite-file-actions .report-action { border-radius:12px; padding:7px 11px; font-size:13px; }
+.lite-agent-body .composer-card.compact { border-radius:16px; }
+.lite-agent-body .composer-card.compact textarea { min-height:48px; line-height:1.5; }
+.lite-agent-body .composer-right { display:flex; gap:4px; align-items:center; }

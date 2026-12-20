@@ -105,6 +105,7 @@ func plainAnswerWithBilling(ctx context.Context, cfg provider.Config, system, pr
 }
 
 func (a *App) chatOnly(ctx context.Context, t *Task, cfg provider.Config) error {
+	t.ChatOnly = true
 	const system = "Answer the current question in the user's language using only the conversation. You cannot access workspace files, use tools, run code, or make changes. Explain these limits if relevant. Never claim a task was executed."
 	input, _ := json.Marshal(object{"history": a.history(t.Parent), "question": t.Prompt})
 	notice := "Chat only. This turn does not access workspace files or run commands."

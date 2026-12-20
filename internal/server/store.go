@@ -30,6 +30,7 @@ type Project struct {
 	Path string `json:"path,omitempty"`
 }
 type Task struct {
+	ChatOnly  bool               `json:"chatOnly,omitempty"`
 	RepeatOf  string             `json:"repeatOf,omitempty"`
 	ID        string             `json:"id"`
 	Workspace string             `json:"workspace"`
@@ -431,6 +432,7 @@ func (a *App) startWithAttachment(t Task, attachments []sandbox.Attachment) (Tas
 	if len(a.running) >= 3 || a.stopping {
 		return Task{}, errors.New("host busy, try again later")
 	}
+	t.ChatOnly = false // Only the host selects a task runner.
 	t.Status = "queued"
 	t.Error = ""
 	t.Changes = []workspace.Change{}
