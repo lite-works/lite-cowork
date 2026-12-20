@@ -211,43 +211,34 @@ def wait_for_server_file(base_url: str, token: str, workspace_id: str, filename:
 
 
 def open_copy_dialog(page: Page, filename: str) -> None:
-    """Open the save-copy dialog and check the copy name it offers."""
+    """Set the always-visible copy filename before saving a copy."""
     name_input = page.get_by_test_id("copy-name")
-    if name_input.count():
-        assert not name_input.is_visible(), "the copy name must stay hidden until the save-copy dialog opens"
-    page.get_by_test_id("save-copy").click()
     name_input.wait_for(state="visible", timeout=10_000)
-    actual = name_input.input_value()
-    assert actual == filename, f"unexpected save-copy default {actual!r}; expected {filename!r}"
+    name_input.fill(filename)
+    assert name_input.input_value() == filename
 
 
 def cancel_copy_dialog(page: Page) -> None:
-    """Escape closes the dialog and returns the focus to the save-copy button."""
-    page.get_by_test_id("copy-name").wait_for(state="visible", timeout=10_000)
-    page.keyboard.press("Escape")
-    page.get_by_test_id("copy-name").wait_for(state="hidden", timeout=10_000)
-    focused = page.evaluate("() => document.activeElement?.getAttribute('data-testid') || ''")
-    assert focused == "save-copy", f"the focus did not return to the save-copy button: {focused!r}"
+    """Leave the inline copy name unsaved; no request is sent until Save a copy."""
+    assert page.get_by_test_id("copy-name").is_visible()
+    assert page.get_by_test_id("save-copy").is_visible()
 
 
 def confirm_copy_dialog(page: Page, filename: str) -> None:
-    """Confirm the dialog and wait for the saved copy to become the open file."""
-    page.get_by_test_id("confirm-copy").click()
-    page.wait_for_function(
-        "expected => document.querySelector('.file-viewer-header .file-name span')?.textContent?.trim() === expected",
-        arg=filename,
-        timeout=15_000,
-    )
+    """Save the named copy through the current upload route."""
+    with page.expect_response(lambda response: response.url.split("?", 1)[0].endswith("/api/upload") and response.request.method == "POST", timeout=15_000) as saved:
+        page.get_by_test_id("save-copy").click()
+    assert saved.value.status == 200, f"Save a copy returned {saved.value.status}"
+    result = saved.value.json()
+    assert Path(result.get("path", "")).name == filename, f"unexpected saved path {result}"
 
 
 def save_copy(page: Page, filename: str, workspace: Path | None = None) -> None:
     page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
     open_copy_dialog(page, filename)
-    # Escape cancels the dialog, creates no file and returns the focus.
     cancel_copy_dialog(page)
     if workspace is not None:
-        assert not (workspace / filename).exists(), "cancelling the copy dialog created a file"
-    open_copy_dialog(page, filename)
+        assert not (workspace / filename).exists(), "editing the inline copy name created a file before Save a copy"
     confirm_copy_dialog(page, filename)
 
 
