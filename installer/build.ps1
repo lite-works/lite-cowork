@@ -148,7 +148,13 @@ try {
         $signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
         throw "Invalid offline Microsoft WebView2 Runtime installer. Remove the cached file at $runtimeCache and rebuild."
     }
-    Copy-Item -LiteralPath $runtimeCache -Destination (Join-Path $build $runtimeName) -Force
+    $runtimeHash = (Get-FileHash -LiteralPath $runtimeCache -Algorithm SHA256).Hash
+    $runtimeStage = Join-Path $build $runtimeName
+    Copy-Item -LiteralPath $runtimeCache -Destination $runtimeStage -Force
+    if ((Get-FileHash -LiteralPath $runtimeStage -Algorithm SHA256).Hash -ne $runtimeHash) {
+        throw 'Staged offline WebView2 installer differs from the verified cache.'
+    }
+    Write-Host "Offline WebView2 x64 SHA256 $runtimeHash"
 
     Push-Location $repo
     try {
@@ -191,7 +197,9 @@ try {
     Assert-PublishedDist
     $checksum = ((Get-Content -LiteralPath (Join-Path $out 'Lite-Cowork-Setup.exe.sha256') -Raw).Trim() -split '\s+')[0].ToUpperInvariant()
     if ($checksum -ne $hash.Hash) { throw "The published checksum does not match the setup: expected $($hash.Hash), got $checksum" }
-    Write-Host "Built $setup"
+    $setupBytes = (Get-Item -LiteralPath $setup).Length
+    Write-Host "Built $setup ($setupBytes bytes)"
+    if ($setupBytes -ge 500000000) { Write-Warning 'Setup reached the 500 MB distribution target.' }
     Write-Host "SHA256 $($hash.Hash)"
 } finally {
     if ($temporaryCompiler -and (Test-Path $tempRoot)) {

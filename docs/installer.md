@@ -2,6 +2,8 @@
 
 Lite Cowork is a per-user Windows x64 desktop editor. Install the setup package for your Windows account and open Lite Cowork from Start. The core editor does not require administrator access, a workspace folder, an AI account, or the Lite Cowork Apps suite.
 
+The standard installer includes the complete Microsoft WebView2 x64 runtime installer. If Windows does not already have the runtime, Setup installs it locally. You can install, launch, and edit local documents without internet access. Keep the single setup executable if you need to reinstall offline.
+
 Fresh installs default to `%LOCALAPPDATA%\Programs\Lite Cowork`. Upgrades reuse the existing installation directory, including a custom location.
 
 For a first check, open a copy of a local text or Markdown file. Create an untitled document from **New**. Use **Save As** to choose a destination; verify the original stays unchanged when saving a copy.
@@ -22,7 +24,9 @@ Local editing, Composer report previews and LiteApp file imports work without Do
 
 Use Settings to load OPENROUTER_API_KEY from a local .env file, verify and save. Cloud AI requires a working key and outbound HTTPS. Plain chat and report questions work without Docker. Without a sandbox, plain chat has no access to files or tools.
 
-AI generation in News Editor and scheduled News drafts use the configured provider directly. Workspace agent tasks, including scheduled workspace prompts, use Docker Desktop with Linux containers and the `desktop-linux` context. The first workspace run downloads and builds the isolated runtime image if it is missing. Start Docker Desktop and wait for Linux containers to become available before running a workspace task.
+AI generation in News Editor and scheduled News drafts use the configured provider directly. For container tasks, use Docker Desktop with Linux containers and the desktop-linux context.
+
+**Send all attachments to AI** sends the full attachments for a task, including files outside a filtered report preview. The built-in client handles UTF-8 text, supported images and text extracted from DOCX, PPTX and XLSX. It cannot execute scripts or calculate spreadsheet formulas.
 
 ## Connection checks on Windows
 
@@ -39,6 +43,22 @@ When a provider is configured, this diagnostic sends an anonymous `HEAD /` reque
 ## Optional AI assistance
 
 AI is optional and may require an internet connection and configured service. Read any consent prompt before sending document content. When repeating a task, Lite Cowork should use current file content and show the resulting proposal for review before saving. Do not treat prior output as fresh evidence.
+
+### Chat and workspace files
+
+On a fresh installation, chat runs through the built-in client. You do not need to install Docker, Node.js, Python or an agent CLI. Configure a provider below, then send a short message. A successful connection check confirms that the provider responded to a small request. Send a message as well to check the whole conversation flow.
+
+Start your message with one directive per line. Use `/read` to share an existing file with your provider and `/edit` to allow a new file or share and replace an existing file. For example:
+
+```text
+/read notes.md
+/edit summary.md
+Summarize the notes in summary.md.
+```
+
+Use relative paths without quotes. The built-in client accepts up to eight TXT, Markdown, CSV, TSV or JSON files totaling 512 KiB. Choose Ask mode to review changes. Auto and Full modes can apply edits automatically.
+
+The built-in client cannot run shell commands. If Docker Desktop already has the Lite Cowork Linux image (`lile-runner:r3`), tasks can use the existing isolated agent environment. Set `LILE_TASK_RUNTIME=builtin` before launch to always use the built-in client. Set `LILE_TASK_RUNTIME=docker` to require container execution for tasks without file directives and allow a first-time image build, which needs internet access.
 
 ### Configure the service
 

@@ -47,6 +47,12 @@ func (a *App) askReport(w http.ResponseWriter, r *http.Request) error {
 
 // plainAnswer never enables tools or forwards upstream error bodies.
 func plainAnswer(ctx context.Context, cfg provider.Config, system, prompt string) (string, error) {
+	return plainAnswerWithBilling(ctx, cfg, system, prompt, nil)
+}
+
+// Observe the call before parsing its answer. An incomplete answer may still
+// incur a charge. Stateless report and editor requests have no task ledger.
+func plainAnswerWithBilling(ctx context.Context, cfg provider.Config, system, prompt string, billing *provider.Billing) (string, error) {
 	protocol := providerProtocol(cfg, "")
 	payload, err := providerPayload(cfg, protocol, system, prompt, 4096)
 	if err != nil {
@@ -85,6 +91,9 @@ func plainAnswer(ctx context.Context, cfg provider.Config, system, prompt string
 	if err != nil || len(raw) > providerMaxResponse {
 		return "", invalidCheckResponse(true)
 	}
+	if billing != nil {
+		*billing = directBilling(cfg, protocol, raw)
+	}
 	answer, err := providerReply(protocol, raw, true)
 	if err != nil || strings.TrimSpace(answer) == "" {
 		return "", checkFailure(502, "invalid_response", "No complete answer was returned. Try a shorter question or another model.", 0)
@@ -96,16 +105,28 @@ func plainAnswer(ctx context.Context, cfg provider.Config, system, prompt string
 }
 
 func (a *App) chatOnly(ctx context.Context, t *Task, cfg provider.Config) error {
+	t.ChatOnly = true
 	const system = "Answer the current question in the user's language using only the conversation. You cannot access workspace files, use tools, run code, or make changes. Explain these limits if relevant. Never claim a task was executed."
 	input, _ := json.Marshal(object{"history": a.history(t.Parent), "question": t.Prompt})
-	notice := "Chat only. Docker is unavailable. Workspace files are not accessed and commands cannot run."
+	notice := "Chat only. This turn does not access workspace files or run commands."
 	if strings.ContainsFunc(t.Prompt, func(r rune) bool { return r >= '一' && r <= '鿿' }) {
-		notice = "仅对话。Docker 不可用，无法读取工作区文件或执行命令。"
+		notice = "仅对话。本轮不读取工作区文件，也不执行命令。"
 	}
 	if _, err := a.db.Exec("INSERT INTO events(task,type,text) VALUES(?,?,?)", t.ID, "tool", notice); err != nil {
 		return err
 	}
-	answer, err := plainAnswer(ctx, cfg, system, string(input))
+	var billing provider.Billing
+	answer, err := plainAnswerWithBilling(ctx, cfg, system, string(input), &billing)
+	if billing.Call != 0 {
+		t.Billing = append(t.Billing, billing)
+		payload, marshalErr := json.Marshal(billing)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		if _, saveErr := a.db.Exec("INSERT INTO events(task,type,text) VALUES(?,?,?)", t.ID, "billing", string(payload)); saveErr != nil {
+			return saveErr
+		}
+	}
 	if err != nil {
 		return err
 	}

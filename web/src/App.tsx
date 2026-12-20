@@ -2305,8 +2305,8 @@ function Composer({
           </button>
         )}
       </div>
-      {!!attachment?.length && prompt.trim() && state.docker && <button className="report-action" type="button" disabled={busy || !workspace} onClick={onSubmit}>
-        {zh?"用全部附件运行工作区任务（需 Docker）":"Run workspace task with all files (requires Docker)"}
+      {!!attachment?.length && prompt.trim() && (state.docker || attachment.every(file => /\.(txt|md|csv|tsv|json|docx|xlsx|pptx|png|jpe?g|gif|webp)$/i.test(file.name))) && <button className="report-action" type="button" disabled={busy || !workspace} onClick={onSubmit}>
+        {zh?"将全部附件发送给 AI":"Send all attachments to AI"}
       </button>}
       {!!attachment?.length && <ReportFiles useCopies={copies=>{onSelectAttachment?.(copies,true);setPrompt("");selectPreview()}} open={preview} select={selectPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
       {voiceHint && <div role="status" className="voice-hint">{zh

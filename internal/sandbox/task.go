@@ -85,6 +85,12 @@ func docker(ctx context.Context, args ...string) *exec.Cmd {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return c
 }
+func ImageReady(parent context.Context) bool {
+	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
+	defer cancel()
+	return docker(ctx, "image", "inspect", image).Run() == nil
+}
+
 func Available() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -114,6 +120,7 @@ func tail(b []byte) string {
 }
 
 type Task struct {
+	Conversation, Request                          string
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
