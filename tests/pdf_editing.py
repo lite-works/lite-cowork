@@ -1,3 +1,4 @@
+from ui_helpers import close_file_viewer
 #!/usr/bin/env python3
 """Headless PDF preview and page-specific annotation regression.
 
@@ -139,7 +140,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     assert after[1] >= before[1] + 1, f"page 2 did not gain annotation image XObject: {before} -> {after}"
                     assert sha256(source.read_bytes()) == source_hash, "original PDF changed"
 
-                    page.get_by_role("button", name="Close preview", exact=True).click()
+                    close_file_viewer(page)
                     open_file(page, "sample-edited.pdf")
                     page.locator(".pdf-toolbar").get_by_text("1 / 2", exact=True).wait_for(timeout=10_000)
                     page.get_by_role("button", name="Next page", exact=True).click()

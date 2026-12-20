@@ -1,3 +1,4 @@
+from ui_helpers import close_file_viewer
 #!/usr/bin/env python3
 """Roundtrip DOCX, PPTX, and XLSX edits through the standalone local app.
 
@@ -296,7 +297,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     stale_copy = output / "sample-edited.xlsx"
                     if stale_copy.exists():
                         stale_copy.replace(output / "sample-immediate.xlsx")
-                    page.get_by_role("button", name="Close preview", exact=True).click()
+                    close_file_viewer(page)
                     opened_name = "sample.xlsx"
                     save_as_name = "sample-edited.xlsx"
                     page.get_by_test_id("open-native-file").first.click()
@@ -328,7 +329,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     return report
                 assert immediate_saved and dirty_before_shortcut, "Focused spreadsheet input was not saved immediately"
                 # Request and accept a mocked suggestion for one DOCX paragraph.
-                page.get_by_role("button", name="Close preview", exact=True).click()
+                close_file_viewer(page)
                 opened_name = "sample.docx"
                 save_as_name = "sample-edited.docx"
                 page.get_by_test_id("open-native-file").first.click()
@@ -354,7 +355,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 docx_copy = output / "sample-edited.docx"
                 docx_details = verify_docx(docx_copy, original_docx)
                 report["docx"] = {"file": docx_copy.name, **docx_details}
-                page.get_by_role("button", name="Close preview", exact=True).click()
+                close_file_viewer(page)
                 page.get_by_test_id("recent-files").get_by_test_id("recent-file-open").filter(has_text=docx_copy.name).click()
                 preview = page.frame_locator('iframe[title="Document preview"]').locator("body")
                 preview.wait_for(state="visible", timeout=15_000)
@@ -363,7 +364,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
 
                 # Accept a mocked suggestion that shortens slide 2's title while
                 # retaining the exact marker consumed by external office suites.
-                page.get_by_role("button", name="Close preview", exact=True).click()
+                close_file_viewer(page)
                 opened_name = "sample.pptx"
                 save_as_name = "sample-edited.pptx"
                 page.get_by_test_id("open-native-file").first.click()
@@ -387,13 +388,13 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 pptx_copy = output / "sample-edited.pptx"
                 pptx_details = verify_pptx(pptx_copy, original_pptx)
                 report["pptx"] = {"file": pptx_copy.name, **pptx_details}
-                page.get_by_role("button", name="Close preview", exact=True).click()
+                close_file_viewer(page)
                 page.get_by_test_id("recent-files").get_by_test_id("recent-file-open").filter(has_text=pptx_copy.name).click()
                 preview = page.frame_locator('iframe[title="Presentation preview"]').locator("body")
                 preview.wait_for(state="visible", timeout=15_000)
                 expect(preview).to_contain_text(PPTX_MARKER)
                 page.screenshot(path=str(output / "slides-reopened.png"))
-                page.get_by_role("button", name="Close preview", exact=True).click()
+                close_file_viewer(page)
 
                 # Exercise the full address range without allocating a dense sheet.
                 opened_name = "sparse.xlsx"
@@ -427,7 +428,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     ledger_copy.close()
                 assert sparse_path.read_bytes() == fixture_bytes[opened_name]
                 report["sparse_xlsx"] = {"cells": 20_001, "grid_controls_at_edge": controls, "XFD1048576": "00042"}
-                page.get_by_role("button", name="Close preview", exact=True).click()
+                close_file_viewer(page)
 
                 protected_path = fixture_dir / "protected.xlsx"
                 with xlsxwriter.Workbook(str(protected_path)) as secured:
@@ -446,7 +447,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     expect(page.locator(".viewer-error")).to_be_visible(timeout=15_000)
                     expect(page.get_by_test_id("edit-document")).to_have_count(0)
                     blocked_open_payloads.append({"name": opened_name, "documentId": delivered["documentId"], "bytes": len(blocked[opened_name]), "sha256": sha256(blocked[opened_name])})
-                    page.get_by_role("button", name="Close preview", exact=True).click()
+                    close_file_viewer(page)
                 report["blocked_formats"] = list(blocked)
                 report["blocked_open_payloads"] = blocked_open_payloads
 

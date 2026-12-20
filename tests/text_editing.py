@@ -1,3 +1,4 @@
+from ui_helpers import close_file_viewer
 """Headless literal text editing checks using synthetic native-document routes."""
 from __future__ import annotations
 
@@ -136,7 +137,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     if name.endswith(".csv"):
                         rows = list(csv.reader(io.StringIO(saved[-1][1], newline=""), strict=True))
                         assert rows == [["id", "description", "amount"], ["00124", "中文", "替换 line"], ["00123", "第一行\r\n第二行", "替换 line"]]
-                    page.get_by_role("button", name="Close preview").click()
+                    close_file_viewer(page)
                 assert fixture_index == len(FIXTURES)
                 context.close()
                 browser.close()

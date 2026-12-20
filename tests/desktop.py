@@ -1,3 +1,4 @@
+from ui_helpers import close_file_viewer
 #!/usr/bin/env python3
 """Run a disposable headless desktop-browser regression against Lile.
 
