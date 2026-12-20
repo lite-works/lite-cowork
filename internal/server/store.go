@@ -90,6 +90,7 @@ func Open(dir string, stop func()) (*App, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
  CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY,root TEXT UNIQUE COLLATE NOCASE);
+ CREATE TABLE IF NOT EXISTS task_owners(id TEXT PRIMARY KEY,pid INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,info TEXT);
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT, type TEXT, text TEXT);
  CREATE INDEX IF NOT EXISTS by_task ON events(task,seq);`)
@@ -118,6 +119,22 @@ func Open(dir string, stop func()) (*App, error) {
 	}
 	for _, t := range pending {
 		if !terminal(t.Status) {
+			// Another host may still be executing a scheduled prompt. Recheck
+			// the status as a task might have finished since the initial list.
+			var pid int
+			var status string
+			err = db.QueryRow("SELECT coalesce(pid,0),json_extract(info,'$.status') FROM tasks LEFT JOIN task_owners USING(id) WHERE id=?", t.ID).Scan(&pid, &status)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				store.Close()
+				db.Close()
+				return nil, err
+			}
+			if terminal(status) || (pid > 0 && schedule.ProcessAlive(pid)) {
+				continue
+			}
 			t.Status = "error"
 			t.Error = "Host interrupted. Review workspace before starting another task."
 			if err = a.save(t); err != nil {
@@ -295,7 +312,8 @@ func (a *App) tasks() ([]Task, error) {
 	}
 	return list, rows.Err()
 }
-func (a *App) save(t Task) error {
+func (a *App) save(t Task) error { return a.saveTask(t, false) }
+func (a *App) saveTask(t Task, claim bool) error {
 	if t.Changes == nil {
 		t.Changes = []workspace.Change{}
 	}
@@ -310,6 +328,15 @@ func (a *App) save(t Task) error {
 	defer tx.Rollback()
 	if _, err = tx.Exec("INSERT INTO tasks(id,info) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET info=excluded.info", t.ID, string(b)); err != nil {
 		return err
+	}
+	if claim {
+		if _, err = tx.Exec("INSERT OR REPLACE INTO task_owners(id,pid) VALUES(?,?)", t.ID, os.Getpid()); err != nil {
+			return err
+		}
+	} else if terminal(t.Status) {
+		if _, err = tx.Exec("DELETE FROM task_owners WHERE id=?", t.ID); err != nil {
+			return err
+		}
 	}
 	if t.Error != "" {
 		if _, err = tx.Exec("INSERT INTO events(task,type,text) VALUES(?,'error',?)", t.ID, t.Error); err != nil {
@@ -404,7 +431,7 @@ func (a *App) startWithAttachment(t Task, attachment *sandbox.Attachment) (Task,
 	t.Error = ""
 	t.Changes = []workspace.Change{}
 	t.Created = time.Now().UTC()
-	if err = a.save(t); err != nil {
+	if err = a.saveTask(t, true); err != nil {
 		return Task{}, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)

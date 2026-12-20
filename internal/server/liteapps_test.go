@@ -371,3 +371,63 @@ func TestManagerReplyUsesTheHostService(t *testing.T) {
 		t.Fatalf("unexpected reply: %s", answer)
 	}
 }
+
+func TestCleanProfileDesktopLaunches(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
+	a, _, h := testApp(t)
+	var ticket string
+	a.OpenManager = func(value string) error { ticket = value; return nil }
+	state := request(t, h, "GET", "/api/state", nil)
+	var flags struct{ AppsAvailable bool }
+	if json.Unmarshal(state.Body.Bytes(), &flags) != nil || !flags.AppsAvailable {
+		t.Fatal("desktop manager was not advertised")
+	}
+	data, public := signedPackage(t, "news", []string{"storage"})
+	trustPackage(t, public)
+	path := filepath.Join(t.TempDir(), "News.liteapp")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "News.liteapp", path + ".exe"} {
+		if request(t, h, "POST", "/api/apps/package", map[string]string{"path": bad}).Code == 200 || ticket != "" {
+			t.Fatal("invalid package launch", bad)
+		}
+	}
+	remote := httptest.NewRequest("POST", "/api/apps/package", bytes.NewReader(mustJSONLaunch(t, path)))
+	remote.Host = "127.0.0.1"
+	remote.RemoteAddr = "192.0.2.1:54321"
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, remote)
+	if w.Code == 200 || ticket != "" {
+		t.Fatal("remote package launch")
+	}
+	opened := request(t, h, "POST", "/api/apps/package", map[string]string{"path": path})
+	if opened.Code != 200 || ticket == "" {
+		t.Fatal(opened.Body.String())
+	}
+	claim := managerRequest(t, h, "POST", "/api/liteapp/claim", map[string]string{"X-LiteApp-Launch": ticket}, nil)
+	var review struct{ Pending, Window string }
+	if claim.Code != 200 || json.Unmarshal(claim.Body.Bytes(), &review) != nil || review.Pending == "" {
+		t.Fatal(claim.Body.String())
+	}
+	install := managerRequest(t, h, "POST", "/api/liteapp/install", map[string]string{"X-LiteApp-Window": review.Window, "X-LiteApp-Pending": review.Pending}, nil)
+	if install.Code != 200 {
+		t.Fatal(install.Body.String())
+	}
+	for _, id := range []string{"", "news"} {
+		ticket = ""
+		opened = request(t, h, "POST", "/api/apps/open", map[string]string{"appId": id})
+		target, ok := a.appLaunches.Load(ticket)
+		if opened.Code != 200 || !ok || target != id {
+			t.Fatalf("target %q: %v %s", id, target, opened.Body.String())
+		}
+	}
+}
+func mustJSONLaunch(t *testing.T, path string) []byte {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"path": path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"lile/internal/schedule"
 	"net/http"
 	"strings"
 	"testing"
@@ -185,5 +186,52 @@ func TestSchedulesPersistAcrossRestart(t *testing.T) {
 	rows := decodeSchedules(t, list.Body.String())
 	if len(rows) != 1 || rows[0].Name != "Kept" {
 		t.Fatalf("list after restart = %+v", rows)
+	}
+}
+
+func TestSchedulesHistoryHTTP(t *testing.T) {
+	a, _, h := testApp(t)
+	sc, err := a.schedules.Create(schedule.Schedule{Name: "history"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Truncate(time.Second)
+	for i, id := range []string{"first", "second"} {
+		if err = a.schedules.SaveRun(schedule.Run{ID: id, ScheduleID: sc.ID, Status: schedule.RunDone, Started: start.Add(time.Duration(i)), Result: "Saved draft"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := request(t, h, http.MethodGet, "/api/schedules/"+sc.ID+"/runs", nil)
+	var got struct{ Runs []schedule.Run }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Runs) != 2 || got.Runs[0].ID != "second" || got.Runs[0].Result != "Saved draft" {
+		t.Fatalf("history: %d %s", w.Code, w.Body.String())
+	}
+	if w = request(t, h, http.MethodGet, "/api/schedules/unknown/runs", nil); w.Code != 404 {
+		t.Fatalf("missing: %d", w.Code)
+	}
+}
+
+func TestScheduleSecondHostPreservesLivePrompt(t *testing.T) {
+	a, state, _ := testApp(t)
+	task := Task{ID: "live-prompt", Status: "running"}
+	if err := a.saveTask(task, true); err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	got, err := b.task(task.ID)
+	if err != nil || got.Status != "running" {
+		t.Fatalf("second host interrupted active prompt: %+v %v", got, err)
+	}
+	task.Status = "done"
+	if err = a.save(task); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = b.db.QueryRow("SELECT count(*) FROM task_owners WHERE id=?", task.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("owner retained after completion: %d %v", count, err)
 	}
 }

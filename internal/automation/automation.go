@@ -65,6 +65,8 @@ type Generator interface {
 
 // Storage is the scoped storage of one app.
 type Storage interface {
+	// CreateDraft atomically inserts a new record and indexes it. Existing edits win.
+	CreateDraft(appID, base, id string, record json.RawMessage) (bool, error)
 	Get(appID, key string) (json.RawMessage, bool, error)
 	Set(appID, key string, value json.RawMessage) error
 }

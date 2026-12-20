@@ -100,3 +100,9 @@
 .lite-start button, .lite-import button { display:flex; align-items:center; gap:6px; text-align:left; border:1px solid var(--line); border-radius:12px; background:transparent; color:inherit; margin:5px 0; padding:7px 11px; font-size:13px; cursor:pointer; }
 .lite-start button:hover,.lite-import button:hover { background:#6884b01a; }
 .lite-import button:disabled { opacity:.55; cursor:wait; }
+
+.lite-consent { padding: 12px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; line-height: 1.5; }
+.lite-consent p { margin: 0 0 10px; }
+.lite-consent > div { display: flex; justify-content: flex-end; gap: 8px; }
+.lite-consent button { border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: inherit; padding: 6px 12px; }
+.lite-consent button:last-child { background: var(--text); color: var(--bg); }

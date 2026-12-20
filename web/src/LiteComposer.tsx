@@ -16,6 +16,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
   const zh = lang === "zh";
   const t = (en:string, cn:string) => zh ? cn : en;
   const [open,setOpen] = useState(false);
+  const [consent,setConsent] = useState<{decide:(yes:boolean)=>void}|null>(null);
   const [prompt,setPrompt] = useState("");
   const [history,setHistory] = useState<Message[]>([]);
   const [busy,setBusy] = useState(false);
@@ -93,7 +94,20 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       await api.session(launch.session,"check");
       const plan = await call<Plan>("plan",{command,lang:commandLang},signal);
       if (!app.permissions?.includes("ai")) throw new Error(t("This app has no AI permission.","此应用未授权 AI。"));
-      if (!window.confirm(t("Allow Cowork to use the configured AI service and read this app during this task? Draft changes will be applied to the app.","允许 Cowork 使用已配置的 AI 服务读取当前应用并完成此次任务？草稿修改将直接更新应用。"))) {
+      const allowed = await new Promise<boolean>(resolve => {
+        signal.throwIfAborted();
+        const stop = () => decide(false);
+        function decide(yes: boolean) {
+          signal.removeEventListener("abort", stop);
+          setConsent(null);
+          resolve(yes);
+        }
+        signal.addEventListener("abort", stop, {once: true});
+        setConsent({decide});
+      });
+      signal.throwIfAborted();
+      if (!allowed) {
+        setPrompt(current => current || command);
         report(t("Cancelled.","已取消。")); return;
       }
       const observations: {action:Step; result:string}[] = [];
@@ -203,7 +217,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
     } catch (error) {
       report(signal.aborted ? t("Stopped. Completed actions are kept.","已停止，已完成的操作会保留。") :
         error instanceof Error ? error.message : t("Action failed.","操作失败。"),"error");
-      setPrompt(command);
+      setPrompt(current => current || command);
     } finally {
       run.current = undefined; setBusy(false); setUnread(true);
     }
@@ -235,8 +249,13 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
           <p>{message.role==="assistant" ? message.text.split(/(\*\*[^*]+\*\*)/g).map((part,i)=>
             part.startsWith("**")&&part.endsWith("**") ? <b key={i}>{part.slice(2,-2)}</b> : part) : message.text}</p>
         </div>)}
-        {busy && <p role="status">{t("Working…","执行中…")}</p>}
+        {busy && !consent && <p role="status">{t("Working…","执行中…")}</p>}
       </div>
+      {consent && <section className="lite-consent" aria-label={t("AI access","AI 授权")}>
+        <p>{t("Allow Cowork to share this app’s data with your configured AI service for this task? Cowork can apply draft changes in the app.","允许 Cowork 在本次任务中将应用数据发送给已配置的 AI 服务吗？Cowork 可以直接修改应用中的草稿。")}</p>
+        <div><button onClick={()=>consent.decide(false)}>{t("Cancel","取消")}</button>
+        <button onClick={()=>consent.decide(true)}>{t("Allow once","允许一次")}</button></div>
+      </section>}
       {filesEnabled && <div className="lite-import">
         <input hidden multiple type="file" ref={picker} accept={cellar?".csv,.tsv,.xls,.xlsx,.xlsb,.ods,.pdf":".txt,.md,.csv,.tsv,.docx"}
           onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void attach(files)}}/>

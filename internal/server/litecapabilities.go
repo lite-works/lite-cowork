@@ -108,7 +108,9 @@ func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) 
 			writeFailure(http.StatusForbidden)
 			return
 		}
-		if _, err = a.db.Exec(`CREATE TABLE IF NOT EXISTS miniapp_storage(app_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app_id,key))`); err == nil {
+		if id == "news" && req.Key == "newsroom:v2:draft-index" {
+			_, err = mergeStoredValue(a.db, id, req.Key, req.Value)
+		} else if _, err = a.db.Exec(`CREATE TABLE IF NOT EXISTS miniapp_storage(app_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app_id,key))`); err == nil {
 			_, err = a.db.Exec("INSERT INTO miniapp_storage(app_id,key,value) VALUES(?,?,?) ON CONFLICT(app_id,key) DO UPDATE SET value=excluded.value", id, req.Key, string(req.Value))
 		}
 		if err != nil {

@@ -18,6 +18,7 @@ import (
 //
 // GET    /api/schedules             list the stored schedules
 // POST   /api/schedules             create a schedule
+// GET    /api/schedules/{id}/runs   list runs, newest first
 // POST   /api/schedules/{id}/run    start one run now
 // POST   /api/schedules/{id}/toggle pause or resume a schedule
 // DELETE /api/schedules/{id}        remove a schedule and its run history
@@ -59,6 +60,19 @@ func (a *App) schedulesHTTP(w http.ResponseWriter, r *http.Request) error {
 		default:
 			http.NotFound(w, r)
 		}
+	case id != "" && action == "runs" && r.Method == http.MethodGet:
+		if _, err := a.schedules.Get(id); err != nil {
+			if errors.Is(err, schedule.ErrNotFound) {
+				http.NotFound(w, r)
+				return nil
+			}
+			return err
+		}
+		runs, err := a.schedules.Runs(id)
+		if err != nil {
+			return err
+		}
+		respond(w, object{"runs": runs}, nil)
 	case id != "" && action == "run":
 		if r.Method != http.MethodPost {
 			http.NotFound(w, r)
@@ -146,25 +160,12 @@ func (a *App) createSchedule(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (a *App) toggleSchedule(w http.ResponseWriter, r *http.Request, id string) error {
-	sc, err := a.schedules.Get(id)
+	sc, err := a.schedules.Toggle(id, time.Now())
 	if err != nil {
 		if errors.Is(err, schedule.ErrNotFound) {
 			http.Error(w, "schedule not found", http.StatusNotFound)
 			return nil
 		}
-		return err
-	}
-	sc.Enabled = !sc.Enabled
-	if sc.Enabled {
-		next := schedule.NextAfter(sc, time.Now())
-		if next.IsZero() {
-			next = schedule.FirstRun(schedule.New{Cadence: sc.Cadence, Time: sc.Time, Weekday: sc.Weekday}, time.Now())
-		}
-		sc.NextRun = &next
-	} else {
-		sc.NextRun = nil
-	}
-	if err = a.schedules.Update(sc); err != nil {
 		return err
 	}
 	respond(w, sc, nil)
@@ -195,22 +196,22 @@ func (a *App) runSchedule(w http.ResponseWriter, r *http.Request, id string) err
 // A prompt schedule becomes a host task in the default workspace. An app
 // schedule runs through the automation bridge of the companion suite, which the
 // local host calls with the app id, the action and the config of the schedule.
-func (a *App) dispatchSchedule(sc schedule.Schedule) (schedule.Outcome, error) {
+func (a *App) dispatchSchedule(ctx context.Context, sc schedule.Schedule) (schedule.Outcome, error) {
 	switch sc.Kind {
 	case schedule.KindPrompt:
-		return a.runScheduledPrompt(sc)
+		return a.runScheduledPrompt(ctx, sc)
 	case schedule.KindApp:
 		if _, err := os.Lstat(filepath.Join(a.miniappRoot("news"), "package.liteapp")); sc.AppID == "news" && !os.IsNotExist(err) {
-			return a.runInstalledNews(sc)
+			return a.runInstalledNews(ctx, sc)
 		}
-		return a.runScheduledApp(sc)
+		return a.runScheduledAppContext(ctx, sc)
 	}
 	return schedule.Outcome{}, errors.New("this schedule has no runnable kind")
 }
 
 // runScheduledPrompt starts a task for the prompt of the schedule and reports
 // the outcome of that task.
-func (a *App) runScheduledPrompt(sc schedule.Schedule) (schedule.Outcome, error) {
+func (a *App) runScheduledPrompt(ctx context.Context, sc schedule.Schedule) (schedule.Outcome, error) {
 	projects, err := a.projects()
 	if err != nil {
 		return schedule.Outcome{}, err
@@ -254,7 +255,12 @@ func (a *App) runScheduledPrompt(sc schedule.Schedule) (schedule.Outcome, error)
 		if time.Now().After(deadline) {
 			return schedule.Outcome{TaskID: task.ID, Flow: []schedule.FlowStep{{Label: "Task submitted", Status: "done"}}}, errors.New("the scheduled task did not finish in time")
 		}
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			_, _ = a.action(task.ID, "cancel")
+			return schedule.Outcome{TaskID: task.ID}, ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 }
 

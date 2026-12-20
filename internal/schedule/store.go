@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,7 +24,7 @@ func OpenStore(path string) (*Store, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", path+"?_txlock=immediate&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return nil, err
 	}
@@ -47,6 +48,7 @@ func OpenStore(path string) (*Store, error) {
    result TEXT,
    task TEXT
  );
+ CREATE TABLE IF NOT EXISTS run_owners(run TEXT PRIMARY KEY,pid INTEGER NOT NULL);
  CREATE INDEX IF NOT EXISTS by_schedule ON runs(schedule,started);`); err != nil {
 		db.Close()
 		return nil, err
@@ -100,8 +102,11 @@ func (s *Store) List() ([]Schedule, error) {
 
 // Get returns one stored schedule.
 func (s *Store) Get(id string) (Schedule, error) {
+	return loadSchedule(s.db, id)
+}
+func loadSchedule(db interface{ QueryRow(string, ...any) *sql.Row }, id string) (Schedule, error) {
 	var info string
-	err := s.db.QueryRow("SELECT info FROM schedules WHERE id=?", id).Scan(&info)
+	err := db.QueryRow("SELECT info FROM schedules WHERE id=?", id).Scan(&info)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Schedule{}, ErrNotFound
@@ -117,24 +122,20 @@ func (s *Store) Get(id string) (Schedule, error) {
 
 // Due returns the enabled schedules whose next run is at or before the moment.
 func (s *Store) Due(now time.Time) ([]Schedule, error) {
-	rows, err := s.db.Query("SELECT info FROM schedules WHERE enabled=1 AND next_run IS NOT NULL AND next_run<=? ORDER BY next_run ASC", now.UTC().Format(time.RFC3339Nano))
+	// RFC3339Nano omits trailing zeroes, so text ordering is unsafe
+	// within a second. Compare parsed instants, including legacy rows.
+	all, err := s.List()
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	list := []Schedule{}
-	for rows.Next() {
-		var info string
-		if err = rows.Scan(&info); err != nil {
-			return nil, err
+	due := []Schedule{}
+	for _, sc := range all {
+		if sc.Enabled && sc.NextRun != nil && !sc.NextRun.After(now) {
+			due = append(due, sc)
 		}
-		var sc Schedule
-		if err = json.Unmarshal([]byte(info), &sc); err != nil {
-			return nil, err
-		}
-		list = append(list, sc)
 	}
-	return list, rows.Err()
+	sort.SliceStable(due, func(i, j int) bool { return due[i].NextRun.Before(*due[j].NextRun) })
+	return due, nil
 }
 
 // Create stores a new schedule definition and returns it.
@@ -158,14 +159,41 @@ func (s *Store) Create(sc Schedule) (Schedule, error) {
 }
 
 // Update replaces a stored schedule definition.
-func (s *Store) Update(sc Schedule) error {
+func (s *Store) Update(sc Schedule) error { return storeSchedule(s.db, sc) }
+func storeSchedule(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, sc Schedule) error {
 	info, err := json.Marshal(sc)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec("UPDATE schedules SET info=?, next_run=?, last_run=?, enabled=? WHERE id=?",
+	_, err = db.Exec("UPDATE schedules SET info=?, next_run=?, last_run=?, enabled=? WHERE id=?",
 		string(info), encodeTime(sc.NextRun), encodeTime(sc.LastRun), boolToInt(sc.Enabled), sc.ID)
 	return err
+}
+
+// Toggle serializes edits with claims and completions so a stale UI
+// snapshot cannot erase a result or restore an old next run.
+func (s *Store) Toggle(id string, now time.Time) (Schedule, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Schedule{}, err
+	}
+	defer tx.Rollback()
+	sc, err := loadSchedule(tx, id)
+	if err != nil {
+		return sc, err
+	}
+	sc.Enabled = !sc.Enabled
+	sc.NextRun = nil
+	if sc.Enabled {
+		next := FirstRun(New{Cadence: sc.Cadence, Time: sc.Time, Weekday: sc.Weekday}, now)
+		sc.NextRun = &next
+	}
+	if err = storeSchedule(tx, sc); err != nil {
+		return sc, err
+	}
+	return sc, tx.Commit()
 }
 
 // Delete removes a schedule and the run history that belongs to it.
@@ -175,6 +203,9 @@ func (s *Store) Delete(id string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM run_owners WHERE run IN (SELECT id FROM runs WHERE schedule=?)", id); err != nil {
+		return err
+	}
 	if _, err = tx.Exec("DELETE FROM runs WHERE schedule=?", id); err != nil {
 		return err
 	}
@@ -203,7 +234,7 @@ func (s *Store) FinishRun(r Run) error {
 
 // Runs returns the run history of one schedule, newest first.
 func (s *Store) Runs(id string) ([]Run, error) {
-	rows, err := s.db.Query("SELECT id,schedule,started,finished,status,error,result,task FROM runs WHERE schedule=? ORDER BY started DESC", id)
+	rows, err := s.db.Query("SELECT id,schedule,started,finished,status,error,result,task FROM runs WHERE schedule=? ORDER BY rowid DESC", id)
 	if err != nil {
 		return nil, err
 	}
@@ -222,14 +253,111 @@ func (s *Store) Runs(id string) ([]Run, error) {
 		}
 		list = append(list, r)
 	}
+	sort.SliceStable(list, func(i, j int) bool { return list[i].Started.After(list[j].Started) })
 	return list, rows.Err()
 }
 
 // InterruptRunningRuns marks the runs that a closed host left behind.
 func (s *Store) InterruptRunningRuns() error {
-	finished := time.Now().UTC().Format(time.RFC3339Nano)
-	_, err := s.db.Exec("UPDATE runs SET status=?, error=?, finished=? WHERE status=?", RunInterrupted, "the host closed before this run finished", finished, RunRunning)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.Query("SELECT runs.id,coalesce(pid,0) FROM runs LEFT JOIN run_owners ON runs.id=run_owners.run WHERE status=?", RunRunning)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var stale []string
+	for rows.Next() {
+		var id string
+		var pid int
+		if err = rows.Scan(&id, &pid); err != nil {
+			return err
+		}
+		if pid == 0 || !ProcessAlive(pid) {
+			stale = append(stale, id)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, id := range stale {
+		if _, err = tx.Exec("UPDATE runs SET status=?,error=?,finished=? WHERE id=?", RunInterrupted, "the host closed before this run finished", encodeTime(&now), id); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("DELETE FROM run_owners WHERE run=?", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Transactions begin IMMEDIATE. Read the current definition only after
+// acquiring the writer lock, even if two hosts saw the same due row.
+func (s *Store) claim(run Run, manual bool) (Schedule, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return Schedule{}, err
+	}
+	defer tx.Rollback()
+	sc, err := loadSchedule(tx, run.ScheduleID)
+	if err != nil {
+		return sc, err
+	}
+	if !manual && (!sc.Enabled || sc.NextRun == nil || sc.NextRun.After(run.Started)) {
+		return sc, ErrRunning
+	}
+	var busy bool
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM runs WHERE schedule=? AND status=?)", sc.ID, RunRunning).Scan(&busy); err != nil {
+		return sc, err
+	}
+	if busy {
+		return sc, ErrRunning
+	}
+	next := NextAfter(sc, run.Started)
+	sc.NextRun = nil
+	if sc.Enabled && !next.IsZero() {
+		sc.NextRun = &next
+	}
+	if err = storeSchedule(tx, sc); err != nil {
+		return sc, err
+	}
+	if _, err = tx.Exec("INSERT INTO runs(id,schedule,started,status,error,result,task) VALUES(?,?,?,?,'','','')", run.ID, sc.ID, encodeTime(&run.Started), RunRunning); err != nil {
+		return sc, err
+	}
+	if _, err = tx.Exec("INSERT INTO run_owners(run,pid) VALUES(?,?)", run.ID, os.Getpid()); err != nil {
+		return sc, err
+	}
+	return sc, tx.Commit()
+}
+
+func (s *Store) complete(run Run, flow []FlowStep) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	sc, err := loadSchedule(tx, run.ScheduleID)
+	if err != nil {
+		return err
+	}
+	sc.LastRun = &run.Started
+	sc.LastError = run.Error
+	sc.Result = run.Result
+	sc.Flow = flow
+	if err = storeSchedule(tx, sc); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE runs SET finished=?,status=?,error=?,result=?,task=? WHERE id=?", encodeTime(run.Finished), run.Status, run.Error, run.Result, run.TaskID, run.ID); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("DELETE FROM run_owners WHERE run=?", run.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func boolToInt(v bool) int {

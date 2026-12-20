@@ -43,6 +43,20 @@ func validPackagePath(name string) bool {
 	st, e := os.Lstat(name)
 	return e == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= 96<<20
 }
+
+// Desktop launches stay in the workspace that authenticated the request.
+// Older hosts without a manager callback may still use the companion.
+func (a *App) openInstalledApp(id string) error {
+	if a.OpenManager == nil {
+		return openApps(id)
+	}
+	target, err := managerTarget(id, "")
+	if err != nil {
+		return err
+	}
+	return a.openManager(target)
+}
+
 func openApps(id string) error {
 	exe := appsLauncher()
 	if exe == "" {

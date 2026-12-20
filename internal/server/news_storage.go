@@ -34,6 +34,16 @@ func mergeStoredValue(db *sql.DB, appID, key string, next json.RawMessage) (json
 	if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS miniapp_storage(app_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app_id,key))`); err != nil {
 		return nil, err
 	}
+	if key == "newsroom:v2:draft-index" {
+		var ids []string
+		if err = json.Unmarshal(next, &ids); err != nil || ids == nil {
+			return nil, errors.New("invalid draft index")
+		}
+		if err = mergeDraftIndex(tx, appID, key, ids); err != nil {
+			return nil, err
+		}
+		return next, tx.Commit()
+	}
 	var raw string
 	var stored any
 	err = tx.QueryRow("SELECT value FROM miniapp_storage WHERE app_id=? AND key=?", appID, key).Scan(&raw)
@@ -181,4 +191,56 @@ func storedValue(db *sql.DB, appID, key string) (json.RawMessage, bool, error) {
 // validAutomationStorageKey accepts the keys of the scoped storage of an app.
 func validAutomationStorageKey(key string) bool {
 	return validStorageKey(key) && !strings.ContainsAny(key, "\x00")
+}
+func (s hostStorage) CreateDraft(appID, base, id string, record json.RawMessage) (bool, error) {
+	key := base + ":draft:" + id
+	if appID != "news" || base != "newsroom:v2" || id == "" || !validAutomationStorageKey(key) || !json.Valid(record) || len(record) > maxCapabilityBody {
+		return false, errors.New("invalid scheduled draft")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	// The first write reserves the SQLite writer before reading the index.
+	result, err := tx.Exec("INSERT INTO miniapp_storage(app_id,key,value) VALUES(?,?,?) ON CONFLICT(app_id,key) DO NOTHING", appID, key, string(record))
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	if err = mergeDraftIndex(tx, appID, base+":draft-index", []string{id}); err != nil {
+		return false, err
+	}
+	return n == 1, tx.Commit()
+}
+
+func mergeDraftIndex(tx *sql.Tx, appID, key string, ids []string) error {
+	if _, err := tx.Exec("INSERT INTO miniapp_storage(app_id,key,value) VALUES(?,?,'[]') ON CONFLICT(app_id,key) DO NOTHING", appID, key); err != nil {
+		return err
+	}
+	var raw string
+	if err := tx.QueryRow("SELECT value FROM miniapp_storage WHERE app_id=? AND key=?", appID, key).Scan(&raw); err != nil {
+		return err
+	}
+	var previous []string
+	if err := json.Unmarshal([]byte(raw), &previous); err != nil || previous == nil {
+		return errors.New("invalid stored draft index")
+	}
+	seen := map[string]bool{}
+	merged := []string{}
+	for _, id := range append(ids, previous...) {
+		if !seen[id] {
+			seen[id] = true
+			merged = append(merged, id)
+		}
+	}
+	data, err := json.Marshal(merged)
+	if err != nil || len(data) > maxCapabilityBody {
+		return errors.New("invalid merged draft index")
+	}
+	_, err = tx.Exec("UPDATE miniapp_storage SET value=? WHERE app_id=? AND key=?", string(data), appID, key)
+	return err
 }

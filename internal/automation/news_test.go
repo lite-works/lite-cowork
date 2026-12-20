@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 )
 
 type fakeFetcher struct {
+	mu    sync.Mutex
 	pages map[string]string
 	seen  []string
 }
 
 func (f *fakeFetcher) Fetch(ctx context.Context, url string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.seen = append(f.seen, url)
 	body, ok := f.pages[url]
 	if !ok {
@@ -167,6 +171,10 @@ func TestDailyNewsCollectsSelectsDraftsAndKeepsReview(t *testing.T) {
 	if len(index) != 1 || index[0] != stored.ID {
 		t.Fatalf("the draft index is %v", index)
 	}
+	if _, err = RunDailyNews(context.Background(), desc, action, Deps{Fetcher: fetcher, Generator: generator, Storage: storage}, Config{Region: "Calgary", Count: 5, Language: "zh-CN"}); err != nil || len(generator.prompts) != 1 {
+		t.Fatalf("repeated draft generation: %v", err)
+	}
+
 }
 
 func TestDailyNewsCountsStoriesAndRejectsUnknownRegion(t *testing.T) {
@@ -218,5 +226,55 @@ func TestHashMatchesTheAppIdentifier(t *testing.T) {
 	}
 	if hashID("a") == hashID("b") {
 		t.Fatal("two different keys share one identifier")
+	}
+}
+func (s *fakeStorage) CreateDraft(appID, base, id string, record json.RawMessage) (bool, error) {
+	key := base + ":draft:" + id
+	if _, found, _ := s.Get(appID, key); found {
+		return false, nil
+	}
+	s.Set(appID, key, record)
+	var ids []string
+	raw, _, _ := s.Get(appID, base+":draft-index")
+	json.Unmarshal(raw, &ids)
+	raw, _ = json.Marshal(append(ids, id))
+	return true, s.Set(appID, base+":draft-index", raw)
+}
+
+type failSecondDraft struct{ calls int }
+
+func (g *failSecondDraft) Generate(context.Context, string) (string, error) {
+	g.calls++
+	if g.calls == 2 {
+		return "", fmt.Errorf("offline")
+	}
+	return "Headline\n\nBody", nil
+}
+func TestDailyNewsPartialFailureKeepsFirstDraft(t *testing.T) {
+	desc := testDescriptor()
+	action, _ := desc.Action("daily-news")
+	const root = "https://calgary.example/news/canada/calgary/"
+	f := &fakeFetcher{pages: map[string]string{
+		"https://calgary.example/index": `<a href="https://calgary.example/news/canada/calgary/one-1.1">One</a><a href="https://calgary.example/news/canada/calgary/two-2.2">Two</a>`,
+		root + "one-1.1":                articlePage("One", strings.Repeat("This is a source. ", 15)),
+		root + "two-2.2":                articlePage("Two", strings.Repeat("Another source. ", 15)),
+	}}
+	s := newStorage()
+	gen := &failSecondDraft{}
+	deps := Deps{Fetcher: f, Generator: gen, Storage: s}
+	cfg := Config{Region: "calgary", Count: 2, Language: "en"}
+	_, err := RunDailyNews(context.Background(), desc, action, deps, cfg)
+	if err == nil || gen.calls != 2 {
+		t.Fatal(err, gen.calls)
+	}
+	var ids []string
+	if err = json.Unmarshal(s.values["news/newsroom:v2:draft-index"], &ids); err != nil || len(ids) != 1 {
+		t.Fatal(err, ids)
+	}
+	if _, err = RunDailyNews(context.Background(), desc, action, deps, cfg); err != nil || gen.calls != 3 {
+		t.Fatal(err, gen.calls)
+	}
+	if err = json.Unmarshal(s.values["news/newsroom:v2:draft-index"], &ids); err != nil || len(ids) != 2 {
+		t.Fatal(err, ids)
 	}
 }

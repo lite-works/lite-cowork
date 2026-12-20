@@ -151,7 +151,29 @@ func RunDailyNews(ctx context.Context, desc *Descriptor, action Action, deps Dep
 		return Outcome{Flow: flow}, err
 	}
 
-	selected := selectStories(collected, region, config.Count)
+	candidates := selectStories(collected, region, len(collected))
+	selected := []Article{}
+	seen := map[string]bool{}
+	for _, story := range candidates {
+		if seen[story.ID] {
+			continue
+		}
+		seen[story.ID] = true
+		_, found, err := deps.Storage.Get(desc.AppID, action.StorageKey+":draft:"+story.ID)
+		if err != nil {
+			return Outcome{Flow: flow}, err
+		}
+		if found {
+			continue
+		}
+		selected = append(selected, story)
+		if len(selected) >= Limits(config.Count) {
+			break
+		}
+	}
+	if len(candidates) > 0 && len(selected) == 0 {
+		return Outcome{Flow: append(flow, FlowStep{Label: "No new stories", Status: "done"}), Result: "All matching stories already have drafts."}, nil
+	}
 	if len(selected) == 0 {
 		flow = append(flow, FlowStep{Label: "No story selected", Status: "error"})
 		return Outcome{Flow: flow}, fail("no story matched the requested region")
@@ -159,6 +181,7 @@ func RunDailyNews(ctx context.Context, desc *Descriptor, action Action, deps Dep
 	flow = append(flow, FlowStep{Label: fmt.Sprintf("%d stories selected", len(selected)), Status: "done"})
 
 	drafts := []string{}
+	concurrent := 0
 	for _, article := range selected {
 		prompt := fill(action.Prompt, map[string]string{
 			"language":  languageName(config.Language),
@@ -171,23 +194,32 @@ func RunDailyNews(ctx context.Context, desc *Descriptor, action Action, deps Dep
 		answer, err := deps.Generator.Generate(ctx, prompt)
 		if err != nil {
 			flow = append(flow, FlowStep{Label: "Draft failed", Status: "error"})
-			return Outcome{Flow: flow}, fail("the draft could not be written: %v", err)
+			return Outcome{Flow: flow}, fail("the draft could not be written (%d already saved): %v", len(drafts), err)
 		}
 		draft, ok := buildDraft(article, answer, config.Language)
 		if !ok {
 			continue
 		}
-		if err = writeDraft(deps.Storage, desc.AppID, action.StorageKey, draft); err != nil {
+		encoded, err := json.Marshal(map[string]any{"draft": draft, "approval": nil})
+		if err != nil {
+			return Outcome{Flow: flow}, err
+		}
+		created, err := deps.Storage.CreateDraft(desc.AppID, action.StorageKey, draft.ArticleID, encoded)
+		if err == nil && !created {
+			concurrent++
+			continue
+		}
+		if err != nil {
 			return Outcome{Flow: flow}, err
 		}
 		drafts = append(drafts, draft.ArticleID)
 	}
+	if concurrent == len(selected) {
+		return Outcome{Flow: append(flow, FlowStep{Label: "Drafts already saved", Status: "done"}), Result: "Another session saved these drafts."}, nil
+	}
 	if len(drafts) == 0 {
 		flow = append(flow, FlowStep{Label: "No draft written", Status: "error"})
 		return Outcome{Flow: flow}, fail("the provider returned no usable draft")
-	}
-	if err = writeIndex(deps.Storage, desc.AppID, action.StorageKey, drafts); err != nil {
-		return Outcome{Flow: flow}, err
 	}
 	flow = append(flow, FlowStep{Label: fmt.Sprintf("%d drafts written", len(drafts)), Status: "done"})
 	flow = append(flow, FlowStep{Label: "Waiting for manual review", Status: "done"})
@@ -481,41 +513,4 @@ func writeCache(storage Storage, appID, base string, cache cachePayload) error {
 		return err
 	}
 	return storage.Set(appID, base+":cache", encoded)
-}
-
-// writeDraft stores one manuscript without an approval.
-func writeDraft(storage Storage, appID, base string, draft Draft) error {
-	record := map[string]any{"draft": draft, "approval": nil}
-	encoded, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	return storage.Set(appID, base+":draft:"+draft.ArticleID, encoded)
-}
-
-// writeIndex stores the list of manuscripts of the app.
-func writeIndex(storage Storage, appID, base string, drafts []string) error {
-	existing := []string{}
-	raw, ok, err := storage.Get(appID, base+":draft-index")
-	if err != nil {
-		return err
-	}
-	if ok {
-		_ = json.Unmarshal(raw, &existing)
-	}
-	seen := map[string]bool{}
-	for _, id := range existing {
-		seen[id] = true
-	}
-	for _, id := range drafts {
-		if !seen[id] {
-			existing = append(existing, id)
-			seen[id] = true
-		}
-	}
-	encoded, err := json.Marshal(existing)
-	if err != nil {
-		return err
-	}
-	return storage.Set(appID, base+":draft-index", encoded)
 }

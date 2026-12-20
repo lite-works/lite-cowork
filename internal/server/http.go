@@ -209,7 +209,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if !local || decode(&pkg) != nil || !validPackagePath(pkg.Path) {
 			return errors.New("invalid LiteApp package")
 		}
-		if err := openApps("file:" + pkg.Path); err != nil {
+		if err := a.openManager("file:" + pkg.Path); err != nil {
 			return err
 		}
 		ok()
@@ -238,7 +238,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if launch.AppID != "" && !appKey.MatchString(launch.AppID) {
 			return errors.New("invalid app ID")
 		}
-		if err := openApps(launch.AppID); err != nil {
+		if err := a.openInstalledApp(launch.AppID); err != nil {
 			return err
 		}
 		ok()
@@ -315,7 +315,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if strings.TrimSpace(cfg.Model) != "" {
 			model = cfg.Model
 		}
-		respond(w, object{"local": local, "appsAvailable": local && appsLauncher() != "", "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
+		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
 	case "POST /api/tasks":
 		t, attachment, err := taskRequest(w, r)
 		if err != nil {

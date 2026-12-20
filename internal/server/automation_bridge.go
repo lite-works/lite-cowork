@@ -152,6 +152,10 @@ func (a *App) companionEndpoint(appID string) (companionEndpoint, string, error)
 // trusted launcher when it does not run yet, and calls the bridge with the
 // app id, the action and the config of the schedule.
 func (a *App) runScheduledApp(sc schedule.Schedule) (schedule.Outcome, error) {
+	return a.runScheduledAppContext(context.Background(), sc)
+}
+
+func (a *App) runScheduledAppContext(ctx context.Context, sc schedule.Schedule) (schedule.Outcome, error) {
 	if !appKey.MatchString(sc.AppID) {
 		return schedule.Outcome{}, errors.New("this schedule names an app that is not installed")
 	}
@@ -163,19 +167,19 @@ func (a *App) runScheduledApp(sc schedule.Schedule) (schedule.Outcome, error) {
 	if err != nil {
 		return schedule.Outcome{}, err
 	}
-	return a.callAutomationBridge(host, bearer, sc)
+	return a.callAutomationBridge(ctx, host, bearer, sc)
 }
 
 // callAutomationBridge asks the companion to run one action and maps its
 // answer to the outcome of the schedule.
-func (a *App) callAutomationBridge(host, bearer string, sc schedule.Schedule) (schedule.Outcome, error) {
+func (a *App) callAutomationBridge(parent context.Context, host, bearer string, sc schedule.Schedule) (schedule.Outcome, error) {
 	payload := map[string]any{"action": sc.Action, "config": sc.Config}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return schedule.Outcome{}, err
 	}
 	target := "http://" + host + "/api/automation/actions/" + url.PathEscape(sc.AppID)
-	ctx, cancel := context.WithTimeout(context.Background(), companionActionTimeout)
+	ctx, cancel := context.WithTimeout(parent, companionActionTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {

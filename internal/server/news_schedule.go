@@ -17,7 +17,7 @@ import (
 
 const automationDescriptorFile = "dist/automation.json"
 
-func (a *App) runInstalledNews(sc schedule.Schedule) (schedule.Outcome, error) {
+func (a *App) runInstalledNews(parent context.Context, sc schedule.Schedule) (schedule.Outcome, error) {
 	var out schedule.Outcome
 	desc, manifest, err := a.automationDescriptor("news")
 	if err != nil {
@@ -30,7 +30,7 @@ func (a *App) runInstalledNews(sc schedule.Schedule) (schedule.Outcome, error) {
 	if err := checkAutomationPermissions(manifest, action); err != nil {
 		return out, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Minute)
 	defer cancel()
 	result, err := automation.Run(ctx, desc, action, automation.Deps{
 		Fetcher: hostFetcher{desc.AllowedHosts}, Generator: hostGenerator{a}, Storage: hostStorage{a.db},

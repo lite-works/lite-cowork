@@ -157,7 +157,7 @@ func TestRunnerCatchesUpMissedRunOnce(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	release := make(chan struct{})
-	runner := NewRunner(store, func(Schedule) (Outcome, error) {
+	runner := NewRunner(store, func(context.Context, Schedule) (Outcome, error) {
 		mu.Lock()
 		calls++
 		mu.Unlock()
@@ -225,7 +225,7 @@ func TestRunnerRefusesOverlappingRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
-	runner := NewRunner(store, func(Schedule) (Outcome, error) {
+	runner := NewRunner(store, func(context.Context, Schedule) (Outcome, error) {
 		<-release
 		return Outcome{}, nil
 	})
@@ -255,7 +255,7 @@ func TestRunnerTriggerRecordsRunHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runner := NewRunner(store, func(Schedule) (Outcome, error) { return Outcome{Result: "ok"}, nil })
+	runner := NewRunner(store, func(context.Context, Schedule) (Outcome, error) { return Outcome{Result: "ok"}, nil })
 	if _, err = runner.Trigger(sc.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -280,4 +280,63 @@ func TestRunnerTriggerRecordsRunHistory(t *testing.T) {
 
 func TestMain(m *testing.M) {
 	os.Exit(m.Run())
+}
+
+func TestSchedulerConcurrentOwnersAndShutdown(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "shared.sqlite")
+	first, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, err := OpenStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	now := time.Now().Truncate(time.Second)
+	sc, err := first.Create(Schedule{Enabled: true, Time: "08:00", Cadence: CadenceDaily, NextRun: &now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, delta := range []time.Duration{-1, 0, 1, 500 * time.Millisecond} {
+		due, err := second.Due(now.Add(delta))
+		if err != nil || (len(due) == 1) != (delta >= 0) {
+			t.Fatalf("delta %s due=%v err=%v", delta, due, err)
+		}
+	}
+	started := make(chan struct{}, 2)
+	dispatch := func(ctx context.Context, _ Schedule) (Outcome, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return Outcome{}, ctx.Err()
+	}
+	r1, r2 := NewRunner(first, dispatch), NewRunner(second, dispatch)
+	for _, r := range []*Runner{r1, r2} {
+		if err = r.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		defer r.Stop()
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("no run")
+	}
+	if _, err = r2.Trigger(sc.ID); err != ErrRunning {
+		t.Fatalf("second owner claimed active task: %v", err)
+	}
+	runs, err := second.Runs(sc.ID)
+	if err != nil || len(runs) != 1 || runs[0].Status != RunRunning {
+		t.Fatalf("startup damaged run: %v %v", runs, err)
+	}
+	r1.Stop()
+	r2.tick()
+	runs, err = second.Runs(sc.ID)
+	if err != nil || len(runs) != 1 || runs[0].Status != RunInterrupted {
+		t.Fatalf("shutdown failed: %v %v", runs, err)
+	}
+	if _, err = r1.Trigger(sc.ID); err != context.Canceled {
+		t.Fatalf("trigger after stop: %v", err)
+	}
 }
