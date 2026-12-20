@@ -1,5 +1,5 @@
-.report-files{display:flex;gap:6px;overflow:auto;margin-block:5px}
-.composer-attachment-chip{display:flex;align-items:center;border:1px solid #8886;border-radius:9px}
+.composer-reports{display:flex;flex-wrap:wrap;gap:6px;overflow:auto;max-height:112px;margin-block:6px}
+.composer-attachment-chip{display:flex;max-width:100%;min-width:0;align-items:center;border:1px solid #8886;border-radius:9px}
 .composer-attachment-chip button,.report-preview button{cursor:pointer;background:transparent;border:0;color:inherit;padding:6px 9px;max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .report-preview{width:min(920px,94vw);padding:20px;border:1px solid #8886;border-radius:16px;color:CanvasText;background:Canvas;max-height:90vh;overflow:auto}
 .report-preview::backdrop{background:#10192377}
@@ -15,3 +15,11 @@
 
 .report-all{white-space:nowrap;cursor:pointer;color:inherit;border:1px solid #8886;border-radius:8px;background:transparent}
 .report-preview.combined input[type=checkbox]{min-width:auto;accent-color:#217759}
+
+.report-action,.report-all{font:inherit;font-size:12px;padding:6px 9px;border:1px solid var(--line,#ddd);border-radius:9px;background:var(--bg,white);color:inherit;cursor:pointer}
+.report-action{margin:4px 0}
+.report-action:hover,.report-all:hover,.composer-attachment-chip:hover{background:var(--hover,#8882)}
+.report-reply{max-height:20vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;padding:8px;background:#8080800d;border-radius:8px}
+.report-reply summary{cursor:pointer;font-weight:600}
+.report-preview header button:last-child:not(:disabled){background:#1c5544;color:white}
+.report-preview header:first-child button{background:transparent!important;color:inherit!important}

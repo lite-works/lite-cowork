@@ -278,9 +278,9 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
         <button aria-label={t("Minimize","最小化")} onClick={() => setOpen(false)}><Minus size={18}/></button>
       </header>
       <div className="lite-agent-log" ref={output} role="log">
-        {filesEnabled && (!history.length || (app.id==="news" && history.at(-1)?.role==="tool" && !busy)) && <div className="lite-start">
+        {filesEnabled && !reports.length && (!history.length || (app.id==="news" && history.at(-1)?.role==="tool" && !busy)) && <div className="lite-start">
           <strong>{cellar?t("Work with store reports","分析门店报表"):t("Work with your sources","处理新闻素材")}</strong>
-          <p>{cellar?t("Drop spreadsheets or text PDFs here. Review the matched columns and confirm the import. Up to 20 files, 160 MB total.","拖入表格或文字版 PDF，核对自动匹配的列后确认导入。最多 20 个文件，共 160 MB。"):t("Drop documents here or select a story in the editor.","拖入文件或在编辑器中选择素材。")}</p>
+          <p>{cellar?t("Drop spreadsheets or text PDFs here. Review the matched columns and confirm the import. Drop up to 20 files together (16 MiB total).","拖入表格或文字版 PDF，核对自动匹配的列后确认导入。一次可拖入 20 个文件，合计 16 MiB。"):t("Drop documents here or select a story in the editor.","拖入文件或在编辑器中选择素材。")}</p>
           {(cellar?[t("Explain the largest proposed order","解释建议订货量最大的商品"),t("Show blocked items","显示暂时无法订货的商品")]:
             [chineseDraft,englishDraft,t("Check dates and figures","核对日期和数字")]).map(q=>
               <button key={q} onClick={()=>{setPrompt(q);input.current?.focus()}}>{q}</button>)}
@@ -304,8 +304,11 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
         <button disabled={busy||reading} onClick={()=>picker.current?.click()}><Paperclip size={15}/>{reading?t("Reading files…","正在读取…"):cellar?t("Add reports","添加报表"):t("Add sources","添加素材")}</button>
       </div>}
       {issue && <small role="alert">{issue}</small>}
-      {filesEnabled && reports.length>0 && <button disabled={busy} onClick={()=>void attach(reports)}>{t("Review import in app","在应用中核对导入")}</button>}
-      <Composer compact appPlaceholder={t("What should I do in ","想让我在")+name+t("?","中做什么？")}
+      {filesEnabled && reports.length>0 && <button className="report-action" disabled={busy || reading} onClick={()=>void attach(reports)}>{t("Review import in app","在应用中核对导入")}</button>}
+      <Composer compact onReportAnswer={(question,answer)=>{
+        setHistory(h=>[...h.slice(-24),{role:"user",text:question},{role:"assistant",text:answer}]);
+        setPrompt("");
+      }} appPlaceholder={t("What should I do in ","想让我在")+name+t("?","中做什么？")}
         documentName={name} c={copy[lang]} input={input} prompt={prompt} setPrompt={setPrompt}
         busy={busy} onSubmit={submit} onStop={busy ? async () => run.current?.abort() : undefined}
         workspace="" workspaces={[]} state={{skills:[],workspaces:[]}} files={[]} skill="" suggestions={null}

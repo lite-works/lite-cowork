@@ -12,19 +12,29 @@ export function selectionError(files:File[], zh:boolean){
   return "";
 }
 type Sheet={name:string;rows:string[][]};
-type Props={files:File[];zh:boolean;prompt:string;busy:boolean;remove:(f:File)=>void;open?:File|"all";select:(f?:File|"all")=>void};
-export function ReportFiles({files,zh,prompt,busy,remove,open,select}:Props){
-  return <div className="report-files">
+type Answered=(question:string,answer:string)=>void;
+type Props={answered?:Answered;files:File[];zh:boolean;prompt:string;busy:boolean;remove:(f:File)=>void;open?:File|"all";select:(f?:File|"all")=>void};
+export function ReportFiles({files,zh,prompt,busy,remove,open,select,answered}:Props){
+  const [last,setLast]=useState<{question:string;answer:string;files:File[]}>();
+  const save:Answered=(question,answer)=>{
+    if(answered) answered(question,answer);
+    else setLast({question,answer,files});
+  };
+  return <>
+    {last && last.files===files && <details open className="report-reply">
+      <summary>{last.question}</summary><div>{last.answer}</div>
+    </details>}
+    <div className="composer-reports">
     {files.map(f=><div className="composer-attachment-chip" key={f.name}>
       <button type="button" title={f.name} onClick={()=>select(f)}>{f.name}</button>
       <button type="button" disabled={busy} aria-label={zh?"移除附件":"Remove attachment"} onClick={()=>remove(f)}>×</button>
     </div>)}
     {files.length>1 && <button type="button" className="report-all" onClick={()=>select("all")}>{zh?"一起分析":"Ask across files"} ({files.length})</button>}
-    {open==="all" && createPortal(<Combined files={files} zh={zh} initial={prompt} close={()=>select()}/>,document.body)}
-    {open && open!=="all" && files.includes(open) && createPortal(<Preview key={open.name} file={open} zh={zh} initial={prompt} close={()=>select()}/>,document.body)}
-  </div>
+    {open==="all" && createPortal(<Combined files={files} zh={zh} initial={prompt} save={save} close={()=>select()}/>,document.body)}
+    {open && open!=="all" && files.includes(open) && createPortal(<Preview key={open.name} file={open} zh={zh} initial={prompt} save={save} close={()=>select()}/>,document.body)}
+  </div></>
 }
-function Preview({file,initial,zh,close}:{file:File;initial:string;zh:boolean;close:()=>void}){
+function Preview({file,initial,zh,close,save}:{save:Answered;file:File;initial:string;zh:boolean;close:()=>void}){
   const dialog=useRef<HTMLDialogElement>(null);
   const request=useRef<AbortController>();
   const [sheets,setSheets]=useState<Sheet[]>();
@@ -48,7 +58,10 @@ function Preview({file,initial,zh,close}:{file:File;initial:string;zh:boolean;cl
     if(new Blob([context]).size>262144) return setAnswer(zh?"请先筛选行，内容超过 256 KiB":"Filter rows first. Content exceeds 256 KiB.");
     const controller=request.current=new AbortController();
     setWaiting(true);setAnswer("");
-    try {setAnswer((await api.askReport(question,context,controller.signal)).answer)}
+    try {
+      const result=await api.askReport(question,context,controller.signal);
+      if(!controller.signal.aborted){setAnswer(result.answer);save(question,result.answer)}
+    }
     catch(e){setAnswer(String(e))}
     finally {setWaiting(false)}
   }
@@ -113,7 +126,7 @@ function readFile(file:File,done:(tables:Sheet[])=>void){
 
 }
 
-function Combined({files,zh,initial,close}:{files:File[];zh:boolean;initial:string;close:()=>void}){
+function Combined({files,zh,initial,close,save}:{save:Answered;files:File[];zh:boolean;initial:string;close:()=>void}){
   const dialog=useRef<HTMLDialogElement>(null);
   const request=useRef<AbortController>();
   const [parts,setParts]=useState<{file:string;body?:string;error?:string}[]>([]);
@@ -146,7 +159,10 @@ function Combined({files,zh,initial,close}:{files:File[];zh:boolean;initial:stri
     if(!ready || waiting) return;
     const controller=request.current=new AbortController();
     setWaiting(true);setAnswer("");
-    try {setAnswer((await api.askReport(question,context,controller.signal)).answer)}
+    try {
+      const result=await api.askReport(question,context,controller.signal);
+      if(!controller.signal.aborted){setAnswer(result.answer);save(question,result.answer)}
+    }
     catch(e){setAnswer(String(e))}
     finally {setWaiting(false)}
   }

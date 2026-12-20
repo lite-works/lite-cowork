@@ -2289,7 +2289,7 @@ function Composer({
           </button>
         )}
       </div>
-      {!!attachment?.length && prompt.trim() && <button type="button" disabled={busy || !workspace} onClick={onSubmit}>
+      {!!attachment?.length && prompt.trim() && state.docker && <button className="report-action" type="button" disabled={busy || !workspace} onClick={onSubmit}>
         {zh?"用全部附件运行工作区任务（需 Docker）":"Run workspace task with all files (requires Docker)"}
       </button>}
       {!!attachment?.length && <ReportFiles open={preview} select={setPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
