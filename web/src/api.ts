@@ -1,3 +1,4 @@
+import type {ReportEdit} from "./reportEdits";
 import type { AppState, Task, Workspace, Skill } from "./types";
 
 export class ApiError extends Error {
@@ -47,6 +48,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return response.json() as Promise<T>;
 }
 export const api = {
+  planReportEdits: (prompt:string, context:string, signal:AbortSignal) =>
+    request<{edits:ReportEdit[]}>("/api/reports/edit", {method:"POST", body:JSON.stringify({prompt,context}),signal}),
+  askReport: (prompt:string, context:string, signal:AbortSignal) =>
+    request<{answer:string}>("/api/reports/ask", {method:"POST", body:JSON.stringify({prompt,context}),signal}),
   installedApps: () => request<{apps: {icon?: string; id: string; name: {en: string; zh?: string}; version: string}[]}>("/api/apps/catalog"),
   openApps: (appId?: string) => request<{ ok: boolean }>("/api/apps/open", {
     method: "POST", body: appId ? JSON.stringify({ appId }) : undefined,
@@ -70,8 +75,8 @@ export const api = {
     skill?: string;
     parent?: string;
     repeatOf?: string;
-  }, attachment?: File) => {
-    if (!attachment) {
+  }, attachment?: File[]) => {
+    if (!attachment?.length) {
       return request<Task>("/api/tasks", {
         method: "POST",
         body: JSON.stringify(input),
@@ -79,7 +84,7 @@ export const api = {
     }
     const body = new FormData();
     body.append("input", JSON.stringify(input));
-    body.append("attachment", attachment, attachment.name);
+    for (const file of attachment) body.append("attachment", file, file.name);
     return request<Task>("/api/tasks", { method: "POST", body });
   },
   cancel: (id: string) =>

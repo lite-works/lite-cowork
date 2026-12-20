@@ -10,9 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path"
-
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,19 +19,6 @@ import (
 	"lile/internal/sandbox"
 	"lile/internal/workspace"
 )
-
-// Select once before sending any request. Never replay an attempted Docker
-// task since it may already have incurred charges or produced side effects.
-func runDesktopTask(t sandbox.Task, ctx context.Context) error {
-	runtime := os.Getenv("LILE_TASK_RUNTIME")
-	if runtime == "docker" || (runtime != "builtin" && sandbox.ImageReady(ctx)) {
-		return t.Run(ctx)
-	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return runBuiltinTask(t, ctx)
-}
 
 var builtinClient = &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
@@ -97,23 +82,35 @@ func runBuiltinTask(t sandbox.Task, ctx context.Context) error {
 		input["editable"] = editable
 		system += ` The files map contains only user-selected text paths, with null for new files. Only paths marked true in editable may change. Only when the user requests writing files, return a single JSON object without Markdown fences: {"liteCoworkWrites":[{"path":"exact selected path","content":"complete replacement text"}],"answer":"brief summary"}. Otherwise return plain text. Changes are staged for the host to review.`
 	}
-	var imageType string
-	if a := t.Attachment; a != nil {
-		if err := sandbox.ValidateAttachment(a.Name, a.Bytes); err != nil {
-			return err
-		}
-		imageType = http.DetectContentType(a.Bytes)
-		switch imageType {
+	if err := sandbox.ValidateAttachments(t.Attachments); err != nil {
+		return err
+	}
+	var images []sandbox.Attachment
+	var names []string
+	var texts []object
+	totalText := 0
+	for _, a := range t.Attachments {
+		switch http.DetectContentType(a.Bytes) {
 		case "image/png", "image/jpeg", "image/webp", "image/gif":
-			input["imageName"] = a.Name
+			names = append(names, a.Name)
+			images = append(images, a)
 		default:
-			imageType = ""
-			content, err := attachmentText(a)
+			content, err := attachmentText(&a)
 			if err != nil {
 				return err
 			}
-			input["attachment"] = object{"name": a.Name, "content": content}
+			totalText += len(content)
+			if totalText > sandbox.MaxAttachmentBytes {
+				return errors.New("extracted attachment text exceeds 16 MiB")
+			}
+			texts = append(texts, object{"name": a.Name, "content": content})
 		}
+	}
+	if len(texts) > 0 {
+		input["attachments"] = texts
+	}
+	if len(images) > 0 {
+		input["imageNames"] = names
 	}
 	user, err := json.Marshal(input)
 	if err != nil {
@@ -125,8 +122,8 @@ func runBuiltinTask(t sandbox.Task, ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if imageType != "" {
-		body, err = withImage(body, protocol, string(user), imageType, t.Attachment.Bytes)
+	if len(images) > 0 {
+		body, err = withImages(body, protocol, string(user), images)
 		if err != nil {
 			return err
 		}
@@ -150,10 +147,7 @@ func runBuiltinTask(t sandbox.Task, ctx context.Context) error {
 	if err != nil || len(raw) > appComposerMaxAnswerBytes {
 		return invalidCheckResponse(true)
 	}
-	observer := provider.NewBillingObserver(protocol)
-	observer.Write(raw)
-	billing := observer.Result()
-	billing.Call = 1
+	billing := directBilling(cfg, protocol, raw)
 	sandbox.EmitBilling(t.Emit, []provider.Billing{billing})
 	answer, err := providerReply(protocol, raw, true)
 	if err != nil || strings.TrimSpace(answer) == "" {
@@ -215,4 +209,15 @@ func stageBuiltinAnswer(stage string, files map[string]*string, answer string) (
 		}
 	}
 	return result.Answer, nil
+}
+
+func directBilling(cfg provider.Config, protocol string, raw []byte) provider.Billing {
+	observer := provider.NewBillingObserver(protocol)
+	observer.Write(raw)
+	billing := observer.Result()
+	billing.Call = 1
+	if cfg.Key != "" && strings.Contains(billing.GenerationID, cfg.Key) {
+		billing.GenerationID = ""
+	}
+	return billing
 }

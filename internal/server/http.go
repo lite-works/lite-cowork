@@ -56,7 +56,7 @@ const (
 	maxTaskMultipartExtra = 256 << 10
 )
 
-func taskRequest(w http.ResponseWriter, r *http.Request) (Task, *sandbox.Attachment, error) {
+func taskRequest(w http.ResponseWriter, r *http.Request) (Task, []sandbox.Attachment, error) {
 	contentType := r.Header.Get("Content-Type")
 	mediaType, _, mediaErr := mime.ParseMediaType(contentType)
 	if mediaErr != nil && strings.HasPrefix(strings.ToLower(contentType), "multipart/form-data") {
@@ -75,7 +75,8 @@ func taskRequest(w http.ResponseWriter, r *http.Request) (Task, *sandbox.Attachm
 	}
 	var input []byte
 	inputSeen := false
-	var attachment *sandbox.Attachment
+	var attachments []sandbox.Attachment
+	remaining := int64(sandbox.MaxAttachmentBytes)
 	for {
 		part, nextErr := reader.NextPart()
 		if errors.Is(nextErr, io.EOF) {
@@ -104,14 +105,18 @@ func taskRequest(w http.ResponseWriter, r *http.Request) (Task, *sandbox.Attachm
 				return Task{}, nil, errors.New("task input exceeds 128 KiB")
 			}
 		case "attachment":
-			if attachment != nil || !hasFilename || filename == "" || strings.ContainsAny(filename, "/\\") || !workspace.Allowed(filename) {
-				return Task{}, nil, errors.New("invalid attachment filename or multiple attachments")
+			if len(attachments) >= sandbox.MaxAttachments {
+				return Task{}, nil, errors.New("a task accepts at most 20 attachments")
 			}
-			data, readErr := io.ReadAll(io.LimitReader(part, sandbox.MaxAttachmentBytes+1))
-			if readErr != nil || len(data) > sandbox.MaxAttachmentBytes {
+			if !hasFilename || filename == "" || strings.ContainsAny(filename, "/\\") || !workspace.Allowed(filename) {
+				return Task{}, nil, errors.New("invalid attachment filename")
+			}
+			data, readErr := io.ReadAll(io.LimitReader(part, remaining+1))
+			if readErr != nil || int64(len(data)) > remaining {
 				return Task{}, nil, errors.New("attachment exceeds 16 MiB")
 			}
-			attachment = &sandbox.Attachment{Name: filename, Bytes: data}
+			remaining -= int64(len(data))
+			attachments = append(attachments, sandbox.Attachment{Name: filename, Bytes: data})
 		default:
 			return Task{}, nil, errors.New("unexpected multipart task field")
 		}
@@ -137,7 +142,10 @@ func taskRequest(w http.ResponseWriter, r *http.Request) (Task, *sandbox.Attachm
 	if t.ID != "" {
 		return Task{}, nil, errors.New("multipart task requests cannot choose an id")
 	}
-	return t, attachment, nil
+	if len(attachments) == 0 {
+		return Task{}, nil, errors.New("multipart task requires an attachment")
+	}
+	return t, attachments, nil
 }
 func (a *App) Handler(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
@@ -185,6 +193,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("open files on the Windows host only")
 		}
 		return a.documentsHTTP(w, r)
+	}
+	if op == "POST /api/reports/ask" || op == "POST /api/reports/edit" {
+		if !local {
+			http.Error(w, "local only", http.StatusForbidden)
+			return nil
+		}
+		if op == "POST /api/reports/edit" {
+			return a.editReports(w, r)
+		}
+		return a.askReport(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/api/reports/") {
 		action := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/reports/"), "/")
@@ -317,11 +335,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
 	case "POST /api/tasks":
-		t, attachment, err := taskRequest(w, r)
+		t, attachments, err := taskRequest(w, r)
 		if err != nil {
 			return err
 		}
-		res, err := a.startWithAttachment(t, attachment)
+		res, err := a.startWithAttachment(t, attachments)
 		respond(w, res, err)
 	case "GET /api/files", "GET /api/file", "POST /api/upload":
 		root, err := a.root(q.Get("workspace"))

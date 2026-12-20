@@ -8,6 +8,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
+	"net/http"
 	"path"
 	"regexp"
 	"strings"
@@ -19,27 +20,34 @@ import (
 
 // The payload is generated locally by providerPayload. Keep its model and
 // settings while replacing just the user message with multimodal content.
-func withImage(body []byte, protocol, user, mime string, data []byte) ([]byte, error) {
+func withImages(body []byte, protocol, user string, images []sandbox.Attachment) ([]byte, error) {
 	var payload object
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
-	encoded := base64.StdEncoding.EncodeToString(data)
-	url := "data:" + mime + ";base64," + encoded
 	field, textType := "messages", "text"
-	image := object{"type": "image_url", "image_url": object{"url": url}}
-	switch protocol {
-	case provider.ProtocolMessages:
-		image = object{"type": "image", "source": object{"type": "base64", "media_type": mime, "data": encoded}}
-	case provider.ProtocolResponses:
+	if protocol == provider.ProtocolResponses {
 		field, textType = "input", "input_text"
-		image = object{"type": "input_image", "image_url": url}
+	}
+	parts := []object{{"type": textType, "text": user}}
+	for _, file := range images {
+		mime := http.DetectContentType(file.Bytes)
+		encoded := base64.StdEncoding.EncodeToString(file.Bytes)
+		url := "data:" + mime + ";base64," + encoded
+		switch protocol {
+		case provider.ProtocolMessages:
+			parts = append(parts, object{"type": "image", "source": object{"type": "base64", "media_type": mime, "data": encoded}})
+		case provider.ProtocolResponses:
+			parts = append(parts, object{"type": "input_image", "image_url": url})
+		default:
+			parts = append(parts, object{"type": "image_url", "image_url": object{"url": url}})
+		}
 	}
 	messages, _ := payload[field].([]any)
 	if len(messages) == 0 {
 		return nil, errors.New("cannot attach image")
 	}
-	messages[len(messages)-1] = object{"role": "user", "content": []object{{"type": textType, "text": user}, image}}
+	messages[len(messages)-1] = object{"role": "user", "content": parts}
 	return json.Marshal(payload)
 }
 

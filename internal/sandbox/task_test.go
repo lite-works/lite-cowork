@@ -11,13 +11,14 @@ import (
 func TestInputArchiveAttachmentIsPrivateAndReadOnly(t *testing.T) {
 	base := t.TempDir()
 	marker := []byte("private-archive-marker")
-	task := Task{Base: base, Attachment: &Attachment{Name: "attached.txt", Bytes: marker}}
+	task := Task{Base: base, Attachments: []Attachment{{Name: "attached.txt", Bytes: marker}, {Name: "second.csv", Bytes: []byte("total,42")}}}
 	var archive bytes.Buffer
 	if err := task.writeInputArchive(&archive); err != nil {
 		t.Fatal(err)
 	}
 	reader := tar.NewReader(&archive)
 	var directory, file *tar.Header
+	second := false
 	var content []byte
 	for {
 		header, err := reader.Next()
@@ -38,9 +39,15 @@ func TestInputArchiveAttachmentIsPrivateAndReadOnly(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-		case "work/attached.txt":
+		case "opt/lile-attachment/second.csv":
+			b, e := io.ReadAll(reader)
+			second = e == nil && header.Mode == 0444 && string(b) == "total,42"
+		case "work/attached.txt", "work/second.csv":
 			t.Fatal("attachment leaked into /work")
 		}
+	}
+	if !second {
+		t.Fatal("missing read-only second attachment")
 	}
 	if directory == nil || directory.Typeflag != tar.TypeDir || directory.Mode != 0555 || directory.Uid != 0 || directory.Gid != 0 {
 		t.Fatalf("attachment directory metadata = %+v", directory)

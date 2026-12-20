@@ -139,10 +139,9 @@ func providerPayload(config provider.Config, protocol, system, user string, maxT
 		})
 	default:
 		return marshalChatPayload(config, object{
-			"model":       model,
-			"messages":    []object{{"role": "system", "content": system}, {"role": "user", "content": user}},
-			"max_tokens":  maxTokens,
-			"tool_choice": "none",
+			"model":      model,
+			"messages":   []object{{"role": "system", "content": system}, {"role": "user", "content": user}},
+			"max_tokens": maxTokens,
 		})
 	}
 }
@@ -282,7 +281,7 @@ func checkUpstreamStatus(status int, modelCheck bool) error {
 		localStatus, code = http.StatusPaymentRequired, "credits"
 	case http.StatusTooManyRequests:
 		localStatus, code = http.StatusTooManyRequests, "rate_limit"
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+	case http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusNotFound:
 		if modelCheck {
 			localStatus, code = http.StatusBadRequest, "model"
 		}
@@ -320,7 +319,7 @@ func checkProvider(config provider.Config) error {
 		return checkFailure(http.StatusBadRequest, "provider", "AI service is not configured", 0)
 	}
 	protocol := providerProtocol(config, "")
-	payload, err := providerPayload(config, protocol, "You are a connectivity probe.", "Reply with the single word: ok.", 32)
+	payload, err := providerPayload(config, protocol, "You are a connectivity probe.", "Reply with the single word: ok.", 256)
 	if err != nil {
 		return checkFailure(http.StatusBadRequest, "model", "AI service check could not be prepared", 0)
 	}
@@ -342,7 +341,7 @@ func checkProvider(config provider.Config) error {
 	if readErr != nil {
 		return checkTransportFailure(readErr, true)
 	}
-	if _, err := providerReply(protocol, body, false); err != nil {
+	if text, err := providerReply(protocol, body, false); err != nil || strings.TrimSpace(text) == "" {
 		return invalidCheckResponse(true)
 	}
 	return nil
@@ -374,8 +373,10 @@ func checkOpenRouterKey(config provider.Config) error {
 	if readErr != nil {
 		return checkTransportFailure(readErr, false)
 	}
-	var payload map[string]json.RawMessage
-	if err := json.Unmarshal(body, &payload); err != nil || payload == nil {
+	var payload struct {
+		Data map[string]json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil || payload.Data == nil {
 		return invalidCheckResponse(false)
 	}
 	return nil

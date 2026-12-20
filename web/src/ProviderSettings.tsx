@@ -234,6 +234,9 @@ export function ProviderSettings({
     ? !sameDestination(savedConfig, config)
     : false;
   const loopback = isLoopbackUrl(config.baseUrl);
+  const [envStatus,setEnvStatus] = useState("");
+  const currentConfig = useRef(config);
+  currentConfig.current = config;
   const fixed = config.provider === "openrouter";
   const modelMissing = !config.model.trim() && !fixed;
   const baseMissing = !fixed && !config.baseUrl.trim();
@@ -557,6 +560,25 @@ export function ProviderSettings({
           </button>
         </div>
         <small className="provider-note">{c.keyHint}</small>
+        {fixed && <label>
+          {lang==="zh"?"从 .env 载入 OpenRouter 密钥":"Load OpenRouter key from .env"}
+          <input type="file" onChange={async e=>{
+            const file=e.target.files?.[0];
+            e.target.value="";
+            if (!file) return;
+            try {
+              if(file.size>1048576) throw Error();
+              const value=(await file.text()).match(/^\s*(?:export\s+)?OPENROUTER_API_KEY\s*=\s*["']?([^\s"'#]+)["']?\s*(?:#.*)?$/m)?.[1];
+              if (!value) throw Error();
+              if (currentConfig.current!==config) return;
+              setReveal(false);
+              setKey(value);
+              onConfig({...config,remember:false});
+              setEnvStatus(lang==="zh"?"已载入，请验证":"Loaded. Run verification.");
+            } catch {setEnvStatus(lang==="zh"?"无法读取 OPENROUTER_API_KEY":"Could not read OPENROUTER_API_KEY")}
+          }}/>
+          <small role="status">{envStatus}</small>
+        </label>}
       </div>
 
       <div className="provider-field provider-checkbox">
