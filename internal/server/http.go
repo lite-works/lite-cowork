@@ -158,6 +158,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	decode := func(v any) error { return json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(v) }
 	ok := func() { respond(w, object{"ok": true}, nil) }
+	if r.URL.Path == "/api/schedules" || strings.HasPrefix(r.URL.Path, "/api/schedules/") {
+		return a.schedulesHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/documents/") {
 		if !local {
 			return errors.New("open files on the Windows host only")

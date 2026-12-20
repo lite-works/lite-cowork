@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"lile/internal/provider"
 	"lile/internal/sandbox"
+	"lile/internal/schedule"
 	"lile/internal/workspace"
 	"lile/skills"
 	_ "modernc.org/sqlite"
@@ -58,6 +59,8 @@ type App struct {
 	documents       *documentsState
 	documentsMu     sync.Mutex
 	db              *sql.DB
+	schedules       *schedule.Store
+	scheduleRunner  *schedule.Runner
 	dir             string
 	pickWorkspace   func() (string, error)
 	pickSkill       func() (string, error)
@@ -87,6 +90,13 @@ func Open(dir string, stop func()) (*App, error) {
 		return nil, err
 	}
 	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pickWorkspace, pickSkill: pickSkillFolder}
+	store, err := schedule.OpenStore(filepath.Join(dir, "schedules.sqlite"))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	a.schedules = store
+	a.scheduleRunner = schedule.NewRunner(store, a.dispatchSchedule)
 	if err := a.ensureDefaultWorkspace(); err != nil {
 		db.Close()
 		return nil, err
@@ -106,10 +116,18 @@ func Open(dir string, stop func()) (*App, error) {
 			}
 		}
 	}
+	if err = a.startSchedules(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
 	return a, nil
 }
 func (a *App) Close() {
 	stopApps()
+	a.stopSchedules()
+	if a.schedules != nil {
+		_ = a.schedules.Close()
+	}
 	a.db.Close()
 }
 func terminal(s string) bool { return s != "queued" && s != "running" }

@@ -76,9 +76,10 @@ const BrainPanel = lazy(() =>
 );
 import { TaskEntry } from "./reports/TaskEntry";
 import { WorkspaceFileTree } from "./WorkspaceFileTree";
+import { ScheduledTasks } from "./ScheduledTasks";
 type Modal = "search" | "settings" | "skills" | "new-document" | null;
 type SettingsSection = "general" | "ai" | "workspace";
-type MainPanel = "workspace" | "brain";
+type MainPanel = "workspace" | "brain" | "schedules";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied", "rejected"].includes(status);
@@ -1376,6 +1377,10 @@ function App() {
           const added = await addWorkspace();
           if (added) { setSidebarOpen(false); setDrawer(false); setActivePanel("workspace"); setExplorerOpen(true); }
         }}><Plus size={16}/>{c.addFolder}</button>
+        <button className={`nav-row ${activePanel === "schedules" ? "selected" : ""}`} data-testid="scheduled-tasks-nav"
+          onClick={() => { setSidebarOpen(false); setDrawer(false); setActivePanel("schedules"); setExplorerOpen(false); }}>
+          <History size={16}/>{lang === "zh" ? "计划任务" : "Scheduled tasks"}
+        </button>
         {workspace && <button className="nav-row" data-testid="open-documents"
           onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setExplorerOpen(true); }}>
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
@@ -1451,7 +1456,7 @@ function App() {
             <Menu size={18} />
           </button>}
           <div className="breadcrumbs">
-            <span>{activePanel === "brain" ? c.brain : browsing ? c.files : nativeDocument ? (lang === "zh" ? "文档" : "Document") : current ? c.workspace : docked ? (lang === "zh" ? "主页" : "Home") : "Lite Cowork"}</span>
+            <span>{activePanel === "brain" ? c.brain : activePanel === "schedules" ? (lang === "zh" ? "计划任务" : "Scheduled tasks") : browsing ? c.files : nativeDocument ? (lang === "zh" ? "文档" : "Document") : current ? c.workspace : docked ? (lang === "zh" ? "主页" : "Home") : "Lite Cowork"}</span>
             {activePanel === "workspace" && current && (
               <>
                 <ChevronRight size={13} />
@@ -1552,6 +1557,8 @@ function App() {
                 onClose={() => setActivePanel("workspace")}
               />
             </Suspense>
+          ) : activePanel === "schedules" ? (
+            <ScheduledTasks lang={lang} onClose={() => setActivePanel("workspace")} />
           ) : !current ? (
             <div className="home-view file-first-home">
               <div className="hero">
@@ -1561,6 +1568,7 @@ function App() {
               <div className="file-first-actions">
                 <button data-testid="open-native-file" className="primary-button" aria-keyshortcuts="Control+O" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}<kbd aria-hidden="true">Ctrl O</kbd></button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={chooseFormat}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
+                <button data-testid="schedule-task-home" className="secondary-button" onClick={() => setActivePanel("schedules")}><History size={17}/>{lang === "zh" ? "计划任务" : "Schedule a task"}</button>
               </div>
               <div className="home-ai-heading">
                 <Bot size={18} />
