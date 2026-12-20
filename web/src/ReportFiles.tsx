@@ -20,6 +20,7 @@ export function selectionError(files: File[], zh: boolean) {
 type Sheet = { name: string; rows: string[][] };
 type Answered = (question: string, answer: string) => void;
 type Props = {
+  runInApp?: (question: string, context: string) => void;
   useCopies: (files: File[]) => void;
   answered?: Answered;
   files: File[];
@@ -32,6 +33,7 @@ type Props = {
 };
 export function ReportFiles({
   useCopies,
+  runInApp,
   files,
   zh,
   prompt,
@@ -63,13 +65,21 @@ export function ReportFiles({
         <div className="report-chips">
           {(expanded ? files : files.slice(0, 2)).map((f) => (
             <div className="composer-attachment-chip" key={f.name}>
-              <button type="button" title={f.name} onClick={() => select(f)}>
+              <button
+                type="button"
+                title={f.name}
+                aria-label={f.name}
+                onClick={() => select(f)}
+              >
                 {/\.(xlsx?|xlsb|xlsm|csv|tsv|ods)$/i.test(f.name) ? (
                   <FileSpreadsheet size={15} />
                 ) : (
                   <FileText size={15} />
                 )}
-                <span>{f.name}</span>
+                <span>{f.name.length > 22 ? f.name.slice(0, -9) : f.name}</span>
+                {f.name.length > 22 && (
+                  <b className="file-tail">{f.name.slice(-9)}</b>
+                )}
               </button>
               <button
                 type="button"
@@ -112,6 +122,7 @@ export function ReportFiles({
           createPortal(
             <Combined
               useCopies={useCopies}
+              runInApp={runInApp}
               files={files}
               zh={zh}
               initial={prompt}
@@ -372,8 +383,10 @@ function Combined({
   close,
   save,
   useCopies,
+  runInApp,
 }: {
   useCopies: Props["useCopies"];
+  runInApp?: Props["runInApp"];
   save: Answered;
   files: File[];
   zh: boolean;
@@ -540,6 +553,13 @@ function Combined({
           ? "发送时，所选文件的文件名、所有工作表（包括隐藏表）和可读取的文本将交给已配置的 AI 服务。取消勾选无关或无法读取的文件。"
           : "Asking sends the selected filenames, all sheets (including hidden sheets) and extracted text to your configured AI provider. Uncheck unrelated or unreadable files."}
       </small>
+      {runInApp && new Blob([context]).size > 16384 && (
+        <p role="status">
+          {zh
+            ? "酒铺联动限 16 KiB 文本。请减少勾选，或在应用中核对导入。"
+            : "Run in Cellar accepts 16 KiB of text. Select fewer files or use Review import in app."}
+        </p>
+      )}
       {large && (
         <p role="alert">
           {zh
@@ -564,6 +584,17 @@ function Combined({
         >
           {zh ? "预览修改" : "Preview edits"}
         </button>
+        {runInApp && (
+          <button
+            disabled={waiting || !ready || new Blob([context]).size > 16384}
+            onClick={() => {
+              close();
+              runInApp(question, context);
+            }}
+          >
+            {zh ? "在酒铺中执行" : "Run in Cellar"}
+          </button>
+        )}
         <button disabled={waiting || !ready} onClick={() => ask()}>
           {waiting ? "…" : zh ? "发送给 AI" : "Ask AI"}
         </button>

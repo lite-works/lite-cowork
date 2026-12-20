@@ -2219,6 +2219,10 @@ function Composer({
         ? files
         : [];
   const [preview,setPreview] = useState<File|"all">();
+  const selectPreview = (file?:File|"all") => {
+    setPreview(file);
+    if (!file) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
+  };
   const send = () => {
     if (attachment && attachment.length>1 && !skill) return setPreview("all");
     const report = attachment?.find(f=>/\.(csv|tsv|xlsx?|xlsm|xlsb|ods|txt|md|json|docx|pdf)$/i.test(f.name));
@@ -2304,7 +2308,7 @@ function Composer({
       {!!attachment?.length && prompt.trim() && state.docker && <button className="report-action" type="button" disabled={busy || !workspace} onClick={onSubmit}>
         {zh?"用全部附件运行工作区任务（需 Docker）":"Run workspace task with all files (requires Docker)"}
       </button>}
-      {!!attachment?.length && <ReportFiles useCopies={copies=>{onSelectAttachment?.(copies,true);setPrompt("");setPreview(undefined)}} open={preview} select={setPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
+      {!!attachment?.length && <ReportFiles useCopies={copies=>{onSelectAttachment?.(copies,true);setPrompt("");selectPreview()}} open={preview} select={selectPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
       {voiceHint && <div role="status" className="voice-hint">{zh
         ? "如未打开语音输入，请按 Win + H。Windows 使用在线语音识别，发送前请检查草稿。"
         : "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review before sending."}</div>}

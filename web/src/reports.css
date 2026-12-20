@@ -79,7 +79,7 @@
   gap: 8px;
   font-size: 13px;
 }
-.report-selection input {
+.report-preview.combined .report-selection input {
   flex: none;
 }
 .report-tools .report-all:last-child {
@@ -230,4 +230,16 @@
 .report-preview.combined > small {
   display: block;
   margin-block: 8px;
+}
+
+.composer-attachment-chip .file-tail {
+  font: inherit;
+  flex: none;
+  margin-left: -5px;
+}
+.composer-attachment-chip span {
+  min-width: 1.3em;
+}
+.report-preview.combined > header input {
+  flex-basis: 240px;
 }
