@@ -243,6 +243,7 @@ export const copy = {
 export function Composer({
   appPlaceholder,
   onReportAnswer,
+  runInApp,
   documentName,
   accessControl,
   c,
@@ -268,6 +269,7 @@ export function Composer({
   compact = false,
 }: {
   appPlaceholder?: string;
+  runInApp?: (question:string,context:string)=>void;
   onReportAnswer?: (question:string,answer:string)=>void;
   documentName?: string;
   accessControl: React.ReactNode;
@@ -300,6 +302,10 @@ export function Composer({
         ? files
         : [];
   const [preview,setPreview] = useState<File|"all">();
+  const selectPreview = (file?:File|"all") => {
+    setPreview(file);
+    if (!file) requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));
+  };
   const send = () => {
     if (attachment && attachment.length>1 && !skill) return setPreview("all");
     const report = attachment?.find(f=>/\.(csv|tsv|xlsx?|xlsm|xlsb|ods|txt|md|json|docx|pdf)$/i.test(f.name));
@@ -322,8 +328,20 @@ export function Composer({
   }, [voiceHint]);
   return (
     <div data-voice-composer="main"
-      onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault()}}
-      onDrop={e=>{e.preventDefault();e.stopPropagation();if(!busy && e.dataTransfer.files.length) onSelectAttachment?.(Array.from(e.dataTransfer.files))}} className={`composer-card ${compact ? "compact" : ""}`}>
+      onDragOver={e=>{
+        if (!e.dataTransfer.types.includes("Files")) return;
+        e.preventDefault();
+        if (!busy) e.currentTarget.dataset.dropping = "true";
+      }}
+      onDragLeave={e=>{
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) delete e.currentTarget.dataset.dropping;
+      }}
+      onDrop={e=>{
+        e.preventDefault();
+        e.stopPropagation();
+        delete e.currentTarget.dataset.dropping;
+        if (!busy && e.dataTransfer.files.length) onSelectAttachment?.(Array.from(e.dataTransfer.files));
+      }} className={`composer-card ${compact ? "compact" : ""}`}>
       <div className="composer-input-wrap" title={documentName || c.command}>
         <textarea
           ref={input}
@@ -374,7 +392,7 @@ export function Composer({
           </button>
         )}
       </div>
-      {!!attachment?.length && <ReportFiles useCopies={copies=>{onSelectAttachment?.(copies,true);setPrompt("");setPreview(undefined)}} answered={onReportAnswer} open={preview} select={setPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
+      {!!attachment?.length && <ReportFiles runInApp={runInApp} useCopies={copies=>{onSelectAttachment?.(copies,true);setPrompt("");selectPreview()}} answered={onReportAnswer} open={preview} select={selectPreview} files={attachment} zh={zh} prompt={prompt} busy={busy} remove={onRemoveAttachment} />}
       {voiceHint && <div role="status" className="voice-hint">{zh
         ? "如未打开语音输入，请按 Win + H。Windows 使用在线语音识别，发送前请检查草稿。"
         : "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review before sending."}</div>}

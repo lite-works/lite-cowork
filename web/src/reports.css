@@ -1,18 +1,90 @@
 .composer-reports {
+  padding: 4px 12px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.report-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  overflow: auto;
-  max-height: 112px;
-  margin-block: 6px;
-}
-.composer-attachment-chip {
-  display: flex;
-  max-width: 100%;
+  flex: 1 1 255px;
+  gap: 5px;
   min-width: 0;
+  max-height: 108px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.report-tools {
+  display: flex;
+  gap: 5px;
   align-items: center;
-  border: 1px solid #8886;
-  border-radius: 9px;
+}
+.composer-card .composer-attachment-chip {
+  display: flex;
+  align-items: center;
+  flex: 0 1 196px;
+  max-width: calc(50% - 3px);
+  min-width: 0;
+  padding-left: 8px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.composer-attachment-chip:only-child {
+  max-width: 100%;
+}
+.composer-card .composer-attachment-chip button {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  gap: 5px;
+  height: 30px;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+}
+.composer-attachment-chip button:first-child {
+  flex: 1;
+}
+.composer-attachment-chip svg {
+  flex: none;
+  color: #31826a;
+}
+.composer-attachment-chip span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer-card .composer-attachment-chip button:last-child {
+  justify-content: center;
+  flex: none;
+  width: 26px;
+}
+.composer-attachment-chip button:last-child svg {
+  color: var(--muted);
+}
+.composer-attachment-chip button:last-child:hover svg {
+  color: var(--text);
+}
+.report-selection {
+  max-height: min(28vh, 200px);
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-bottom: 10px;
+}
+.report-selection label {
+  display: flex !important;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.report-preview.combined .report-selection input {
+  flex: none;
+}
+.report-tools .report-all:last-child {
+  background: color-mix(in srgb, #31826a 8%, transparent);
+  border-color: #31826a44;
 }
 .composer-attachment-chip button,
 .report-preview button {
@@ -158,4 +230,16 @@
 .report-preview.combined > small {
   display: block;
   margin-block: 8px;
+}
+
+.composer-attachment-chip .file-tail {
+  font: inherit;
+  flex: none;
+  margin-left: -5px;
+}
+.composer-attachment-chip span {
+  min-width: 1.3em;
+}
+.report-preview.combined > header input {
+  flex-basis: 240px;
 }

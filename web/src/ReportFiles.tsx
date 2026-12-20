@@ -1,3 +1,4 @@
+import { FileSpreadsheet, FileText, X } from "lucide-react";
 import type { ReportEdit } from "./reportEdits";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -19,6 +20,7 @@ export function selectionError(files: File[], zh: boolean) {
 type Sheet = { name: string; rows: string[][] };
 type Answered = (question: string, answer: string) => void;
 type Props = {
+  runInApp?: (question: string, context: string) => void;
   useCopies: (files: File[]) => void;
   answered?: Answered;
   files: File[];
@@ -31,6 +33,7 @@ type Props = {
 };
 export function ReportFiles({
   useCopies,
+  runInApp,
   files,
   zh,
   prompt,
@@ -40,6 +43,7 @@ export function ReportFiles({
   select,
   answered,
 }: Props) {
+  const [expanded, setExpanded] = useState(false);
   const [last, setLast] = useState<{
     question: string;
     answer: string;
@@ -58,34 +62,67 @@ export function ReportFiles({
         </details>
       )}
       <div className="composer-reports">
-        {files.map((f) => (
-          <div className="composer-attachment-chip" key={f.name}>
-            <button type="button" title={f.name} onClick={() => select(f)}>
-              {f.name}
-            </button>
+        <div className="report-chips">
+          {(expanded ? files : files.slice(0, 2)).map((f) => (
+            <div className="composer-attachment-chip" key={f.name}>
+              <button
+                type="button"
+                title={f.name}
+                aria-label={f.name}
+                onClick={() => select(f)}
+              >
+                {/\.(xlsx?|xlsb|xlsm|csv|tsv|ods)$/i.test(f.name) ? (
+                  <FileSpreadsheet size={15} />
+                ) : (
+                  <FileText size={15} />
+                )}
+                <span>{f.name.length > 22 ? f.name.slice(0, -9) : f.name}</span>
+                {f.name.length > 22 && (
+                  <b className="file-tail">{f.name.slice(-9)}</b>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={zh ? "移除附件" : "Remove attachment"}
+                onClick={() => remove(f)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
+        {files.length > 1 && (
+          <div className="report-tools">
+            {files.length > 2 && (
+              <button
+                type="button"
+                className="report-all"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded
+                  ? zh
+                    ? "收起"
+                    : "Show less"
+                  : "+" + (files.length - 2) + (zh ? " 个文件" : " more")}
+              </button>
+            )}
+
             <button
               type="button"
-              disabled={busy}
-              aria-label={zh ? "移除附件" : "Remove attachment"}
-              onClick={() => remove(f)}
+              className="report-all"
+              onClick={() => select("all")}
             >
-              ×
+              {zh ? "一起处理" : "Work with files"} ({files.length})
             </button>
           </div>
-        ))}
-        {files.length > 1 && (
-          <button
-            type="button"
-            className="report-all"
-            onClick={() => select("all")}
-          >
-            {zh ? "一起分析" : "Ask across files"} ({files.length})
-          </button>
         )}
         {open === "all" &&
           createPortal(
             <Combined
               useCopies={useCopies}
+              runInApp={runInApp}
               files={files}
               zh={zh}
               initial={prompt}
@@ -346,8 +383,10 @@ function Combined({
   close,
   save,
   useCopies,
+  runInApp,
 }: {
   useCopies: Props["useCopies"];
+  runInApp?: Props["runInApp"];
   save: Answered;
   files: File[];
   zh: boolean;
@@ -475,36 +514,52 @@ function Combined({
   return (
     <dialog ref={dialog} className="report-preview combined" onCancel={close}>
       <header>
-        <strong>{zh ? "一起分析文件" : "Ask across files"}</strong>
+        <strong>
+          {zh ? "处理文件" : "Work with files"} · {selected.length}/
+          {files.length}
+        </strong>
         <button onClick={close}>{zh ? "关闭" : "Close"}</button>
       </header>
-      {files.map((file, i) => (
-        <label
-          key={file.name}
-          style={{ display: "block", marginBlock: 8, overflowWrap: "anywhere" }}
-        >
-          <input
-            type="checkbox"
-            checked={!excluded.includes(file.name)}
-            disabled={waiting}
-            onChange={(e) => {
-              setExcluded(
-                e.target.checked
-                  ? excluded.filter((f) => f !== file.name)
-                  : [...excluded, file.name],
-              );
-              reset();
+      <div className="report-selection">
+        {files.map((file, i) => (
+          <label
+            key={file.name}
+            style={{
+              display: "block",
+              marginBlock: 8,
+              overflowWrap: "anywhere",
             }}
-          />{" "}
-          {file.name} ·{" "}
-          {parts[i] ? parts[i].error || (zh ? "已读取" : "Ready") : "…"}
-        </label>
-      ))}
+          >
+            <input
+              type="checkbox"
+              checked={!excluded.includes(file.name)}
+              disabled={waiting}
+              onChange={(e) => {
+                setExcluded(
+                  e.target.checked
+                    ? excluded.filter((f) => f !== file.name)
+                    : [...excluded, file.name],
+                );
+                reset();
+              }}
+            />{" "}
+            {file.name} ·{" "}
+            {parts[i] ? parts[i].error || (zh ? "已读取" : "Ready") : "…"}
+          </label>
+        ))}
+      </div>
       <small>
         {zh
           ? "发送时，所选文件的文件名、所有工作表（包括隐藏表）和可读取的文本将交给已配置的 AI 服务。取消勾选无关或无法读取的文件。"
           : "Asking sends the selected filenames, all sheets (including hidden sheets) and extracted text to your configured AI provider. Uncheck unrelated or unreadable files."}
       </small>
+      {runInApp && new Blob([context]).size > 16384 && (
+        <p role="status">
+          {zh
+            ? "酒铺联动限 16 KiB 文本。请减少勾选，或在应用中核对导入。"
+            : "Run in Cellar accepts 16 KiB of text. Select fewer files or use Review import in app."}
+        </p>
+      )}
       {large && (
         <p role="alert">
           {zh
@@ -529,6 +584,17 @@ function Combined({
         >
           {zh ? "预览修改" : "Preview edits"}
         </button>
+        {runInApp && (
+          <button
+            disabled={waiting || !ready || new Blob([context]).size > 16384}
+            onClick={() => {
+              close();
+              runInApp(question, context);
+            }}
+          >
+            {zh ? "在酒铺中执行" : "Run in Cellar"}
+          </button>
+        )}
         <button disabled={waiting || !ready} onClick={() => ask()}>
           {waiting ? "…" : zh ? "发送给 AI" : "Ask AI"}
         </button>
