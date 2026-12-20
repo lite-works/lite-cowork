@@ -105,7 +105,7 @@ def open_file(page: Page, filename: str) -> None:
     leaf = explorer.get_by_label(filename, exact=True)
     leaf.wait_for(state="visible", timeout=10_000)
     leaf.click()
-    page.locator(".file-viewer-header .file-name span").filter(has_text=filename).wait_for(timeout=10_000)
+    page.locator(".document-editor-name").filter(has_text=filename).wait_for(timeout=10_000)
 
 
 def browse_files(page: Page) -> None:
