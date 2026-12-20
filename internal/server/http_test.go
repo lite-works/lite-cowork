@@ -407,7 +407,12 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 		return nil
 	}
 	marker := []byte("task-private-attachment-marker-4e6e")
-	firstResponse := postMultipartTask(t, h, Task{Workspace: project.ID, Engine: "codex", Prompt: "read the supplied file"}, taskMultipartPart{field: "attachment", filename: "private.txt", isFile: true, data: marker}, taskMultipartPart{field: "attachment", filename: "second.csv", isFile: true, data: []byte("value,2")})
+	firstResponse := postMultipartTask(t, h, Task{Workspace: project.ID, Engine: "codex", Prompt: "read the supplied files"},
+		taskMultipartPart{field: "attachment", filename: "private.txt", isFile: true, data: marker},
+		taskMultipartPart{field: "attachment", filename: "second.csv", isFile: true, data: []byte("value,2")},
+		taskMultipartPart{field: "attachment", filename: "order.xls", isFile: true, data: []byte("legacy workbook")},
+		taskMultipartPart{field: "attachment", filename: "prices.xlsx", isFile: true, data: []byte("modern workbook")},
+		taskMultipartPart{field: "attachment", filename: "future.csv", isFile: true, data: []byte("date,price")})
 	if firstResponse.Code != http.StatusOK {
 		t.Fatalf("multipart task = %d %s", firstResponse.Code, firstResponse.Body)
 	}
@@ -438,8 +443,13 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 	for _, task := range received {
 		if len(task.Attachments) > 0 {
 			withAttachment++
-			if len(task.Attachments) != 2 || task.Attachments[1].Name != "second.csv" || string(task.Attachments[1].Bytes) != "value,2" || !strings.Contains(task.Prompt, "/opt/lile-attachment/second.csv") {
-				t.Fatal("second attachment did not reach the task")
+			if len(task.Attachments) != 5 {
+				t.Fatalf("attachment count = %d, want five", len(task.Attachments))
+			}
+			for _, name := range []string{"private.txt", "second.csv", "order.xls", "prices.xlsx", "future.csv"} {
+				if !strings.Contains(task.Prompt, "/opt/lile-attachment/"+name) {
+					t.Fatalf("task brief omitted attachment %s", name)
+				}
 			}
 			if task.Attachments[0].Name != "private.txt" || !bytes.Equal(task.Attachments[0].Bytes, marker) {
 				t.Fatalf("attachment contents/name changed: %+v", task.Attachments)
@@ -483,6 +493,29 @@ func TestTaskMultipartAttachmentIsPrivateToOneTask(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
+	}
+}
+
+func TestRequireSandboxAttachmentRejectsBuiltinBeforeAcceptance(t *testing.T) {
+	t.Setenv("LILE_TASK_RUNTIME", "builtin")
+	a, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "project")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	project, err := a.add(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := postMultipartTask(t, h, Task{
+		Workspace: project.ID, Engine: "claude", Prompt: "inspect these reports", RequireSandbox: true,
+	}, taskMultipartPart{field: "attachment", filename: "order.xls", isFile: true, data: []byte("synthetic")})
+	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), "isolated Docker sandbox") || !strings.Contains(response.Body.String(), "start Docker Desktop") {
+		t.Fatalf("required sandbox response = %d %s", response.Code, response.Body)
+	}
+	var count int
+	if err = a.db.QueryRow("SELECT count(*) FROM tasks").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("task was accepted without sandbox: count=%d err=%v", count, err)
 	}
 }
 
