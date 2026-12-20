@@ -1,11 +1,13 @@
 package server
 
 import (
+	"crypto/rand"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func resources(name string) string {
@@ -63,4 +65,44 @@ func openApps(id string) error {
 	}
 	go cmd.Wait()
 	return nil
+}
+
+// A single-use ticket binds a new Lite App Manager window to the requested
+// application or package. The ticket lives in memory only, expires on its
+// own and is consumed by the first claim, so a value that was copied out of
+// the host cannot open a second window.
+func (a *App) openManager(target string) error {
+	if a.OpenManager == nil {
+		return errors.New("Lite App Manager requires the desktop host")
+	}
+	ticket := rand.Text()
+	a.appLaunches.Store(ticket, target)
+	if err := a.OpenManager(ticket); err != nil {
+		a.appLaunches.Delete(ticket)
+		return err
+	}
+	time.AfterFunc(time.Minute, func() { a.appLaunches.Delete(ticket) })
+	return nil
+}
+
+// managerTarget validates the request of the manager window. An empty target
+// opens the library, an application id opens that application and a package
+// path opens the review of that signed package.
+func managerTarget(appID, pkg string) (string, error) {
+	if pkg != "" {
+		if !validPackagePath(pkg) {
+			return "", errors.New("invalid LiteApp package")
+		}
+		return "file:" + pkg, nil
+	}
+	if appID != "" {
+		if !appKey.MatchString(appID) {
+			return "", errors.New("invalid app ID")
+		}
+		if appHash(appID) == "" {
+			return "", errors.New("reinstall this app from its signed package")
+		}
+		return appID, nil
+	}
+	return "", nil
 }

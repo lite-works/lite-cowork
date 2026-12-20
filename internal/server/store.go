@@ -49,6 +49,14 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
+	// OpenManager opens the host Lite App Manager window for a scoped,
+	// single-use launch ticket. It is nil when the desktop host is absent.
+	OpenManager func(ticket string) error
+	miniappsMu  sync.Mutex
+	// The launch tickets, the window scopes, the pending packages and the
+	// live application sessions live in memory only, so a restart cannot
+	// reuse an earlier authorisation.
+	appLaunches, windows, pendingPackages, sessions sync.Map
 	// Live report scans are held in memory only, so a restart cannot reuse an
 	// earlier authorisation.
 	reportMu        sync.Mutex

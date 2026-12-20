@@ -158,6 +158,25 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	decode := func(v any) error { return json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(v) }
 	ok := func() { respond(w, object{"ok": true}, nil) }
+	if strings.HasPrefix(r.URL.Path, "/api/liteapp/") {
+		return a.runtimeHTTP(w, r)
+	}
+	if r.URL.Path == "/api/miniapps" || strings.HasPrefix(r.URL.Path, "/api/miniapps/") {
+		if _, known := a.windows.Load(r.Header.Get("X-LiteApp-Window")); !known && !strings.HasPrefix(r.URL.Path, "/api/miniapps/icon/") {
+			http.NotFound(w, r)
+			return nil
+		}
+		return a.miniappHTTP(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/app-bridge/") {
+		id := strings.TrimPrefix(r.URL.Path, "/api/app-bridge/")
+		if !a.sessionOK(r, id) {
+			http.NotFound(w, r)
+			return nil
+		}
+		a.capabilityHTTP(w, r, id)
+		return nil
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/documents/") {
 		if !local {
 			return errors.New("open files on the Windows host only")
@@ -217,6 +236,27 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("invalid app ID")
 		}
 		if err := openApps(launch.AppID); err != nil {
+			return err
+		}
+		ok()
+	case "POST /api/apps/manager":
+		if !local {
+			return errors.New("open the Lite App Manager on the Windows host only")
+		}
+		var launch struct {
+			AppID   string `json:"appId"`
+			Package string `json:"package"`
+		}
+		if r.ContentLength != 0 {
+			if err := decode(&launch); err != nil {
+				return err
+			}
+		}
+		target, err := managerTarget(launch.AppID, launch.Package)
+		if err != nil {
+			return err
+		}
+		if err = a.openManager(target); err != nil {
 			return err
 		}
 		ok()
