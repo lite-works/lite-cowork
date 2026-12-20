@@ -3,7 +3,7 @@
 A small Windows desktop for opening and editing local files. Open a file directly, create an untitled document, or use **Save As** to choose its location. You do not need to choose a workspace folder or configure an AI service to edit a file.
 
 - [English quickstart](docs/Quickstart.en.html) · [简体中文快速上手](docs/Quickstart.zh-CN.html)
-- [Install and recover](docs/installer.md) · [Developer build](docs/build.md)
+- [Install and recover](docs/installer.md) · [Developer build](docs/build.md) · [Windows 安装包制作与验收](docs/windows-installer.zh-CN.md)
 - [Product direction](docs/NORTHSTAR.md) · [Roadmap](docs/ROADMAP.md) · [Current G01 AI goal](docs/GOAL.md) · [G14 standalone editor acceptance](docs/GOAL-G14.md)
 
 The intended repeat flow keeps the current file context visible, rereads fresh input, and shows the proposed result for review before saving. Verify that behavior with changed input before relying on it. AI is optional; file open, new, editing, and Save As work without it. Settings stay out of the main editing flow and expose only choices needed when a feature is used.
