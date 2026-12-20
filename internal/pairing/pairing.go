@@ -53,6 +53,7 @@ type Manager struct {
 	mu         sync.Mutex
 	sessions   map[string]session
 	bootstraps map[string]bootstrapToken
+	matcher    CredentialMatcher
 }
 
 // New creates or loads the local CLI bearer and persistent browser sessions.
@@ -77,6 +78,20 @@ func New(dir string, port int) (*Manager, error) {
 // Token returns the long-lived local CLI bearer. It must not be placed in a
 // browser URL or given to browser JavaScript.
 func (m *Manager) Token() string { return m.token }
+
+// CredentialMatcher reports whether a submitted token is the credential of
+// this workspace. The credential itself never leaves the matcher, so the
+// browser never receives it and it is never written to a log.
+type CredentialMatcher func(candidate string) bool
+
+// UseWorkspaceCredential lets the workspace credential sign in to the local
+// browser session. The matcher runs on every attempt, so a revoked, rotated
+// or forgotten credential takes effect at once.
+func (m *Manager) UseWorkspaceCredential(matcher CredentialMatcher) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.matcher = matcher
+}
 
 // Bootstrap creates a short-lived, one-use token for the local browser URL
 // fragment. A host restart invalidates all unredeemed bootstrap tokens.
@@ -143,6 +158,18 @@ func (m *Manager) handleAPI(w http.ResponseWriter, r *http.Request, next http.Ha
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		// The request body carries nothing the host needs, but it has to
+		// leave the socket before the answer is written. A client that
+		// splits the headers and the body would otherwise see the
+		// connection reset.
+		if ok, tooLarge := consumeRequestBody(w, r, bootstrapBodyLimit); !ok {
+			if tooLarge {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			} else {
+				http.Error(w, "invalid request body", http.StatusBadRequest)
+			}
+			return
+		}
 		value := m.Bootstrap()
 		if value == "" {
 			http.Error(w, "internal error", http.StatusInternalServerError)
@@ -161,7 +188,9 @@ func (m *Manager) handleAPI(w http.ResponseWriter, r *http.Request, next http.Ha
 		if !decodeJSON(w, r, &req) {
 			return
 		}
-		if !m.consumeBootstrap(req.Token) {
+		// The one-use bootstrap token stays the first way in. The workspace
+		// credential is a second way, and both end in the same session.
+		if !m.consumeBootstrap(req.Token) && !m.matchesWorkspaceCredential(req.Token) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
@@ -195,8 +224,8 @@ func (m *Manager) handleAPI(w http.ResponseWriter, r *http.Request, next http.Ha
 		next.ServeHTTP(w, r)
 		return
 	}
-	if path == "/api/apps/package" {
-		http.Error(w, "CLI required", 403)
+	if r.URL.Path == "/api/apps/package" {
+		http.Error(w, "CLI required", http.StatusForbidden)
 		return
 	}
 	if !m.checkBrowserOrigin(r) {
@@ -260,6 +289,26 @@ func (m *Manager) consumeBootstrap(value string) bool {
 	}
 	delete(m.bootstraps, h)
 	return true
+}
+
+// matchesWorkspaceCredential reports whether the candidate is the credential
+// of this workspace. The long-lived CLI bearer never opens a browser session,
+// not even when the matcher would accept it.
+func (m *Manager) matchesWorkspaceCredential(candidate string) bool {
+	m.mu.Lock()
+	matcher := m.matcher
+	m.mu.Unlock()
+	if matcher == nil {
+		return false
+	}
+	candidate = strings.TrimSpace(candidate)
+	if candidate == "" {
+		return false
+	}
+	if subtle.ConstantTimeCompare([]byte(hashSecret(candidate)), []byte(hashSecret(m.token))) == 1 {
+		return false
+	}
+	return matcher(candidate)
 }
 
 func (m *Manager) createSession(w http.ResponseWriter) bool {
