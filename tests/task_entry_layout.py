@@ -48,14 +48,15 @@ def launch_browser(playwright):
 def measure(page) -> dict[str, float | int | bool]:
     return page.evaluate(
         """() => {
-          const row = document.querySelector('[data-testid="task-entry-home"] .task-entry-row');
-          const input = document.querySelector('[data-testid="task-entry-home-input"]');
-          const send = document.querySelector('[data-testid="show-ai-task"]');
+          const row = document.querySelector('[data-testid="task-entry-home"] .composer-card');
+          const input = document.querySelector('[data-testid="task-entry-home"] textarea');
+          const send = row?.querySelector('.send-button');
           if (!row || !input || !send) throw new Error('task entry controls are missing');
           const rowBox = row.getBoundingClientRect();
           const inputBox = input.getBoundingClientRect();
           const sendBox = send.getBoundingClientRect();
-          const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+          const controls = ['textarea', '.workspace-select', '.attach-button', '.voice-button', '.send-button'];
+          const boxes = controls.map(selector => row.querySelector(selector).getBoundingClientRect());
           return {
             viewportWidth: window.innerWidth,
             viewportHeight: window.innerHeight,
@@ -65,7 +66,9 @@ def measure(page) -> dict[str, float | int | bool]:
             inputWidth: inputBox.width,
             sendWidth: sendBox.width,
             inputRatio: inputBox.width / rowBox.width,
-            childrenFit: inputBox.width + sendBox.width + gap <= row.clientWidth + 2,
+            childrenFit: boxes.every(box => box.width > 0 && box.height > 0 &&
+              box.left >= rowBox.left - 1 && box.right <= rowBox.right + 1 &&
+              box.left >= -1 && box.right <= window.innerWidth + 1) && inputBox.bottom <= sendBox.top + 1,
             pageWidth: document.documentElement.scrollWidth,
             aiNudgeCount: document.querySelectorAll('.ai-nudge').length,
             homeHintsCount: document.querySelectorAll('[data-testid="task-entry-home-hints"]').length,
@@ -82,6 +85,7 @@ def measure_action(page, selector: str) -> dict[str, object]:
           const button = document.querySelector(selector);
           if (!button) throw new Error('the action button is missing: ' + selector);
           const box = button.getBoundingClientRect();
+          const icon = button.querySelector("svg")?.getBoundingClientRect();
           const cssRadius = getComputedStyle(button).borderTopLeftRadius;
           const radius = Number.parseFloat(cssRadius) * (cssRadius.endsWith('%') ? box.width / 100 : 1);
           const glyphs = Array.from(button.querySelectorAll('svg'))
@@ -90,6 +94,8 @@ def measure_action(page, selector: str) -> dict[str, object]:
             width: box.width,
             height: box.height,
             radius: radius,
+            centered: !!icon && Math.abs(icon.left + icon.width/2 - box.left - box.width/2) <= 1 &&
+              Math.abs(icon.top + icon.height/2 - box.top - box.height/2) <= 1,
             circular: Math.abs(radius * 2 - box.width) <= 1.5 && Math.abs(box.width - box.height) <= 1.5,
             upArrow: glyphs.some((value) => value.includes('arrow-up') && !value.includes('arrow-up-right')),
             square: glyphs.some((value) => value.includes('square')),
@@ -127,10 +133,11 @@ def check_metrics(metrics: dict[str, float | int | bool], narrow: bool) -> None:
     assert metrics["pageWidth"] <= metrics["viewportWidth"] + 1, f"page has horizontal overflow: {metrics}"
     assert metrics["aiNudgeCount"] == 0, f"redundant AI nudge remains: {metrics}"
     assert metrics["homeHintsCount"] == 0, f"raw home file hints remain: {metrics}"
-    assert metrics["showAiTaskCount"] == 1, f"compatibility selector count changed: {metrics}"
+    assert metrics["showAiTaskCount"] == 0, f"obsolete reveal button remains: {metrics}"
 
 
 def check_default_action(action: dict[str, object], name: str) -> None:
+    assert action["centered"], f"{name} glyph is not centered: {action}"
     assert action["circular"], f"{name} is not a circular button: {action}"
     assert action["upArrow"], f"{name} does not show the up arrow: {action}"
     assert not action["square"], f"{name} shows the stop square instead of the arrow: {action}"
@@ -234,17 +241,17 @@ def main() -> int:
 
                 page.goto(f"{app.base_url}/#local={token}", wait_until="networkidle", timeout=30_000)
                 page.locator(".app-shell").wait_for(state="visible", timeout=20_000)
-                page.get_by_test_id("task-entry-home-input").wait_for(state="visible", timeout=10_000)
+                home_input = page.get_by_test_id("task-entry-home").locator("textarea")
+                home_input.wait_for(state="visible", timeout=10_000)
                 page.get_by_role("heading", name="Start with a file").wait_for(state="visible", timeout=10_000)
-                folder = page.get_by_test_id("task-entry-home-folder")
-                if folder.count():
-                    folder.select_option(workspace_id)
+                folder = page.get_by_test_id("task-entry-home").locator(".workspace-select")
+                folder.select_option(workspace_id)
 
                 page.get_by_test_id("open-native-file").wait_for(state="visible")
                 page.get_by_test_id("new-native-draft").wait_for(state="visible")
                 home_shortcuts = report_shortcuts(page)
                 check_no_report_shortcut(home_shortcuts, "the Home view")
-                home_entry_action = measure_action(page, '[data-testid="task-entry-home"] .task-entry-run')
+                home_entry_action = measure_action(page, '[data-testid="task-entry-home"] .send-button')
                 check_default_action(home_entry_action, "the Home task entry action")
 
                 desktop = measure(page)
@@ -276,44 +283,34 @@ def main() -> int:
                 page.set_viewport_size({"width": 1440, "height": 1050})
                 page.wait_for_timeout(100)
 
-                page.get_by_test_id("task-entry-home-input").fill("Summarize the ledger")
-                page.get_by_test_id("show-ai-task").click()
-                page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
-                assert page.locator(".ai-task-reveal").count() == 1
+                def check_keys(field, first_line):
+                    before = len(submitted)
+                    field.fill(first_line)
+                    field.press("End")
+                    field.press("Shift+Enter")
+                    field.press_sequentially("Second line")
+                    message = first_line + "\nSecond line"
+                    assert field.input_value() == message
+                    for guard in ({"isComposing": True}, {"keyCode": 229}, {"repeat": True}):
+                        field.dispatch_event("keydown", {"key": "Enter", "code": "Enter", **guard})
+                    page.wait_for_timeout(200)
+                    assert len(submitted) == before and field.input_value() == message, "guarded Enter submitted or changed the draft"
+                    with page.expect_request("**/api/tasks", timeout=10_000):
+                        field.press("Enter")
+                    page.locator(".thread-composer .stop-button").wait_for(state="visible")
+                    stop = measure_action(page, ".thread-composer .stop-button")
+                    assert stop["centered"] and stop["square"] and stop["stop"] and not stop["upArrow"], stop
+                    assert len(submitted) == before + 1 and submitted[-1]["prompt"] == message, submitted
+
                 home_action = measure_action(page, ".ai-task-reveal .composer-right .send-button")
                 check_default_action(home_action, "the Home composer action")
                 check_no_report_shortcut(report_shortcuts(page), "the Home composer")
-
-                back = page.locator(".home-ai-heading button")
-                assert back.count() == 1, "the AI Back control is missing"
-                back.focus()
-                assert page.evaluate(
-                    "() => document.activeElement === document.querySelector('.home-ai-heading button')"
-                ), "the AI Back control did not take focus"
-                page.keyboard.press("Enter")
-                page.locator(".ai-task-reveal").wait_for(state="detached", timeout=5_000)
-                page.get_by_test_id("task-entry-home-input").wait_for(state="visible", timeout=5_000)
-                assert page.get_by_test_id("task-entry-home-input").input_value() == "Summarize the ledger", (
-                    "AI Back dropped the prompt"
-                )
-                page.get_by_test_id("show-ai-task").click()
-                page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
-
-                # Enter in the task entry hands the request to the composer
-                # without a click, and keeps the text.
-                page.get_by_test_id("task-entry-home-input").wait_for(state="hidden", timeout=5_000)
-                page.locator(".home-ai-heading button").click()
-                page.get_by_test_id("task-entry-home-input").wait_for(state="visible", timeout=5_000)
-                page.get_by_test_id("task-entry-home-input").fill("Enter opens the composer without a click")
-                page.get_by_test_id("task-entry-home-input").press("Enter")
-                page.locator(".ai-task-reveal").wait_for(state="visible", timeout=5_000)
-                assert page.locator(".ai-task-reveal textarea").input_value() == (
-                    "Enter opens the composer without a click"
-                ), "Enter in the task entry dropped the prompt"
+                check_keys(home_input, "汇总账本")
+                page.screenshot(path=str(args.output_dir / "home-submitted.png"), full_page=True)
 
                 # The thread view keeps the same default action and offers no
                 # report shortcut either.
-                thread_row = page.locator(".app-shell > .sidebar .thread-row").first
+                thread_row = page.locator('.app-shell > .sidebar .thread-row[title="Report removal guard thread"]')
                 thread_row.wait_for(state="visible", timeout=10_000)
                 thread_row.click()
                 page.locator(".thread-view").wait_for(state="visible", timeout=10_000)
@@ -322,17 +319,8 @@ def main() -> int:
                 thread_action = measure_action(page, ".thread-composer .composer-right .send-button")
                 check_default_action(thread_action, "the thread composer action")
 
-                # Enter in the composer sends exactly one request.
-                message = "Composer Enter sends without a click"
-                page.locator(".thread-composer textarea").fill(message)
-                page.locator(".thread-composer textarea").press("Enter")
-                deadline = time.monotonic() + 15
-                while time.monotonic() < deadline and not submitted:
-                    page.wait_for_timeout(200)
-                assert len(submitted) == 1, f"Enter sent {len(submitted)} requests instead of one: {submitted}"
-                assert submitted[0]["prompt"] == message, f"the sent prompt changed: {submitted[0]}"
-
                 page.screenshot(path=str(args.output_dir / "thread-default-composer.png"), full_page=True)
+                check_keys(page.locator(".thread-composer textarea"), "Composer Enter sends without a click")
                 assert not page_errors, "browser page errors: " + " | ".join(page_errors)
 
                 sidebar_context = browser.new_context(viewport={"width": 1440, "height": 1050}, device_scale_factor=1)
@@ -386,14 +374,13 @@ def main() -> int:
                     "home_entry_action": home_entry_action,
                     "home_action": home_action,
                     "thread_action": thread_action,
-                    "ai_route": "Send to AI opened the existing composer without submitting a model request",
-                    "ai_back": "keyboard activation of Back collapsed the composer, kept the prompt and the composer reopened from the task entry",
-                    "entry_enter": "Enter in the task entry opened the composer and kept the prompt",
+                    "entry_enter": "Home and thread keep multiline text during Shift+Enter, composition and key repeat. One Enter submitted one request and showed the stop square.",
                     "composer_enter": "Enter in the thread composer sent exactly one request with the typed prompt",
                     "sidebar": "the wide sidebar collapsed, stayed collapsed after reload and reopened through the menu",
                     "local_route": "the local weekly report panel is no longer part of core, so Home and the thread offer no report shortcut",
                     "screenshots": [
                         str(desktop_image),
+                        str(args.output_dir / "home-submitted.png"),
                         str(narrow_image),
                         str(chinese_image),
                         str(args.output_dir / "thread-default-composer.png"),
