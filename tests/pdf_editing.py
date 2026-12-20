@@ -108,7 +108,8 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     page_number = editor.get_by_role("spinbutton", name="PDF page number")
                     page_number.fill("1")
                     page_number.fill("2")
-                    page.locator(".pdf-editor-footer").get_by_text("Page 2 / 2", exact=True).wait_for(timeout=10_000)
+                    expect(page_number).to_have_value("2", timeout=10_000)
+                    expect(page.locator(".pdf-editor-page-total")).to_have_text("/ 2", timeout=10_000)
                     editor.get_by_role("button", name="Zoom in").click()
                     page.locator(".pdf-editor-zoom").get_by_text("110%", exact=True).wait_for(timeout=10_000)
                     marker = "QA-PDF-PAGE2-ANNOTATION-51C9"

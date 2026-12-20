@@ -8,7 +8,7 @@ def close_file_viewer(page: Page) -> None:
     discard_edit = page.get_by_test_id("discard-edit")
     if discard_edit.count() and discard_edit.first.is_visible() and discard_edit.first.is_enabled():
         discard_edit.first.click()
-        page.locator(".file-viewer").wait_for(state="hidden", timeout=10_000)
+        page.get_by_test_id("edit-document").wait_for(state="hidden", timeout=10_000)
         return
     close_preview = page.get_by_role("button", name="Close preview", exact=True)
     if close_preview.count() and close_preview.first.is_visible():
@@ -17,6 +17,8 @@ def close_file_viewer(page: Page) -> None:
     back = page.locator("button.files-back:visible")
     if back.count():
         back.first.click()
+        return
+    if page.get_by_test_id("open-native-file").count() and page.get_by_test_id("edit-document").count():
         return
     page.screenshot(path="build/office-navigation-debug.png", full_page=True)
     buttons = page.locator("button").evaluate_all("nodes => nodes.map(node => ({text:node.innerText, aria:node.getAttribute('aria-label'), testid:node.getAttribute('data-testid'), visible:!!(node.offsetWidth||node.offsetHeight)}))")
