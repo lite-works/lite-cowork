@@ -1,3 +1,4 @@
+import { api } from "./api";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Clock3, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { Lang } from "./viewers/language";
@@ -37,6 +38,45 @@ const text = {
   zh: { title: "计划任务", subtitle: "按计划运行提示词或 LiteApp。", add: "新建计划", name: "名称", nameDefault: "计划任务", task: "提示词", app: "LiteApp", newsEditor: "新闻编辑器", modePrompt: "提示词任务", modeApp: "应用自动化", action: "操作", when: "频率", once: "一次", daily: "每天", weekly: "每周", time: "时间", weekday: "星期", days: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], save: "保存计划", cancel: "取消", loading: "正在加载计划…", empty: "还没有计划任务。", run: "立即运行", pause: "暂停", resume: "恢复", delete: "删除", flow: "新闻流程", example: "每日新闻", region: "地区", stories: "条数", drafts: "草稿待审核", error: "无法加载计划。", status: { pending: "等待中", running: "运行中", done: "已完成", error: "失败" } },
 };
 
+type Run = {id: string; started: string; status: "running"|"done"|"error"|"interrupted"; result?: string; error?: string};
+
+function RunHistory({id, lang}: {id:string; lang: Lang}) {
+  const [open, setOpen] = useState(false);
+  const [runs, setRuns] = useState<Run[]>();
+  const [failed, setFailed] = useState(false);
+  const zh = lang === "zh";
+  const labels = zh
+    ? {running:"运行中", done:"已完成", error:"失败", interrupted:"已中断"}
+    : {running:"Running", done:"Completed", error:"Failed", interrupted:"Interrupted"};
+  useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    let timer: number;
+    async function load() {
+      try {
+        const data = await call<{runs: Run[]}>(`/api/schedules/${encodeURIComponent(id)}/runs`);
+        if (!disposed) {setRuns(data.runs ?? []); setFailed(false);}
+      } catch {
+        if (!disposed) setFailed(true);
+      }
+      if (!disposed) timer = window.setTimeout(load, 4000);
+    }
+    void load();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [id, open]);
+  return <details className="schedule-history" onToggle={e => setOpen(e.currentTarget.open)}>
+    <summary>{zh ? "运行记录" : "Run history"}</summary>
+    {failed ? <p role="alert">{zh ? "暂时无法读取记录，正在重试。" : "Couldn’t load history. Retrying…"}</p>
+      : !runs ? <p>{text[lang].loading}</p>
+      : !runs.length ? <p>{zh ? "还没有运行记录" : "No runs yet"}</p>
+      : runs.map(run => <div key={run.id}>
+          <time dateTime={run.started}>{new Date(run.started).toLocaleString(zh ? "zh-CN" : "en-US")}</time>
+          <strong>{labels[run.status]}</strong>
+          {(run.error || run.result) && <p>{run.error || run.result}</p>}
+        </div>)}
+  </details>;
+}
+
 export function ScheduledTasks({ lang, onClose }: { lang: Lang; onClose: () => void }) {
   const t = text[lang];
   const [rows, setRows] = useState<Schedule[]>([]);
@@ -48,7 +88,8 @@ export function ScheduledTasks({ lang, onClose }: { lang: Lang; onClose: () => v
   const [prompt, setPrompt] = useState("");
   const [appId, setAppId] = useState("news");
   const [action, setAction] = useState("daily-news");
-  const [region, setRegion] = useState("Calgary");
+  const [region, setRegion] = useState("calgary");
+  const [language, setLanguage] = useState(lang === "zh" ? "zh-CN" : "en");
   const [count, setCount] = useState("5");
   const [cadence, setCadence] = useState<Schedule["cadence"]>("daily");
   const [time, setTime] = useState("08:00");
@@ -56,16 +97,22 @@ export function ScheduledTasks({ lang, onClose }: { lang: Lang; onClose: () => v
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
-    try { setRows((await call<{ schedules: Schedule[] }>("/api/schedules")).schedules ?? []); setError(""); }
+    try { setRows((await call<{ schedules: Schedule[] }>("/api/schedules")).schedules ?? []); }
     catch (e) { setError(e instanceof Error ? e.message : t.error); }
     finally { setLoading(false); }
   }, [t.error]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [refresh]);
 
   const create = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      await call("/api/schedules", { method: "POST", body: JSON.stringify({ name: name || (kind === "app" ? t.example : t.nameDefault), kind, prompt: kind === "prompt" ? prompt : undefined, appId: kind === "app" ? appId : undefined, action: kind === "app" ? action : undefined, config: kind === "app" ? { region, count: Number(count), language: "zh-CN" } : undefined, cadence, time, weekday: cadence === "weekly" ? weekday : undefined, enabled: true }) });
+      await call("/api/schedules", { method: "POST", body: JSON.stringify({ name: name || (kind === "app" ? t.example : t.nameDefault), kind, prompt: kind === "prompt" ? prompt : undefined, appId: kind === "app" ? appId : undefined, action: kind === "app" ? action : undefined, config: kind === "app" ? { region, count: Number(count), language } : undefined, cadence, time, weekday: cadence === "weekly" ? weekday : undefined, enabled: true }) });
       setEditing(false); setName(""); setPrompt(""); await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : t.error); } finally { setBusy(false); }
   };
@@ -84,14 +131,23 @@ export function ScheduledTasks({ lang, onClose }: { lang: Lang; onClose: () => v
     {editing && <form className="schedule-form" onSubmit={create}>
       <div className="schedule-tabs"><button type="button" className={kind === "prompt" ? "active" : ""} aria-pressed={kind === "prompt"} onClick={() => setKind("prompt")}>{t.modePrompt}</button><button type="button" className={kind === "app" ? "active" : ""} aria-pressed={kind === "app"} onClick={() => setKind("app")}>{t.modeApp}</button></div>
       <label>{t.name}<input value={name} onChange={e => setName(e.target.value)} placeholder={kind === "app" ? t.example : ""}/></label>
-      {kind === "prompt" ? <label>{t.task}<textarea required value={prompt} onChange={e => setPrompt(e.target.value)}/></label> : <><label>{t.app}<select value={appId} onChange={e => setAppId(e.target.value)}><option value="news">{t.newsEditor}</option></select></label><label>{t.action}<select value={action} onChange={e => setAction(e.target.value)}><option value="daily-news">{t.example}</option></select></label><div className="schedule-fields"><label>{t.region}<input value={region} onChange={e => setRegion(e.target.value)}/></label><label>{t.stories}<input type="number" min="1" max="20" value={count} onChange={e => setCount(e.target.value)}/></label></div></>}
-      <div className="schedule-fields"><label>{t.when}<select value={cadence} onChange={e => setCadence(e.target.value as Schedule["cadence"])}><option value="once">{t.once}</option><option value="daily">{t.daily}</option><option value="weekly">{t.weekly}</option></select></label>{cadence === "weekly" && <label>{t.weekday}<select value={weekday} onChange={e => setWeekday(Number(e.target.value))}>{t.days.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></label>}<label>{t.time}<input type="time" value={time} onChange={e => setTime(e.target.value)}/></label></div>
+      {kind === "prompt" ? <label>{t.task}<textarea required value={prompt} onChange={e => setPrompt(e.target.value)}/></label> : <><label>{t.app}<select value={appId} onChange={e => setAppId(e.target.value)}><option value="news">{t.newsEditor}</option></select></label><label>{t.action}<select value={action} onChange={e => setAction(e.target.value)}><option value="daily-news">{t.example}</option></select></label><div className="schedule-fields"><label>{t.region}<select value={region} onChange={e => setRegion(e.target.value)}>
+        <option value="calgary">{lang === "zh" ? "卡尔加里" : "Calgary"}</option>
+        <option value="alberta">{lang === "zh" ? "阿尔伯塔省" : "Alberta"}</option>
+        <option value="vancouver">{lang === "zh" ? "温哥华" : "Vancouver"}</option>
+        <option value="canada">{lang === "zh" ? "加拿大" : "Canada"}</option>
+      </select></label><label>{lang === "zh" ? "稿件语言" : "Draft language"}
+        <select value={language} onChange={e => setLanguage(e.target.value)}>
+          <option value="zh-CN">简体中文</option><option value="en">English</option>
+        </select></label><label>{t.stories}<input type="number" required min="1" max="10" value={count} onChange={e => setCount(e.target.value)}/></label></div></>}
+      <div className="schedule-fields"><label>{t.when}<select value={cadence} onChange={e => setCadence(e.target.value as Schedule["cadence"])}><option value="once">{t.once}</option><option value="daily">{t.daily}</option><option value="weekly">{t.weekly}</option></select></label>{cadence === "weekly" && <label>{t.weekday}<select value={weekday} onChange={e => setWeekday(Number(e.target.value))}>{t.days.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></label>}<label>{t.time}<input type="time" required value={time} onChange={e => setTime(e.target.value)}/></label></div>
+      <small>{lang === "zh" ? "使用本机时间。请保持 Lite Cowork 运行。" : "Uses local time. Keep Lite Cowork running for scheduled tasks."}</small>
       <footer><button type="button" className="secondary-button" onClick={() => setEditing(false)}>{t.cancel}</button><button className="primary-button" disabled={busy}>{t.save}</button></footer>
     </form>}
     {loading ? <div className="scheduled-empty"><RefreshCw size={18}/>{t.loading}</div> : rows.length === 0 ? <div className="scheduled-empty"><Clock3 size={20}/>{t.empty}</div> : <div className="schedule-list">{rows.map(row => {
       const cadenceLabel = row.cadence === "weekly" ? `${t.weekly} · ${t.days[row.weekday ?? 0]}` : row.cadence === "daily" ? t.daily : t.once;
       const nextRunLabel = row.nextRun ? new Date(row.nextRun).toLocaleString(lang === "zh" ? "zh-CN" : "en-US") : "";
-      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}</h2><p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{row.lastError}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3><ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{step.label}</li>)}</ol><p className="news-result">{t.drafts}</p>{row.result && <p className="news-detail">{row.result}</p>}</section>}</article>;
+      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}</h2><p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{row.lastError}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3><ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{step.label}</li>)}</ol>{row.result && !row.lastError && <button type="button" className="secondary-button" onClick={() => void api.openApps("news").catch(e => setError(e.message))}>{lang === "zh" ? "打开新闻编辑器" : "Open News Editor"}</button>}{row.result && <p className="news-detail">{row.result}</p>}</section>}<RunHistory id={row.id} lang={lang}/></article>;
     })}</div>}
   </main>;
 }

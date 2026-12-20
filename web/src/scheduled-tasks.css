@@ -29,3 +29,12 @@
 .news-result { margin: 12px 0 0; font-weight: 600; color: var(--accent); }
 .news-detail { margin: 7px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 @media (max-width: 600px) { .scheduled-page { width: calc(100% - 28px); padding-top: 20px; } .scheduled-head > div { flex-basis: 200px; } .scheduled-head .primary-button { margin-left: 50px; } .schedule-fields { flex-direction: column; } }
+
+.schedule-history { margin-top: 14px; border-top: 1px solid var(--border-subtle); font-size: 13px; }
+.schedule-history summary { cursor: pointer; padding-top: 12px; }
+.schedule-history > div { padding: 10px 0; overflow-wrap: anywhere; }
+.schedule-history time, .schedule-form small { color: var(--muted); }
+.schedule-history strong { margin-inline-start: 12px; }
+.schedule-history p { margin: 5px 0; white-space: pre-wrap; }
+.schedule-fields { flex-wrap: wrap; }
+.schedule-fields label { min-width: min(140px, 100%); }
