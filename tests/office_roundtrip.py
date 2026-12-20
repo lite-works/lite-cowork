@@ -258,13 +258,13 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
 
                 open_cancel = True
-                page.get_by_test_id("open-native-file").first.click()
+                page.get_by_role("button", name="Open file", exact=True).first.click()
                 page.locator(".file-first-home").wait_for(state="visible")
                 open_cancel = False
                 report["open_cancel"] = "canceled picker left the file-first home intact"
 
                 # Reproduce the workbook bug: Ctrl+S immediately while B2 still owns focus.
-                page.get_by_test_id("open-native-file").first.click()
+                page.get_by_role("button", name="Open file", exact=True).first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
                 if not baseline:
@@ -301,7 +301,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     close_file_viewer(page)
                     opened_name = "sample.xlsx"
                     save_as_name = "sample-edited.xlsx"
-                    page.get_by_test_id("open-native-file").first.click()
+                    page.get_by_role("button", name="Open file", exact=True).first.click()
                     page.get_by_test_id("edit-document").click()
                     page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
                     cell = page.get_by_test_id("office-cell-B2")
@@ -333,7 +333,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 close_file_viewer(page)
                 opened_name = "sample.docx"
                 save_as_name = "sample-edited.docx"
-                page.get_by_test_id("open-native-file").first.click()
+                page.get_by_role("button", name="Open file", exact=True).first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="docx"]').wait_for(state="visible")
                 page.wait_for_function("text => Array.from(document.querySelectorAll('[data-testid=office-text-run]')).some(el => el.value === text)", arg=DOCX_ORIGINAL_TEXT, timeout=15_000)
@@ -368,7 +368,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 close_file_viewer(page)
                 opened_name = "sample.pptx"
                 save_as_name = "sample-edited.pptx"
-                page.get_by_test_id("open-native-file").first.click()
+                page.get_by_role("button", name="Open file", exact=True).first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="pptx"]').wait_for(state="visible")
                 page.get_by_test_id("office-slide").nth(1).get_by_test_id("office-text-run").first.wait_for(state="visible", timeout=15_000)
@@ -408,7 +408,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                         ledger.write_string(row, 1, f"编号-{row:05}")
                     ledger.write_string("XFD1048576", "last record")
                 fixture_bytes[opened_name] = sparse_path.read_bytes()
-                page.get_by_test_id("open-native-file").first.click()
+                page.get_by_role("button", name="Open file", exact=True).first.click()
                 page.get_by_test_id("edit-document").click()
                 search = page.get_by_label("Search workbook")
                 search.fill("last record")
@@ -440,7 +440,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 fixture_bytes.update(blocked)
                 for opened_name in blocked:
                     with page.expect_response(lambda response: response.url.endswith("/api/documents/open"), timeout=15_000) as opened:
-                        page.get_by_test_id("open-native-file").first.click()
+                        page.get_by_role("button", name="Open file", exact=True).first.click()
                     delivered = opened.value.json()
                     assert delivered.get("name") == opened_name, f"opened unexpected file: {delivered.get('name')}"
                     assert sha256(base64.b64decode(delivered["content"])) == sha256(blocked[opened_name]), f"wrong bytes delivered for {opened_name}"

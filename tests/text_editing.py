@@ -85,7 +85,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 for name, raw_text in FIXTURES:
                     signature = "\ufeff" if raw_text.startswith("\ufeff") else ""
                     original = raw_text.removeprefix(signature)
-                    page.get_by_test_id("open-native-file").first.click()
+                    page.get_by_role("button", name="Open file", exact=True).first.click()
                     page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
                     page.get_by_test_id("edit-document").click()
                     editor = page.locator(".writing-editor-input")

@@ -21,7 +21,7 @@ import tempfile
 import time
 
 from pypdf import PdfReader
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 from desktop import ROOT, api_json, reserve_port, wait_server
 from editing import (cancel_copy_dialog, canvas_data_url, confirm_copy_dialog,
