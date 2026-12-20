@@ -18,7 +18,7 @@ def close_file_viewer(page: Page) -> None:
     if back.count():
         back.first.click()
         return
-    if page.get_by_test_id("open-native-file").count() and page.get_by_test_id("edit-document").count():
+    if page.get_by_role("button", name="Open file", exact=True).count() and page.get_by_test_id("edit-document").count():
         return
     page.screenshot(path="build/office-navigation-debug.png", full_page=True)
     buttons = page.locator("button").evaluate_all("nodes => nodes.map(node => ({text:node.innerText, aria:node.getAttribute('aria-label'), testid:node.getAttribute('data-testid'), visible:!!(node.offsetWidth||node.offsetHeight)}))")
