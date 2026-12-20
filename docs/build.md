@@ -1,5 +1,7 @@
 # Developer build guide
 
+[中文操作手册：普通 Windows 安装包制作与验收](windows-installer.zh-CN.md)
+
 This guide covers the standalone Lite Cowork editor. Business applications, their launcher, and their service belong to the separate Lite Cowork Apps repository. A local build or check does not establish that a distributed installer passed acceptance.
 
 ## Prerequisites
@@ -32,4 +34,4 @@ Run the checks documented by the repository and record their commands and result
 
 ## Footprint and timing
 
-Measure the actual standalone setup bytes and installed core files. Report whether shared Windows components such as WebView2 are excluded. Measure cold and warm launch to a defined ready state separately, with raw samples and machine details. Current targets are ≤25 MiB installer, ≤100 MiB installed footprint, cold P95 ≤3 seconds, and warm P95 ≤1.5 seconds. Stretch targets are ≤10 MiB and ≤30 MiB. These remain goals until measured.
+Aim for a standard installer below 500,000,000 bytes, including the full offline WebView2 x64 installer. Report the installed editor footprint and shared runtime separately. Measure cold and warm launch to a defined ready state with raw samples and machine details. The editor targets remain ≤100 MiB installed, cold P95 ≤3 seconds and warm P95 ≤1.5 seconds. These remain goals until measured.
