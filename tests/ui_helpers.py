@@ -9,4 +9,4 @@ def close_file_viewer(page: Page) -> None:
     if close_preview.count() and close_preview.first.is_visible():
         close_preview.first.click()
         return
-    page.get_by_role("button", name="Back", exact=True).first.click()
+    page.locator("button.files-back:visible").first.click()
