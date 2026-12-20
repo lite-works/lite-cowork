@@ -1,3 +1,5 @@
+import {api as core} from "./api";
+import type {StartTask} from "./WorkspaceTask";
 import {confirmLiteAction} from "./confirmLiteAction";
 import {selectionError} from "./ReportFiles";
 import { useEffect, useRef, useState } from "react";
@@ -265,13 +267,61 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
   const [reports,setReports] = useState<File[]>([]);
   const [issue,setIssue] = useState("");
   function addReports(files:File[],replace=false){
-    if(busy) return;
+    if(busy || reading) return;
     const next=replace?files:[...reports,...files];
     const error=selectionError(next,lang==="zh");
     setIssue(error);
     if(!error) setReports(next);
     setOpen(true);
   }
+  const pending=useRef<{files:File[];question:string}>();
+  const [taskId,setTaskId]=useState("");
+  const [progress,setProgress]=useState("");
+  const startTask:StartTask=async (question,files,workspace,engine)=>{
+    if(run.current || taskId || !app.permissions?.includes("ai")) throw Error(t("Task unavailable","任务不可用"));
+    await api.session(launch.session,"check");
+    const task=await core.createTask({workspace:workspace.id,engine,requireSandbox:true,
+      prompt:question+"\n"+t("Review all selected originals together. Identify unreadable sheets and missing inputs. Draft only, never place orders.","请联合检查所有勾选的原文件，说明无法读取的工作表和缺失的数据。仅生成草稿，不下单。")},files);
+    setHistory(h=>[...h,{role:"user",text:question},{role:"tool",text:[engine==="claude"?"Claude Code":"Codex",workspace.name,...files.map(f=>f.name)].join(" · ")}]);
+    setPrompt("");
+    pending.current={files,question};
+    setBusy(true);
+    setTaskId(task.id);
+  };
+  useEffect(()=>{
+    if(!taskId) return;
+    const stream=new EventSource("/api/tasks/"+encodeURIComponent(taskId)+"/events");
+    const chunks=new Map<number,string>();
+    let failure="";
+    stream.onmessage=event=>{
+      const item=JSON.parse(event.data);
+      if(item.type==="error") failure=item.text;
+      if(item.type==="tool" && !chunks.size) setProgress(item.text);
+      if(item.type==="text"){
+        chunks.set(item.seq,item.text);
+        setProgress([...chunks.values()].join(""));
+      }
+      if(item.type==="status" && ["done","error","cancelled","applied","rejected"].includes(item.text)){
+        stream.close();
+        const text=[...chunks.values()].join("");
+        setHistory(h=>[...h,{role:item.text==="error"?"error":"assistant",
+          text:[text,failure,item.text+" · "+(zh?"在 Lite Cowork 最近会话中查看任务和输出":"Review task and outputs in Lite Cowork Recents")].filter(Boolean).join("\n")}]);
+        const sent=pending.current;
+        if(sent){
+          if(item.text==="error" || item.text==="cancelled") setPrompt(sent.question);
+          else setReports(old=>old.filter(f=>!sent.files.includes(f)));
+          pending.current=undefined;
+        }
+        setProgress("");
+        setBusy(false);
+        setTaskId("");
+        setUnread(true);
+      }
+    };
+    stream.onerror=()=>setIssue(zh?"正在重连，可在 Lite Cowork 查看任务":"Reconnecting. Check the task in Lite Cowork.");
+    stream.onopen=()=>setIssue("");
+    return ()=>stream.close();
+  },[taskId,zh]);
   const label = t("Ask Cowork","让 Cowork 操作");
   return <aside className="lite-agent" aria-label={label}
     onDragOver={e=>{if(e.dataTransfer.types.includes("Files")) e.preventDefault()}}
@@ -288,7 +338,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       <div className="lite-agent-log" ref={output} role="log">
         {filesEnabled && !reports.length && (!history.length || (app.id==="news" && history.at(-1)?.role==="tool" && !busy)) && <div className="lite-start">
           <strong>{cellar?t("Work with store reports","分析门店报表"):t("Work with your sources","处理新闻素材")}</strong>
-          <p>{cellar?t("Drop spreadsheets or text PDFs here. Review the matched columns and confirm the import. Drop up to 20 files together (16 MiB total).","拖入表格或文字版 PDF，核对自动匹配的列后确认导入。一次可拖入 20 个文件，合计 16 MiB。"):t("Drop documents here or select a story in the editor.","拖入文件或在编辑器中选择素材。")}</p>
+          <p>{cellar?t("Add files and send a task to Cowork, or review an inventory import. Drop up to 20 files together (16 MiB total).","添加报表后发送任务给 Cowork，或选择在应用中核对导入。一次可拖入 20 个文件，合计 16 MiB。"):t("Drop documents here or select a story in the editor.","拖入文件或在编辑器中选择素材。")}</p>
           {(cellar?[t("Explain the largest proposed order","解释建议订货量最大的商品"),t("Show blocked items","显示暂时无法订货的商品")]:
             [chineseDraft,englishDraft,t("Check dates and figures","核对日期和数字")]).map(q=>
               <button key={q} onClick={()=>{setPrompt(q);input.current?.focus()}}>{q}</button>)}
@@ -299,6 +349,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
           <p>{message.role==="assistant" ? message.text.split(/(\*\*[^*]+\*\*)/g).map((part,i)=>
             part.startsWith("**")&&part.endsWith("**") ? <b key={i}>{part.slice(2,-2)}</b> : part) : message.text}</p>
         </div>)}
+        {progress && <p style={{whiteSpace:"pre-wrap"}}>{progress}</p>}
         {busy && !consent && <p role="status">{t("Working…","执行中…")}</p>}
       </div>
       {consent && <section className="lite-consent" aria-label={t("AI access","AI 授权")}>
@@ -310,18 +361,21 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
       <div className="lite-file-actions">
       {filesEnabled && <div className="lite-import">
         <input hidden multiple type="file" ref={picker} accept={cellar?".csv,.tsv,.xls,.xlsx,.xlsb,.ods,.pdf":".txt,.md,.csv,.tsv,.docx"}
-          onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";void attach(files)}}/>
+          onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value="";if(files.length) addReports(files)}}/>
         <button disabled={busy||reading} onClick={()=>picker.current?.click()}><Paperclip size={15}/>{reading?t("Reading files…","正在读取…"):cellar?t("Add reports","添加报表"):t("Add sources","添加素材")}</button>
       </div>}
       {issue && <small role="alert">{issue}</small>}
       {filesEnabled && reports.length>0 && <button className="report-action" disabled={busy || reading} onClick={()=>void attach(reports)}>{t("Review import in app","在应用中核对导入")}</button>}
       </div>
-      <Composer compact runInApp={cellar?(question,context)=>void submit(question,context):undefined} onReportAnswer={(question,answer)=>{
+      <Composer compact runInApp={filesEnabled?startTask:undefined} onReportAnswer={(question,answer)=>{
         setHistory(h=>[...h.slice(-24),{role:"user",text:question},{role:"assistant",text:answer}]);
         setPrompt("");
       }} appPlaceholder={t("What should I do in ","想让我在")+name+t("?","中做什么？")}
         documentName={name} c={copy[lang]} input={input} prompt={prompt} setPrompt={setPrompt}
-        busy={busy} onSubmit={()=>void submit()} onStop={busy ? async () => run.current?.abort() : undefined}
+        busy={busy||reading} onSubmit={()=>void submit()} onStop={busy ? async () => {
+          if(taskId) {try {await core.cancel(taskId)} catch(e){setIssue(String(e))}}
+          else run.current?.abort();
+        } : undefined}
         workspace="" workspaces={[]} state={{skills:[],workspaces:[]}} files={[]} skill="" suggestions={null}
         accessControl={null} onWorkspace={()=>{}} onAddWorkspace={()=>{}} setSuggestions={()=>{}}
         insertSuggestion={()=>{}} attachment={reports} onSelectAttachment={addReports} onRemoveAttachment={f=>{setReports(reports.filter(x=>x!==f));setIssue("")}}/>
