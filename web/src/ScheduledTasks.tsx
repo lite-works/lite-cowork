@@ -1,0 +1,97 @@
+import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft, Clock3, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
+import type { Lang } from "./viewers/language";
+import "./scheduled-tasks.css";
+
+type Schedule = {
+  id: string;
+  name: string;
+  kind: "prompt" | "app";
+  prompt?: string;
+  appId?: string;
+  action?: string;
+  config?: Record<string, unknown>;
+  cadence: "once" | "daily" | "weekly";
+  time: string;
+  weekday?: number;
+  enabled: boolean;
+  nextRun?: string;
+  lastRun?: string;
+  lastError?: string;
+  flow?: { label: string; status: "pending" | "running" | "done" | "error" }[];
+  result?: string;
+};
+
+async function call<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, {
+    ...init,
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json", ...init?.headers },
+  });
+  if (!response.ok) throw new Error((await response.text()) || `${response.status} ${response.statusText}`);
+  return response.json() as Promise<T>;
+}
+
+const text = {
+  en: { title: "Scheduled tasks", subtitle: "Run prompts or LiteApps on a schedule.", add: "New schedule", name: "Name", nameDefault: "Scheduled task", task: "Prompt", app: "LiteApp", newsEditor: "News Editor", modePrompt: "Prompt task", modeApp: "App automation", action: "Action", when: "Schedule", once: "Once", daily: "Every day", weekly: "Every week", time: "Time", weekday: "Day", days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], save: "Save schedule", cancel: "Cancel", loading: "Loading schedules…", empty: "No scheduled tasks yet.", run: "Run now", pause: "Pause", resume: "Resume", delete: "Delete", flow: "News flow", example: "Daily News", region: "Region", stories: "Stories", drafts: "Drafts ready for review", error: "Could not load schedules.", status: { pending: "Pending", running: "Running", done: "Complete", error: "Failed" } },
+  zh: { title: "计划任务", subtitle: "按计划运行提示词或 LiteApp。", add: "新建计划", name: "名称", nameDefault: "计划任务", task: "提示词", app: "LiteApp", newsEditor: "新闻编辑器", modePrompt: "提示词任务", modeApp: "应用自动化", action: "操作", when: "频率", once: "一次", daily: "每天", weekly: "每周", time: "时间", weekday: "星期", days: ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"], save: "保存计划", cancel: "取消", loading: "正在加载计划…", empty: "还没有计划任务。", run: "立即运行", pause: "暂停", resume: "恢复", delete: "删除", flow: "新闻流程", example: "每日新闻", region: "地区", stories: "条数", drafts: "草稿待审核", error: "无法加载计划。", status: { pending: "等待中", running: "运行中", done: "已完成", error: "失败" } },
+};
+
+export function ScheduledTasks({ lang, onClose }: { lang: Lang; onClose: () => void }) {
+  const t = text[lang];
+  const [rows, setRows] = useState<Schedule[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [kind, setKind] = useState<"prompt" | "app">("prompt");
+  const [name, setName] = useState("");
+  const [prompt, setPrompt] = useState("");
+  const [appId, setAppId] = useState("news");
+  const [action, setAction] = useState("daily-news");
+  const [region, setRegion] = useState("Calgary");
+  const [count, setCount] = useState("5");
+  const [cadence, setCadence] = useState<Schedule["cadence"]>("daily");
+  const [time, setTime] = useState("08:00");
+  const [weekday, setWeekday] = useState(new Date().getDay());
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try { setRows((await call<{ schedules: Schedule[] }>("/api/schedules")).schedules ?? []); setError(""); }
+    catch (e) { setError(e instanceof Error ? e.message : t.error); }
+    finally { setLoading(false); }
+  }, [t.error]);
+  useEffect(() => { void refresh(); }, [refresh]);
+
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault(); setBusy(true); setError("");
+    try {
+      await call("/api/schedules", { method: "POST", body: JSON.stringify({ name: name || (kind === "app" ? t.example : t.nameDefault), kind, prompt: kind === "prompt" ? prompt : undefined, appId: kind === "app" ? appId : undefined, action: kind === "app" ? action : undefined, config: kind === "app" ? { region, count: Number(count), language: "zh-CN" } : undefined, cadence, time, weekday: cadence === "weekly" ? weekday : undefined, enabled: true }) });
+      setEditing(false); setName(""); setPrompt(""); await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : t.error); } finally { setBusy(false); }
+  };
+  const mutate = async (id: string, actionName: "run" | "toggle" | "delete") => {
+    setBusy(true); setError("");
+    try {
+      if (actionName === "delete") await call(`/api/schedules/${encodeURIComponent(id)}`, { method: "DELETE" });
+      else await call(`/api/schedules/${encodeURIComponent(id)}/${actionName}`, { method: "POST", body: "{}" });
+      await refresh();
+    } catch (e) { setError(e instanceof Error ? e.message : t.error); } finally { setBusy(false); }
+  };
+
+  return <main className="scheduled-page" data-testid="scheduled-tasks-page">
+    <header className="scheduled-head"><button className="top-action" onClick={onClose} aria-label={lang === "zh" ? "返回" : "Back"}><ArrowLeft size={18}/></button><div><h1>{t.title}</h1><p>{t.subtitle}</p></div><button className="primary-button" data-testid="schedule-new" onClick={() => setEditing(true)}><Plus size={16}/>{t.add}</button></header>
+    {error && <div className="scheduled-error" role="alert">{error}</div>}
+    {editing && <form className="schedule-form" onSubmit={create}>
+      <div className="schedule-tabs"><button type="button" className={kind === "prompt" ? "active" : ""} aria-pressed={kind === "prompt"} onClick={() => setKind("prompt")}>{t.modePrompt}</button><button type="button" className={kind === "app" ? "active" : ""} aria-pressed={kind === "app"} onClick={() => setKind("app")}>{t.modeApp}</button></div>
+      <label>{t.name}<input value={name} onChange={e => setName(e.target.value)} placeholder={kind === "app" ? t.example : ""}/></label>
+      {kind === "prompt" ? <label>{t.task}<textarea required value={prompt} onChange={e => setPrompt(e.target.value)}/></label> : <><label>{t.app}<select value={appId} onChange={e => setAppId(e.target.value)}><option value="news">{t.newsEditor}</option></select></label><label>{t.action}<select value={action} onChange={e => setAction(e.target.value)}><option value="daily-news">{t.example}</option></select></label><div className="schedule-fields"><label>{t.region}<input value={region} onChange={e => setRegion(e.target.value)}/></label><label>{t.stories}<input type="number" min="1" max="20" value={count} onChange={e => setCount(e.target.value)}/></label></div></>}
+      <div className="schedule-fields"><label>{t.when}<select value={cadence} onChange={e => setCadence(e.target.value as Schedule["cadence"])}><option value="once">{t.once}</option><option value="daily">{t.daily}</option><option value="weekly">{t.weekly}</option></select></label>{cadence === "weekly" && <label>{t.weekday}<select value={weekday} onChange={e => setWeekday(Number(e.target.value))}>{t.days.map((day, index) => <option value={index} key={day}>{day}</option>)}</select></label>}<label>{t.time}<input type="time" value={time} onChange={e => setTime(e.target.value)}/></label></div>
+      <footer><button type="button" className="secondary-button" onClick={() => setEditing(false)}>{t.cancel}</button><button className="primary-button" disabled={busy}>{t.save}</button></footer>
+    </form>}
+    {loading ? <div className="scheduled-empty"><RefreshCw size={18}/>{t.loading}</div> : rows.length === 0 ? <div className="scheduled-empty"><Clock3 size={20}/>{t.empty}</div> : <div className="schedule-list">{rows.map(row => {
+      const cadenceLabel = row.cadence === "weekly" ? `${t.weekly} · ${t.days[row.weekday ?? 0]}` : row.cadence === "daily" ? t.daily : t.once;
+      const nextRunLabel = row.nextRun ? new Date(row.nextRun).toLocaleString(lang === "zh" ? "zh-CN" : "en-US") : "";
+      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}</h2><p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{row.lastError}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3><ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{step.label}</li>)}</ol><p className="news-result">{t.drafts}</p>{row.result && <p className="news-detail">{row.result}</p>}</section>}</article>;
+    })}</div>}
+  </main>;
+}

@@ -177,6 +177,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		a.capabilityHTTP(w, r, id)
 		return nil
 	}
+	if r.URL.Path == "/api/schedules" || strings.HasPrefix(r.URL.Path, "/api/schedules/") {
+		return a.schedulesHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/documents/") {
 		if !local {
 			return errors.New("open files on the Windows host only")

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"lile/internal/provider"
 	"lile/internal/sandbox"
+	"lile/internal/schedule"
 	"lile/internal/workspace"
 	"lile/skills"
 	_ "modernc.org/sqlite"
@@ -66,6 +67,8 @@ type App struct {
 	documents       *documentsState
 	documentsMu     sync.Mutex
 	db              *sql.DB
+	schedules       *schedule.Store
+	scheduleRunner  *schedule.Runner
 	dir             string
 	pickWorkspace   func() (string, error)
 	pickSkill       func() (string, error)
@@ -95,14 +98,21 @@ func Open(dir string, stop func()) (*App, error) {
 		return nil, err
 	}
 	a := &App{provider: provider.NewStore(dir), runTask: sandbox.Task.Run, db: db, dir: dir, stop: stop, running: map[string]context.CancelFunc{}, pickWorkspace: pickWorkspace, pickSkill: pickSkillFolder}
-	// The host bridge serves the composer requests of the installed apps.
-	registerComposerBridge(a.runAppComposerBridge)
+	store, err := schedule.OpenStore(filepath.Join(dir, "schedules.sqlite"))
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	a.schedules = store
+	a.scheduleRunner = schedule.NewRunner(store, a.dispatchSchedule)
 	if err := a.ensureDefaultWorkspace(); err != nil {
+		store.Close()
 		db.Close()
 		return nil, err
 	}
 	pending, err := a.tasks()
 	if err != nil {
+		store.Close()
 		db.Close()
 		return nil, err
 	}
@@ -111,16 +121,28 @@ func Open(dir string, stop func()) (*App, error) {
 			t.Status = "error"
 			t.Error = "Host interrupted. Review workspace before starting another task."
 			if err = a.save(t); err != nil {
+				store.Close()
 				db.Close()
 				return nil, err
 			}
 		}
 	}
+	if err = a.startSchedules(context.Background()); err != nil {
+		store.Close()
+		db.Close()
+		return nil, err
+	}
+	// The host bridge serves the composer requests of the installed apps.
+	registerComposerBridge(a.runAppComposerBridge)
 	return a, nil
 }
 func (a *App) Close() {
 	stopApps()
 	registerComposerBridge(nil)
+	a.stopSchedules()
+	if a.schedules != nil {
+		_ = a.schedules.Close()
+	}
 	a.db.Close()
 }
 func terminal(s string) bool { return s != "queued" && s != "running" }
