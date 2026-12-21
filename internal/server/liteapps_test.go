@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 
@@ -223,30 +224,37 @@ func TestManagerCapabilitiesNeedALiveSession(t *testing.T) {
 	if read.Code != 200 || !bytes.Contains(read.Body.Bytes(), []byte(`"count":1`)) {
 		t.Fatalf("storage.get failed: %d %s", read.Code, read.Body.String())
 	}
-	config := provider.Config{Provider: provider.ProviderOpenRouter, BaseURL: "https://openrouter.ai/api/v1", Model: "openai/gpt-4o-mini", Key: "synthetic-provider-key"}
-	previousConfig, previousClient := appComposerConfig, appComposerClient
-	appComposerConfig = func(*App) (provider.Config, error) { return config, nil }
-	baseCalls := 0
-	appComposerClient = &http.Client{Transport: suggestionRoundTripper(func(req *http.Request) (*http.Response, error) {
-		baseCalls++
-		if req.Header.Get("Authorization") != "Bearer synthetic-provider-key" {
-			t.Fatalf("authorization = %q", req.Header.Get("Authorization"))
+	var baseCalls atomic.Int32
+	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		baseCalls.Add(1)
+		if req.Method != http.MethodPost || req.URL.Path != "/v1/chat/completions" {
+			t.Errorf("provider request = %s %s", req.Method, req.URL.Path)
+		}
+		if req.Header.Get("Authorization") != "" {
+			t.Errorf("no-auth provider received authorization header %q", req.Header.Get("Authorization"))
 		}
 		body, err := io.ReadAll(req.Body)
 		if err != nil {
-			t.Fatal(err)
+			t.Errorf("read provider request: %v", err)
 		}
 		if !strings.Contains(string(body), `"content":"Summarize saved business notes"`) || !strings.Contains(string(body), `"tool_choice":"none"`) || strings.Contains(string(body), `"tools"`) {
-			t.Fatalf("unexpected signed app base payload: %s", body)
+			t.Errorf("unexpected signed app base payload: %s", body)
 		}
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"finish_reason":"stop","message":{"content":"Generated signed app summary"}}]}`)), Header: make(http.Header)}, nil
-	})}
-	t.Cleanup(func() { appComposerConfig, appComposerClient = previousConfig, previousClient })
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"Generated signed app summary"}}]}`)
+	}))
+	defer providerServer.Close()
+	configured := request(t, h, http.MethodPost, "/api/settings", map[string]any{
+		"provider": "openai", "baseUrl": providerServer.URL + "/v1", "protocol": "chat", "model": "synthetic-test", "auth": "bearer", "noAuth": true,
+	})
+	if configured.Code != http.StatusOK {
+		t.Fatalf("configure local synthetic provider: %d %s", configured.Code, configured.Body.String())
+	}
 	generated := managerRequest(t, h, "POST", "/api/app-bridge/news",
 		map[string]string{"X-LiteApp-Session": launch.Session, "Content-Type": "application/json"},
 		[]byte(`{"method":"base.generateText","prompt":"Summarize saved business notes"}`))
-	if generated.Code != http.StatusOK || !bytes.Contains(generated.Body.Bytes(), []byte(`"value":"Generated signed app summary"`)) || baseCalls != 1 {
-		t.Fatalf("base.generateText failed: %d %s (calls %d)", generated.Code, generated.Body.String(), baseCalls)
+	if generated.Code != http.StatusOK || !bytes.Contains(generated.Body.Bytes(), []byte(`"value":"Generated signed app summary"`)) || baseCalls.Load() != 1 {
+		t.Fatalf("base.generateText failed: %d %s (calls %d)", generated.Code, generated.Body.String(), baseCalls.Load())
 	}
 	// A permission the application never asked for stays closed.
 	denied := managerRequest(t, h, "POST", "/api/app-bridge/news",
