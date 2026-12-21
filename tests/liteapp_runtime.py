@@ -1,9 +1,36 @@
-"""Windows integration harness for a temporary install tree with a signed Counter."""
+"""Windows Core + Apps harness (currently Counter-only; not Cellar/News acceptance)."""
 import os, sys, subprocess, time, socket
 from pathlib import Path
 import requests
 from playwright.sync_api import sync_playwright
 root=Path(sys.argv[1]).resolve()
+preflight_only = "--preflight-only" in sys.argv[2:]
+
+def refuse_shared_core_pipe():
+    # This harness starts a fresh Core + Apps pair. Core's named pipe is keyed
+    # to the Windows SID, not LOCALAPPDATA, so a temporary data directory does
+    # not isolate it from an already-running Lite Cowork in the same session.
+    script = r"$ErrorActionPreference = 'Stop'; try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $name = 'LiteCowork-v1-' + $sid; if (Get-ChildItem '\\.\pipe\' -ErrorAction Stop | Where-Object { $_.Name -eq $name }) { $name } } catch { [Console]::Error.WriteLine($_); exit 1 }"
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Cannot safely inspect Lite Cowork named pipes; refusing to start the paired test") from error
+    if result.returncode != 0 or result.stderr.strip():
+        raise RuntimeError("Cannot safely inspect Lite Cowork named pipes; refusing to start the paired test")
+    if result.stdout.strip():
+        raise RuntimeError("A Lite Cowork named pipe already exists for this Windows session; use an isolated SID")
+
+try:
+    refuse_shared_core_pipe()
+except RuntimeError as error:
+    print(f"REFUSED: {error}", file=sys.stderr)
+    raise SystemExit(2)
+if preflight_only:
+    print("PREFLIGHT_CLEAN: no Lite Cowork pipe for the current SID")
+    raise SystemExit(0)
 children=[]
 ports={}
 def start(name):
