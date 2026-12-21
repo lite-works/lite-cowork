@@ -1,0 +1,21 @@
+{
+  "target": "optional-media/Apps-Entry.iso: optional Lite Cowork Apps entry data medium (setup exe + sha256 sidecar only) in a new optional-media directory. No launch, guest, host test, migration, credentials, or change to pre-existing files.",
+  "artifacts": [
+    "optional-media/verified.txt",
+    "optional-media/staging/Lite-Cowork-Apps-Setup.exe.sha256"
+  ],
+  "verification": [
+    "Source exe SHA-256 equals sidecar 16D3CB05...1D97A (MATCH).",
+    "VERSIONINFO ProductVersion 0.4.0, ProductName Lite Cowork Apps.",
+    "Apps DefaultDirName ...\\Programs\\lite-cowork-apps equals core apps.go path; launcher.version=='1' shipped.",
+    "AppId and install dir differ from core (1B6C0D9A vs E3A63C62; lite-cowork-apps vs lile).",
+    "VMware mkisofs 2.01 -J -R built 47,912,960 byte ISO, SHA-256 7E809AD0...C16.",
+    "7-Zip 25.01 read-back byte-IDENTICAL for both members (47540204, 94 bytes)."
+  ],
+  "caveats": [
+    "Static source-level compatibility only; installer never executed, no registry/launcher/port 17842 exercised.",
+    "Sidecar SHA-256 is unsigned: byte identity, not publisher identity.",
+    "45 MB ISO excluded from manifest snapshot (size limit); verified by SHA-256 and 7-Zip byte compare, and both members sit in optional-media/staging/.",
+    "optional-media/staging/ retained as evidence, duplicates ~45 MB."
+  ]
+}

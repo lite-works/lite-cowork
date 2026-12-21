@@ -1,0 +1,104 @@
+Lite Cowork Apps - optional Apps entry media (verification record)
+Recorded: 2026-12-16
+
+ARTIFACT
+  Directory : optional-media/            (new directory, created for this media)
+  Image     : optional-media/Apps-Entry.iso
+  Volume ID : LITE_COWORK_APPS
+  Built by  : VMware mkisofs 2.01-bootcd.ru (i686-pc-mingw32)
+              (C:\Program Files\VMware\VMware Workstation\mkisofs.exe)
+  Command   : mkisofs -J -R -V LITE_COWORK_APPS -o Apps-Entry.iso staging
+  Staging   : optional-media/staging/    (ASCII file names, retained as evidence)
+  Contents  : Lite-Cowork-Apps-Setup.exe
+              Lite-Cowork-Apps-Setup.exe.sha256
+
+SOURCE (only these two files were taken from the Apps repository)
+  C:/Users/stanc/github/lite-cowork-apps/installer/dist/Lite-Cowork-Apps-Setup.exe
+  C:/Users/stanc/github/lite-cowork-apps/installer/dist/Lite-Cowork-Apps-Setup.exe.sha256
+
+VERSION
+  Apps setup ProductVersion / AppVersion : 0.4.0
+  ProductName                            : Lite Cowork Apps
+  FileDescription                        : Lite Cowork Apps Setup
+  CompanyName / AppPublisher             : Lite Cowork Apps
+  Language                               : Language Neutral
+  (Windows VERSIONINFO resource read via System.Diagnostics.FileVersionInfo;
+   FileVersion and OriginalFilename are empty in this build, ProductVersion is set.)
+  Core editor version for reference       : 0.4.0 (Lite Cowork core installer/lile.iss)
+
+HASHES
+  Sidecar declares   : 16D3CB0596B91C666DBD9E6680D9E07E52F2639C8EE1096DF7BEFFBE3421D97A
+  Computed source    : 16D3CB0596B91C666DBD9E6680D9E07E52F2639C8EE1096DF7BEFFBE3421D97A
+  Result             : MATCH
+  Sidecar file       : 94 bytes, "16D3CB05...1D97A  Lite-Cowork-Apps-Setup.exe"
+  ISO image          : 47,912,960 bytes
+  ISO SHA-256        : 7E809AD0DEF44729023C234875E2F2BE03189A39ABFB038CD16D7AC557FC5C16
+
+READ-BACK VERIFICATION (7-Zip 25.01 x64)
+  7z l Apps-Entry.iso -> 2 files, ASCII names as listed above
+  7z x Apps-Entry.iso -> extracted to a temp directory, then compared
+  Lite-Cowork-Apps-Setup.exe        : IDENTICAL (47,540,204 bytes, streamed byte compare)
+                                    read-back SHA-256 16D3CB05...1D97A == sidecar value
+  Lite-Cowork-Apps-Setup.exe.sha256 : IDENTICAL (94 bytes, streamed byte compare)
+
+COMPATIBILITY CHECK (static, source-level only - nothing was installed or launched)
+  Expected install path, Apps installer/lile.iss
+      DefaultDirName = {localappdata}\Programs\lite-cowork-apps
+  Expected install path, core entry code internal/server/apps.go (appsLauncher)
+      filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "lite-cowork-apps")
+      -> <LOCALAPPDATA>\Programs\lite-cowork-apps  -> MATCH
+  Core entry code additionally requires, in that same directory:
+      lile-launcher.exe present (regular file) : shipped by the Apps installer
+                                                 ({app}\lile-launcher.exe)
+      launcher.version content == "1"           : shipped by the Apps installer
+                                                 ({app}\launcher.version); the build
+                                                 source build/launcher.version holds "1"
+  AppId separation
+      Apps : {1B6C0D9A-2D63-4E89-9C46-90D041B7842A}_is1
+      Core : {E3A63C62-5D9D-40C6-9A22-7D56B8C82F17}_is1
+      -> DIFFERENT, so the Apps suite installs and uninstalls under its own
+         identity and cannot collide with the core editor uninstall entry
+  Install directory separation
+      Apps : {localappdata}\Programs\lite-cowork-apps
+      Core : {localappdata}\Programs\lile
+      -> DIFFERENT; core data under {localappdata}\lile\data is untouched
+  Verdict: COMPATIBLE - the Apps suite stays a separate optional product and
+  the core optional Apps entry can resolve it at the expected path.
+
+LIMITATIONS
+  1. No host or guest test was performed, by scope: the installer was never
+     executed, no registry key was created or read live, no AppId was verified
+     in HKCU, no launcher was started, and no service on port 17842 was
+     contacted. Every compatibility statement above is derived from source and
+     from the version resource, not from runtime observation.
+  2. The sidecar SHA-256 is unsigned. It proves the ISO matches the .exe
+     published in the Apps repository dist folder at build time; it is not a
+     signature and does not prove publisher identity. Verify the sidecar by
+     hand after extraction.
+  3. The media contains the Apps suite only. It does not contain the core
+     Lite Cowork editor, its runtime, or business data, and it does not
+     migrate data between the two products.
+  4. mkisofs reported "-rock has same effect as -rational-rock on this
+     platform". The image carries a Rock Ridge extension and a Joliet (UCS-2)
+     name table. Read-back was done with 7-Zip on Windows only; mounting inside
+     a Linux guest was not tested.
+  5. The image carries no boot record by design; it is a data medium, not a
+     bootable installer image, and no boot was attempted.
+  6. The staging directory optional-media/staging/ was left in place as
+     evidence and duplicates about 45 MB of payload. Delete it manually if the
+     directory should hold only the ISO and this record.
+  7. The installer is a per-user (PrivilegesRequired=lowest) x64 build and
+     bootstraps the Microsoft Edge WebView2 Runtime if missing, which may
+     require network access at install time.
+  8. Nothing else was produced: no other packages, no migration artifacts, no
+     credential material, and no changes or deletions to any pre-existing file
+     in either repository.
+  9. The Spot Advisor final-QA gate could not produce a workspace snapshot: the
+     repository already carried more than 100 unrelated modified and untracked
+     files before this task, so the gate aborted with "The full Git snapshot is
+     unavailable". Those pre-existing changes were left untouched. Acceptance of
+     this media therefore rests on the primary evidence recorded above (sidecar
+     hash match, version resource, static path and AppId comparison, and the
+     7-Zip byte-identical read-back), not on an independent advisor review.
+ 10. optional-media/qa-manifest.json is a QA-gate input kept for traceability;
+     it only describes the artifacts above and holds no new claim.

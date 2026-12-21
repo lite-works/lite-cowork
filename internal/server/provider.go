@@ -83,7 +83,7 @@ func providerProtocol(config provider.Config, engine string) string {
 	if strings.ToLower(strings.TrimSpace(config.Provider)) == provider.ProviderOpenRouter {
 		switch strings.ToLower(strings.TrimSpace(engine)) {
 		case provider.EngineCodex:
-			return provider.ProtocolResponses
+			return provider.ProtocolChat
 		case provider.EngineClaude:
 			return provider.ProtocolMessages
 		default:
@@ -139,9 +139,10 @@ func providerPayload(config provider.Config, protocol, system, user string, maxT
 		})
 	default:
 		return marshalChatPayload(config, object{
-			"model":      model,
-			"messages":   []object{{"role": "system", "content": system}, {"role": "user", "content": user}},
-			"max_tokens": maxTokens,
+			"model":       model,
+			"messages":    []object{{"role": "system", "content": system}, {"role": "user", "content": user}},
+			"max_tokens":  maxTokens,
+			"tool_choice": "none",
 		})
 	}
 }

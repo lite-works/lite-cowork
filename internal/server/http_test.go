@@ -30,7 +30,7 @@ func testApp(t *testing.T) (*App, string, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	t.Cleanup(func() { _ = a.Close() })
 	return a, state, a.Handler(fstest.MapFS{})
 }
 
@@ -153,7 +153,7 @@ func TestHandlerEventsReconnectAndRestartInterruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(b.Close)
+	t.Cleanup(func() { _ = b.Close() })
 	interrupted, err := b.task(id + "x")
 	if err != nil || interrupted.Status != "error" || !strings.Contains(interrupted.Error, "Host interrupted") {
 		t.Fatalf("restart recovery = %+v, err %v", interrupted, err)

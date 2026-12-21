@@ -32,6 +32,8 @@ func stopApps() {
 	broker.until = time.Time{}
 	broker.grants = nil
 	broker.windows = nil
+	broker.instance = ""
+	broker.next = ""
 }
 func armApps(id string) error {
 	if id != "" && !strings.HasPrefix(id, "file:") && appHash(id) == "" {
@@ -75,7 +77,6 @@ func composerAllowed(instance, grant, id, digest string) bool {
 	return broker.listener != nil && broker.instance == instance &&
 		broker.grants[grant] == id+":"+digest
 }
-
 func authorize(c net.Conn) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -96,14 +97,9 @@ func authorize(c net.Conn) {
 		return
 	}
 	if r.Op == "composer" {
-		// Only the companion that holds the open grant of this application may
-		// ask the host to run a composer turn for it. The check runs without
-		// the lock of the broker, so a generation never blocks the other
-		// operations of the companion.
 		if !composerAllowed(r.Instance, r.Grant, r.ID, r.Digest) {
 			return
 		}
-		// A generation takes longer than the handshake allowance.
 		c.SetDeadline(time.Now().Add(3 * time.Minute))
 		answer, err := composerBridgeRun(r.ID, r.Prompt, r.Attachments)
 		if err != nil {

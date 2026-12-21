@@ -1,7 +1,16 @@
 [CmdletBinding()]
-param([switch]$Docker,[switch]$Live,[switch]$Desktop,[switch]$SkipWebBuild)
+param([switch]$Docker,[switch]$Live,[switch]$Desktop,[switch]$SkipWebBuild,[switch]$SelfTestNativeFailure)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+
+function Invoke-Native {
+    param([Parameter(Mandatory)][string]$Exe,[Parameter(ValueFromRemainingArguments)][string[]]$Args)
+    & $Exe @Args
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { throw "Native command '$Exe' failed with exit code $code." }
+}
+
+if ($SelfTestNativeFailure) { Invoke-Native 'cmd.exe' '/c' 'exit 3' }
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
@@ -17,42 +26,47 @@ try {
             throw "Installer setup contract is missing: $setting"
         }
     }
-    & pwsh -NoProfile -File (Join-Path $root 'tests/branding.ps1')
-    if ($LASTEXITCODE -ne 0) { throw "The branding and staging contract check failed with exit code $LASTEXITCODE." }
+    Invoke-Native 'pwsh' '-NoProfile' '-File' (Join-Path $root 'tests/branding.ps1')
     if (-not $SkipWebBuild) {
         Push-Location web
         try {
-            npm ci
-            npm run build
+            Invoke-Native 'npm' 'ci'
+            Invoke-Native 'npm' 'run' 'build'
         } finally { Pop-Location }
     }
-    node web/test-word.mjs
-    node web/test-report.mjs
-    node web/test-report-inputs.mjs
-    node web/test-css-standard.mjs
-    go test -count=1 -timeout=3m ./...
-    go vet ./...
-    node --check runtime/relay.cjs
-    git diff --check
-    git diff --cached --check
+    Invoke-Native 'node' 'web/test-word.mjs'
+    Invoke-Native 'node' 'web/test-report.mjs'
+    Invoke-Native 'node' 'web/test-report-inputs.mjs'
+    Invoke-Native 'node' 'web/test-css-standard.mjs'
+    Invoke-Native 'go' 'test' '-count=1' '-timeout=3m' './...'
+    Invoke-Native 'go' 'vet' './...'
+    Invoke-Native 'node' '--check' 'runtime/relay.cjs'
+    Invoke-Native 'git' 'diff' '--check'
+    Invoke-Native 'git' 'diff' '--cached' '--check'
     if ($Docker) {
-        docker --context desktop-linux build -t lile-runner:r3 ./runtime
+        Invoke-Native 'docker' '--context' 'desktop-linux' 'build' '-t' 'lile-runner:r3' './runtime'
         $prev = $env:LILE_DOCKER_TEST
         try {
             $env:LILE_DOCKER_TEST = '1'
-            go test -timeout=3m -count=1 -v ./internal/sandbox -run '^TestDockerRuntimeIntegration$'
+            Invoke-Native 'go' 'test' '-timeout=3m' '-count=1' '-v' './internal/sandbox' '-run' '^TestDockerRuntimeIntegration$'
         } finally { $env:LILE_DOCKER_TEST = $prev }
     }
     if ($Live -or $Desktop) {
-        go build -trimpath -o build/lile-test.exe ./cmd/lile
+        Invoke-Native 'go' 'build' '-trimpath' '-o' 'build/lile-test.exe' './cmd/lile'
         if ($Desktop) {
-            python -B tests/desktop.py --exe build/lile-test.exe --output-dir build/desktop-qa
-            python -B tests/file_first.py --exe build/lile-test.exe --output-dir build/file-first
-            python -B tests/credential_ui.py --exe build/lile-test.exe --output-dir build/credential-ui
-            python -B tests/settings_ui.py --exe build/lile-test.exe --output-dir build/settings-ui
-            python -B tests/suggest_ui.py --exe build/lile-test.exe --output-dir build/suggest-ui
-            python -B tests/repeat_ui.py --exe build/lile-test.exe --output-dir build/repeat-ui
+            Invoke-Native 'python' '-B' 'tests/desktop.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/desktop-qa'
+            Invoke-Native 'python' '-B' 'tests/file_first.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/file-first'
+            Invoke-Native 'python' '-B' 'tests/access_ui.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/access-ui'
+            Invoke-Native 'python' '-B' 'tests/editing.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/editing'
+            Invoke-Native 'python' '-B' 'tests/pdf_editing.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/pdf-editing'
+            Invoke-Native 'python' '-B' 'tests/text_editing.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/text-editing'
+            Invoke-Native 'python' '-B' 'tests/credential_ui.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/credential-ui'
+            Invoke-Native 'python' '-B' 'tests/settings_ui.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/settings-ui'
+            Invoke-Native 'python' '-B' 'tests/office_roundtrip.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/office-roundtrip'
+            Invoke-Native 'python' '-B' 'tests/suggest_ui.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/suggest-ui'
+            Invoke-Native 'python' '-B' 'tests/repeat_ui.py' '--exe' 'build/lile-test.exe' '--output-dir' 'build/repeat-ui'
+            Invoke-Native 'python' '-B' 'tests/billing_ui.py' '--web-dir' 'web/dist' '--output-dir' 'build/billing-ui'
         }
-        if ($Live) { python -B tests/live.py --exe build/lile-test.exe --live }
+        if ($Live) { Invoke-Native 'python' '-B' 'tests/live.py' '--exe' 'build/lile-test.exe' '--live' }
     }
 } finally { Pop-Location }

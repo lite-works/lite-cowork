@@ -233,12 +233,16 @@ func TestRequestDropsResponseOnlyFields(t *testing.T) {
 		"previous_response_id":"resp_1",
 		"background":true,
 		"metadata":{"k":"v"},
+		"user":"u",
+		"service_tier":"auto",
+		"prompt_cache_key":"k",
+		"text":{"format":{"type":"text"}},
 		"max_output_tokens":512
 	}`))
 	if err != nil {
 		t.Fatalf("Request: %v", err)
 	}
-	for _, banned := range []string{`"store"`, `"include"`, `"previous_response_id"`, `"background"`, `"metadata"`} {
+	for _, banned := range []string{`"store"`, `"include"`, `"previous_response_id"`, `"background"`, `"metadata"`, `"user":"u"`, `"service_tier"`, `"prompt_cache_key"`, `"text"`} {
 		if strings.Contains(string(out), banned) {
 			t.Fatalf("request still contains %s: %s", banned, out)
 		}

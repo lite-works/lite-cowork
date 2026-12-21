@@ -11,7 +11,6 @@ export type BillingRecord = {
   completionTokens?: number;
 };
 export type Task = {
-  billing?: BillingRecord[];
   id: string;
   workspace: string;
   prompt: string;
@@ -23,6 +22,7 @@ export type Task = {
   error?: string;
   changes: Change[];
   repeatOf?: string;
+  billing?: BillingRecord[];
 };
 export type AppState = {
   local: boolean;

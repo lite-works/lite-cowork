@@ -131,7 +131,9 @@ type Task struct {
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
 	Attachments                                    []Attachment
-	// LiteIO is nil when a task may not read a window or tab.
+
+	// LiteIO is the broker of the optional local capability. It is nil when
+	// the task may not read a window or a tab.
 	LiteIO LiteIOBroker
 }
 
@@ -200,8 +202,12 @@ func (t Task) input(ctx context.Context, id string) error {
 	return nil
 }
 
-func (t Task) writeInputArchive(dst io.Writer) error {
+func (t Task) writeInputArchive(dst io.Writer) (result error) {
+	if err := ValidateAttachments(t.Attachments); err != nil {
+		return err
+	}
 	tw := tar.NewWriter(dst)
+	defer func() { result = errors.Join(result, tw.Close()) }()
 	put := func(name string, data []byte, mode int64) error {
 		uid := 1000
 		if strings.HasPrefix(name, "opt/skill/") || strings.HasPrefix(name, "opt/lite-attachment/") || name == "tmp/lile.cjs" {
@@ -241,10 +247,13 @@ func (t Task) writeInputArchive(dst io.Writer) error {
 			return put(target, b, 0755)
 		})
 	}
+	if err == nil && t.LiteIO != nil {
+		// The shim and its registration travel with the task. Without them the
+		// engines never see the optional local tools.
+		err = errors.Join(put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
+	}
 	if err == nil && len(t.Attachments) > 0 {
-		if err = ValidateAttachments(t.Attachments); err == nil {
-			err = tw.WriteHeader(&tar.Header{Name: "opt/lite-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
-		}
+		err = tw.WriteHeader(&tar.Header{Name: "opt/lite-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
 		for _, file := range t.Attachments {
 			if err != nil {
 				break
@@ -252,11 +261,12 @@ func (t Task) writeInputArchive(dst io.Writer) error {
 			err = put(path.Join("opt/lite-attachment", file.Name), file.Bytes, 0444)
 		}
 	}
-	if err == nil && t.LiteIO != nil {
-		err = errors.Join(put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
+	if err != nil {
+		return fmt.Errorf("staging files: %w", err)
 	}
-	return errors.Join(err, tw.Close())
+	return nil
 }
+
 func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -351,7 +361,9 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	return nil
 }
 
-// liteIOFrame routes only the optional local capability endpoints.
+// liteIOFrame routes one frame of the local capability. It reports whether
+// the frame belonged to the capability. Only the three narrow requests of the
+// task are reachable, so a task can never approve an action.
 func (t Task) liteIOFrame(frame struct {
 	gateway.Request
 	Out, Err string

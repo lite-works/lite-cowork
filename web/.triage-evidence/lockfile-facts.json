@@ -1,0 +1,25 @@
+{
+ "packages": {
+  "node_modules/glob": {
+   "version": "11.1.0",
+   "dev": true,
+   "range": "11.1.0"
+  },
+  "node_modules/minimatch": {
+   "version": "10.2.6",
+   "dev": true,
+   "range": "10.2.6"
+  },
+  "node_modules/workbox-build": {
+   "version": "7.4.1",
+   "dev": true,
+   "range": "7.4.1"
+  }
+ },
+ "dependents": [
+  "node_modules/filelist -> minimatch@^5.0.1",
+  "node_modules/glob -> minimatch@^10.1.1",
+  "node_modules/vite-plugin-pwa -> workbox-build@^7.3.0",
+  "node_modules/workbox-build -> glob@^11.0.1"
+ ]
+}

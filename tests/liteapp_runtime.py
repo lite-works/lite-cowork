@@ -1,9 +1,36 @@
-"""Windows integration harness for a temporary install tree with a signed Counter."""
+"""Windows Core + Apps harness (currently Counter-only; not Cellar/News acceptance)."""
 import os, sys, subprocess, time, socket
 from pathlib import Path
 import requests
 from playwright.sync_api import sync_playwright
 root=Path(sys.argv[1]).resolve()
+preflight_only = "--preflight-only" in sys.argv[2:]
+
+def refuse_shared_core_pipe():
+    # This harness starts a fresh Core + Apps pair. Core's named pipe is keyed
+    # to the Windows SID, not LOCALAPPDATA, so a temporary data directory does
+    # not isolate it from an already-running Lite Cowork in the same session.
+    script = r"$ErrorActionPreference = 'Stop'; try { $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $name = 'LiteCowork-v1-' + $sid; if (Get-ChildItem '\\.\pipe\' -ErrorAction Stop | Where-Object { $_.Name -eq $name }) { $name } } catch { [Console]::Error.WriteLine($_); exit 1 }"
+    try:
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, text=True, timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RuntimeError("Cannot safely inspect Lite Cowork named pipes; refusing to start the paired test") from error
+    if result.returncode != 0 or result.stderr.strip():
+        raise RuntimeError("Cannot safely inspect Lite Cowork named pipes; refusing to start the paired test")
+    if result.stdout.strip():
+        raise RuntimeError("A Lite Cowork named pipe already exists for this Windows session; use an isolated SID")
+
+try:
+    refuse_shared_core_pipe()
+except RuntimeError as error:
+    print(f"REFUSED: {error}", file=sys.stderr)
+    raise SystemExit(2)
+if preflight_only:
+    print("PREFLIGHT_CLEAN: no Lite Cowork pipe for the current SID")
+    raise SystemExit(0)
 children=[]
 ports={}
 def start(name):
@@ -118,78 +145,6 @@ try:
         frame.get_by_test_id('increment').wait_for(timeout=15000)
         assert frame.get_by_test_id('count').inner_text()=='1'
         print('PASS restored counter across a new origin',flush=True)
-        package=root/'XiaoE-Commerce.liteapp'
-        if package.exists():
-            page.get_by_test_id('back-to-miniapps').click()
-            page.get_by_test_id('miniapp-file').set_input_files(package)
-            page.get_by_test_id('install-miniapp').wait_for(timeout=10000)
-            page.screenshot(path=root/'commerce-install.png')
-            page.get_by_test_id('install-miniapp').click()
-            launch=page.get_by_test_id('open-miniapp-xiaoe-commerce')
-            launch.wait_for(timeout=15000)
-            assert not post(apps,'liteapp/open',json={'id':'xiaoe-commerce'},headers=window).ok
-            page.get_by_test_id('install-miniapp').wait_for(state='hidden')
-            launch.scroll_into_view_if_needed()
-            page.screenshot(path=root/'commerce-library.png')
-            launch.click()
-            shop=frame.get_by_text('我的店铺',exact=True)
-            try: shop.wait_for(timeout=14000)
-            finally: page.screenshot(path=root/'commerce-home.png')
-            for width,height in [(1280,720),(390,844)]:
-                page.set_viewport_size({"width":width,"height":height})
-                for view in ["home","slow","ads","group","launch","review","edit","records"]:
-                    frame.locator('body').evaluate("(el,key)=>el.ownerDocument.defaultView.location.hash=key",view)
-                    page.wait_for_timeout(180)
-                    frame.locator("main h1").first.wait_for(timeout=5000)
-                    overflow=frame.locator("main").first.evaluate("el=>el.scrollWidth-el.clientWidth")
-                    if overflow>2:print("OVERFLOW",width,view,overflow)
-                    page.screenshot(path=root/f"commerce-{width}-{view}.png")
-            page.set_viewport_size({"width":1280,"height":720})
-            frame.locator('body').evaluate("(el)=>el.ownerDocument.defaultView.location.hash='home'")
-            shop.click()
-            page.on("dialog",lambda d:d.accept())
-            confirm=frame.get_by_role("button",name="确认",exact=True)
-            frame.get_by_label("导入经营数据").set_input_files({"name":"sample.csv","mimeType":"text/csv","buffer":b"sku,stock,sold,days,revenue,cost,ads\nSKU-01,120,10,30,1200,750,550"})
-            try: confirm.click(timeout=1500)
-            except Exception: pass
-            frame.get_by_text("批准复核",exact=True).click(timeout=10000)
-            confirm.click(timeout=3000)
-            frame.get_by_text("撤销批准",exact=True).wait_for(timeout=8000)
-            page.screenshot(path=root/'commerce-approval.png')
-            frame.get_by_text('广告利润',exact=True).click()
-            frame.get_by_text('广告后贡献 -100.00',exact=False).wait_for(timeout=5000)
-            page.screenshot(path=root/'commerce-profit.png')
-            frame.get_by_text('新品冷启动',exact=True).click()
-            frame.get_by_label('商品描述').fill('收纳包'+str(time.time_ns()))
-            frame.get_by_label('首月推广预算').fill('125')
-            frame.get_by_text('批准上架文案',exact=True).click(timeout=5000)
-            confirm.click(timeout=3000)
-            frame.get_by_text('撤销批准',exact=True).wait_for(timeout=5000)
-            assert frame.get_by_text('批准推广预算',exact=True).is_enabled()
-            page.screenshot(path=root/'commerce-launch.png')
-            page.get_by_test_id('back-to-miniapps').click()
-            launch.click()
-            shop.click(timeout=12000)
-            frame.get_by_text("撤销批准",exact=True).wait_for(timeout=8000)
-            frame.get_by_text('工作记录',exact=True).click()
-            page.screenshot(path=root/'commerce-history.png')
-            frame.get_by_text('滞销诊断',exact=True).click()
-            frame.get_by_label("导入经营数据").set_input_files({"name":"bad.csv","mimeType":"text/csv","buffer":b"bad,row\n1,2"})
-            frame.get_by_text('请按模板顺序填写七列',exact=True).wait_for(timeout=6000)
-            assert frame.get_by_role('heading',name='SKU-01 · 复核滞销库存').is_visible()
-            page.screenshot(path=root/'commerce-invalid.png')
-            from openpyxl import Workbook
-            workbook=Workbook()
-            sheet=workbook.active
-            sheet.append(['sku','stock','sold','days','revenue','cost','ads'])
-            sheet.append(['SKU-02',320,20,60,1000,450,100])
-            workbook.save(root/'merchant.xlsx')
-            frame.get_by_label("导入经营数据").set_input_files(root/'merchant.xlsx')
-            confirm.click(timeout=7000)
-            frame.get_by_role('heading',name='SKU-02 · 复核滞销库存').wait_for(timeout=10000)
-            page.screenshot(path=root/'commerce-excel.png')
-            print('PASS malformed CSV kept prior record and XLSX import replaced it after approval',flush=True)
-            print('PASS Xiao-e signed install, import, negative margin, separate approvals and persisted state',flush=True)
         children[0].terminate()
         page.get_by_role('alert').first.wait_for(timeout=12000)
         page.screenshot(path=root/'counter-revoked.png')

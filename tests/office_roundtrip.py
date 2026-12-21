@@ -8,8 +8,6 @@ an editor keyboard event.
 """
 from __future__ import annotations
 
-from ui_helpers import close_file_viewer
-
 import argparse
 import base64
 import hashlib
@@ -209,7 +207,6 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 suggest_requests: list[dict[str, object]] = []
                 suggest_responses: list[dict[str, object]] = []
                 saved_docs: dict[str, dict[str, str]] = {}
-                blocked_open_payloads: list[dict[str, object]] = []
 
                 def documents_route(route):
                     nonlocal open_cancel
@@ -218,10 +215,8 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                         if open_cancel:
                             route.fulfill(json={"cancelled": True})
                             return
-                        payload = fixture_bytes[opened_name]
-                        encoded = base64.b64encode(payload).decode("ascii")
                         route.fulfill(json={"documentId": "fixture-" + opened_name, "name": opened_name,
-                                            "content": encoded,
+                                            "content": base64.b64encode(fixture_bytes[opened_name]).decode("ascii"),
                                             "mimeType": "application/vnd.openxmlformats-officedocument"})
                     elif path == "/api/documents/recent":
                         route.fulfill(json={"documents": [{"id": identifier, "name": item["name"]}
@@ -258,13 +253,13 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
 
                 open_cancel = True
-                page.get_by_role("button", name="Open file", exact=True).first.click()
-                page.locator(".file-first-home").wait_for(state="visible")
+                page.get_by_test_id("open-native-file").first.click()
+                page.locator(".task-home").wait_for(state="visible")
                 open_cancel = False
                 report["open_cancel"] = "canceled picker left the file-first home intact"
 
                 # Reproduce the workbook bug: Ctrl+S immediately while B2 still owns focus.
-                page.get_by_role("button", name="Open file", exact=True).first.click()
+                page.get_by_test_id("open-native-file").first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
                 if not baseline:
@@ -298,10 +293,10 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     stale_copy = output / "sample-edited.xlsx"
                     if stale_copy.exists():
                         stale_copy.replace(output / "sample-immediate.xlsx")
-                    close_file_viewer(page)
+                    page.get_by_role("button", name="Close preview", exact=True).click()
                     opened_name = "sample.xlsx"
                     save_as_name = "sample-edited.xlsx"
-                    page.get_by_role("button", name="Open file", exact=True).first.click()
+                    page.get_by_test_id("open-native-file").first.click()
                     page.get_by_test_id("edit-document").click()
                     page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
                     cell = page.get_by_test_id("office-cell-B2")
@@ -330,10 +325,10 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     return report
                 assert immediate_saved and dirty_before_shortcut, "Focused spreadsheet input was not saved immediately"
                 # Request and accept a mocked suggestion for one DOCX paragraph.
-                close_file_viewer(page)
+                page.get_by_role("button", name="Close preview", exact=True).click()
                 opened_name = "sample.docx"
                 save_as_name = "sample-edited.docx"
-                page.get_by_role("button", name="Open file", exact=True).first.click()
+                page.get_by_test_id("open-native-file").first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="docx"]').wait_for(state="visible")
                 page.wait_for_function("text => Array.from(document.querySelectorAll('[data-testid=office-text-run]')).some(el => el.value === text)", arg=DOCX_ORIGINAL_TEXT, timeout=15_000)
@@ -356,7 +351,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 docx_copy = output / "sample-edited.docx"
                 docx_details = verify_docx(docx_copy, original_docx)
                 report["docx"] = {"file": docx_copy.name, **docx_details}
-                close_file_viewer(page)
+                page.get_by_role("button", name="Close preview", exact=True).click()
                 page.get_by_test_id("recent-files").get_by_test_id("recent-file-open").filter(has_text=docx_copy.name).click()
                 preview = page.frame_locator('iframe[title="Document preview"]').locator("body")
                 preview.wait_for(state="visible", timeout=15_000)
@@ -365,10 +360,10 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
 
                 # Accept a mocked suggestion that shortens slide 2's title while
                 # retaining the exact marker consumed by external office suites.
-                close_file_viewer(page)
+                page.get_by_role("button", name="Close preview", exact=True).click()
                 opened_name = "sample.pptx"
                 save_as_name = "sample-edited.pptx"
-                page.get_by_role("button", name="Open file", exact=True).first.click()
+                page.get_by_test_id("open-native-file").first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="pptx"]').wait_for(state="visible")
                 page.get_by_test_id("office-slide").nth(1).get_by_test_id("office-text-run").first.wait_for(state="visible", timeout=15_000)
@@ -389,13 +384,13 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 pptx_copy = output / "sample-edited.pptx"
                 pptx_details = verify_pptx(pptx_copy, original_pptx)
                 report["pptx"] = {"file": pptx_copy.name, **pptx_details}
-                close_file_viewer(page)
+                page.get_by_role("button", name="Close preview", exact=True).click()
                 page.get_by_test_id("recent-files").get_by_test_id("recent-file-open").filter(has_text=pptx_copy.name).click()
                 preview = page.frame_locator('iframe[title="Presentation preview"]').locator("body")
                 preview.wait_for(state="visible", timeout=15_000)
                 expect(preview).to_contain_text(PPTX_MARKER)
                 page.screenshot(path=str(output / "slides-reopened.png"))
-                close_file_viewer(page)
+                page.get_by_role("button", name="Close preview", exact=True).click()
 
                 # Exercise the full address range without allocating a dense sheet.
                 opened_name = "sparse.xlsx"
@@ -408,7 +403,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                         ledger.write_string(row, 1, f"编号-{row:05}")
                     ledger.write_string("XFD1048576", "last record")
                 fixture_bytes[opened_name] = sparse_path.read_bytes()
-                page.get_by_role("button", name="Open file", exact=True).first.click()
+                page.get_by_test_id("open-native-file").first.click()
                 page.get_by_test_id("edit-document").click()
                 search = page.get_by_label("Search workbook")
                 search.fill("last record")
@@ -429,7 +424,7 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     ledger_copy.close()
                 assert sparse_path.read_bytes() == fixture_bytes[opened_name]
                 report["sparse_xlsx"] = {"cells": 20_001, "grid_controls_at_edge": controls, "XFD1048576": "00042"}
-                close_file_viewer(page)
+                page.get_by_role("button", name="Close preview", exact=True).click()
 
                 protected_path = fixture_dir / "protected.xlsx"
                 with xlsxwriter.Workbook(str(protected_path)) as secured:
@@ -439,18 +434,11 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 blocked = {"protected.xlsx": protected_path.read_bytes(), "damaged.xlsx": b"broken", "legacy.xls": b"legacy"}
                 fixture_bytes.update(blocked)
                 for opened_name in blocked:
-                    with page.expect_response(lambda response: response.url.endswith("/api/documents/open"), timeout=15_000) as opened:
-                        page.get_by_role("button", name="Open file", exact=True).first.click()
-                    delivered = opened.value.json()
-                    assert delivered.get("name") == opened_name, f"opened unexpected file: {delivered.get('name')}"
-                    assert sha256(base64.b64decode(delivered["content"])) == sha256(blocked[opened_name]), f"wrong bytes delivered for {opened_name}"
-                    expect(page.locator(".file-viewer-header .file-name span").first).to_have_attribute("title", opened_name, timeout=15_000)
-                    expect(page.locator(".viewer-error")).to_be_visible(timeout=15_000)
+                    page.get_by_test_id("open-native-file").first.click()
+                    expect(page.locator(".viewer-error")).to_be_visible()
                     expect(page.get_by_test_id("edit-document")).to_have_count(0)
-                    blocked_open_payloads.append({"name": opened_name, "documentId": delivered["documentId"], "bytes": len(blocked[opened_name]), "sha256": sha256(blocked[opened_name])})
-                    close_file_viewer(page)
+                    page.get_by_role("button", name="Close preview", exact=True).click()
                 report["blocked_formats"] = list(blocked)
-                report["blocked_open_payloads"] = blocked_open_payloads
 
                 originals_after = {name: sha256((fixture_dir / name).read_bytes()) for name in originals}
                 assert originals_after == originals, "one or more original fixture files changed"

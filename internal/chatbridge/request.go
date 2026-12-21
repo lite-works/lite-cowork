@@ -79,14 +79,33 @@ type chatToolFunc struct {
 }
 
 // Request converts a Responses API request body into a Chat Completions
-// request body. Response-only fields (store, include, previous_response_id,
-// metadata, background, service_tier, ...) are dropped because they are not
-// understood by Chat Completions providers.
+// request body.
+//
+// The fields that only the responses protocol knows are dropped, because a
+// chat completions destination does not understand them:
+//
+//   - store, include, previous_response_id, background, service_tier,
+//     metadata, user, prompt_cache_key and text (the response format)
+//   - the reasoning summary and the encrypted reasoning content; only the
+//     reasoning effort survives, as reasoning_effort
+//   - the input items that carry replayed state instead of conversation
+//     content: reasoning, reasoning_summary, compaction, local_shell_call,
+//     local_shell_call_output, computer_call, computer_call_output,
+//     web_search_call, file_search_call and image_generation_call
+//   - the built-in server tools, which have no chat counterpart
+//   - the tool choice of the allowed tools, which keeps only its automatic
+//     subset
+//
+// The fields are renamed where the chat protocol names them differently:
+// max_output_tokens becomes max_completion_tokens, reasoning.effort becomes
+// reasoning_effort and the content parts of a message become plain text or
+// image parts.
 //
 // The conversion preserves the model name, the system instructions, the
-// conversation items, function and custom tool declarations and the tool
-// choice. Streaming is enabled unless the caller explicitly asked for a
-// non-streaming Responses request.
+// conversation items, function and custom tool declarations, the tool choice,
+// the parallel tool calls, the output limit, the temperature, the top p and
+// the stream choice. Streaming is enabled unless the caller explicitly asked
+// for a non-streaming Responses request.
 func Request(data []byte) ([]byte, error) {
 	if len(data) == 0 {
 		return nil, errors.New("chatbridge: empty request body")

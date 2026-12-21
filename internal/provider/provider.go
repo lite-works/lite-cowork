@@ -236,6 +236,30 @@ func (c Config) Endpoint(engine string) string {
 	return base + path
 }
 
+// ProtocolFor returns the wire protocol the destination speaks for the given
+// engine.
+//
+// The standard native OpenRouter destination serves the Codex engine with the
+// chat protocol, because only its chat completions report the cost and the
+// generation identifier of a call, and the Claude engine with the messages
+// protocol. Every other destination always speaks the protocol it was
+// configured with.
+func (c Config) ProtocolFor(engine string) string {
+	provider := strings.ToLower(strings.TrimSpace(c.Provider))
+	if provider == "" {
+		provider = ProviderOpenRouter
+	}
+	if provider == ProviderOpenRouter {
+		switch strings.ToLower(strings.TrimSpace(engine)) {
+		case EngineClaude:
+			return ProtocolMessages
+		default:
+			return ProtocolChat
+		}
+	}
+	return c.Protocol
+}
+
 // Authorize prepares an outgoing request. It sets the content type, the
 // version header the messages protocol needs and the credential header the
 // destination expects. The credential is never written to the request URL, a
@@ -267,30 +291,6 @@ func (c Config) Authorize(r *http.Request) {
 	} else {
 		r.Header.Set("Authorization", "Bearer "+key)
 	}
-}
-
-// ProtocolFor returns the wire protocol the destination speaks for the given
-// engine.
-//
-// The standard native OpenRouter destination serves the Codex engine with the
-// chat protocol, because only its chat completions report the cost and the
-// generation identifier of a call, and the Claude engine with the messages
-// protocol. Every other destination always speaks the protocol it was
-// configured with.
-func (c Config) ProtocolFor(engine string) string {
-	provider := strings.ToLower(strings.TrimSpace(c.Provider))
-	if provider == "" {
-		provider = ProviderOpenRouter
-	}
-	if provider == ProviderOpenRouter {
-		switch strings.ToLower(strings.TrimSpace(engine)) {
-		case EngineClaude:
-			return ProtocolMessages
-		default:
-			return ProtocolChat
-		}
-	}
-	return c.Protocol
 }
 
 // resolveProtocol returns the protocol of a destination. A requested protocol

@@ -385,7 +385,7 @@ func command() (resultErr error) {
 		if err != nil {
 			return err
 		}
-		defer app.Close()
+		defer func() { resultErr = errors.Join(resultErr, app.Close()) }()
 		static, err := fs.Sub(web.FS, "dist")
 		if err != nil {
 			return err

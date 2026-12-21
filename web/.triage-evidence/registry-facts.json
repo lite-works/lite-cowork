@@ -1,0 +1,38 @@
+{
+  "installed": {"glob": "11.1.0", "minimatch": "10.2.6", "workbox-build": "7.4.1"},
+  "dev_flags": {"glob": true, "minimatch": true, "workbox-build": true},
+  "advisories": {
+    "glob": [
+      {"id": "GHSA-3g3m-2fjr-6pw4", "range": ">=9.0.0 <13.0.7", "fixed_in": "13.0.7"},
+      {"id": "GHSA-c6wh-w8c3-cv3g", "range": "<=14.0.5", "fixed_in": "14.0.6"}
+    ],
+    "minimatch": [
+      {"id": "GHSA-g3hv-75wg-m249", "range": ">=7.0.0 <11.0.1", "fixed_in": "11.0.1"},
+      {"id": "GHSA-c859-jr93-m5j4", "range": ">=7.4.0 <=11.0.7", "fixed_in": "11.0.8"}
+    ],
+    "workbox-build": [{"id": "via glob", "note": "no fixed workbox-build release; latest is 7.4.1"}]
+  },
+  "registry_facts": {
+    "glob_11_line": ["11.0.0", "11.0.1", "11.0.2", "11.0.3", "11.1.0"],
+    "glob_14_line": ["14.0.0", "14.0.1", "14.0.2", "14.0.3", "14.0.4", "14.0.5", "14.0.6", "14.0.7", "14.0.8", "14.0.9"],
+    "glob_14_0_6_7_minimatch": "^11.0.5",
+    "glob_14_0_8_9_minimatch": "^11.0.8",
+    "glob_13_0_7_minimatch": "^10.2.2",
+    "glob_15_0_5_minimatch": "^11.0.13",
+    "glob_14_engines": "18 || 20 || >=22",
+    "glob_15_engines": "20 || >=22",
+    "minimatch_latest": "11.0.13",
+    "workbox_build_latest": "7.4.1",
+    "workbox_build_glob_range": "^11.0.1",
+    "local_node": "v25.1.0",
+    "web_package_json_engines": "absent"
+  },
+  "compatibility_evidence": {
+    "only_glob_dependent": "node_modules/workbox-build -> glob ^11.0.1",
+    "workbox_build_call": "globSync(globPattern, { cwd: globDirectory, follow: globFollow, ignore: globIgnores }) in build/lib/get-file-details.js",
+    "glob_14_readme": "import { glob, globSync, globIterate, globIterateSync, Glob } from 'glob'; globSync(pattern: string | string[], options?: GlobOptions) => string[] | Path[]",
+    "glob_15_readme": "same named exports incl. globSync",
+    "filelist_minimatch": "^5.0.1 (outside >=7.0.0 advisory range)"
+  },
+  "npm_audit_fix_dry_run": {"added": [], "removed": [], "changed": [], "moderate_remaining": 3}
+}

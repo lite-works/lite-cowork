@@ -233,7 +233,13 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if !local || decode(&pkg) != nil || !validPackagePath(pkg.Path) {
 			return errors.New("invalid LiteApp package")
 		}
-		if err := a.openManager("file:" + pkg.Path); err != nil {
+		var err error
+		if a.OpenManager != nil {
+			err = a.openManager("file:" + pkg.Path)
+		} else {
+			err = openApps("file:" + pkg.Path)
+		}
+		if err != nil {
 			return err
 		}
 		ok()
@@ -347,6 +353,16 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		if !local && t.LiteIO != nil {
 			return errors.New("Lite IO is available on the local Windows host only")
+		}
+		if !local {
+			for _, id := range []string{t.ID, t.Parent, t.RepeatOf} {
+				if id == "" {
+					continue
+				}
+				if source, err := a.task(id); err == nil && source.LiteIO != nil {
+					return errors.New("Lite IO tasks are local only")
+				}
+			}
 		}
 		res, err := a.startWithAttachment(t, attachments)
 		respond(w, res, err)
@@ -596,7 +612,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			if len(a.running) > 0 {
 				return errors.New("wait for running tasks or cancel them before stopping")
 			}
-			a.stopping = true
+			a.stopping.Store(true)
 			respond(w, object{"ok": true, "pid": os.Getpid()}, nil)
 			go a.stop()
 		default:

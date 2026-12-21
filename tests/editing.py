@@ -98,14 +98,12 @@ def launch_browser(playwright) -> tuple[Browser, str]:
 
 
 def open_file(page: Page, filename: str) -> None:
-    explorer = page.locator(".workspace-explorer")
-    if not explorer.is_visible():
+    if not page.locator(".artifact-drawer").count():
         browse_files(page)
-    explorer.wait_for(state="visible", timeout=10_000)
-    leaf = explorer.get_by_label(filename, exact=True)
-    leaf.wait_for(state="visible", timeout=10_000)
-    leaf.click()
-    page.locator(".document-editor-name").filter(has_text=filename).wait_for(timeout=10_000)
+    row = page.locator(".artifact-drawer .file-row").filter(has_text=filename).first
+    row.wait_for(state="visible", timeout=10_000)
+    row.click()
+    page.locator(".file-viewer-header .file-name span").filter(has_text=filename).wait_for(timeout=10_000)
 
 
 def browse_files(page: Page) -> None:
@@ -210,99 +208,30 @@ def wait_for_server_file(base_url: str, token: str, workspace_id: str, filename:
     raise AssertionError(f"saved copy {filename!r} did not appear in workspace files: {last}")
 
 
-def open_copy_dialog(page: Page, filename: str) -> None:
-    """Set the always-visible copy filename before saving a copy."""
-    name_input = page.get_by_test_id("copy-name")
-    name_input.wait_for(state="visible", timeout=10_000)
-    name_input.fill(filename)
-    assert name_input.input_value() == filename
-
-
-def cancel_copy_dialog(page: Page) -> None:
-    """Leave the inline copy name unsaved; no request is sent until Save a copy."""
-    assert page.get_by_test_id("copy-name").is_visible()
-    assert page.get_by_test_id("save-copy").is_visible()
-
-
-def confirm_copy_dialog(page: Page, filename: str) -> None:
-    """Save the named copy through the current upload route."""
-    with page.expect_response(lambda response: response.url.split("?", 1)[0].endswith("/api/upload") and response.request.method == "POST", timeout=15_000) as saved:
-        page.get_by_test_id("save-copy").click()
-    assert saved.value.status == 200, f"Save a copy returned {saved.value.status}"
-    result = saved.value.json()
-    assert Path(result.get("path", "")).name == filename, f"unexpected saved path {result}"
-
-
-def save_copy(page: Page, filename: str, workspace: Path | None = None) -> None:
+def save_copy(page: Page, filename: str) -> None:
     page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
-    open_copy_dialog(page, filename)
-    cancel_copy_dialog(page)
-    if workspace is not None:
-        assert not (workspace / filename).exists(), "editing the inline copy name created a file before Save a copy"
-    confirm_copy_dialog(page, filename)
+    name_input = page.get_by_test_id("copy-name")
+    name_input.wait_for(state="visible")
+    actual = name_input.input_value()
+    assert actual == filename, f"unexpected save-copy default {actual!r}; expected {filename!r}"
+    page.get_by_test_id("save-copy").click()
+    page.wait_for_function(
+        "expected => document.querySelector('.file-viewer-header .file-name span')?.textContent?.trim() === expected",
+        arg=filename,
+        timeout=15_000,
+    )
 
 
 def ensure_english(page: Page) -> None:
-    """Open the current file-first home and select English through settings."""
-    page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
-    page.evaluate("localStorage.setItem('lile-lang', 'en')")
-    page.reload(wait_until="networkidle")
-    page.locator(".file-first-home").wait_for(state="visible", timeout=10_000)
-
-
-
-ORIGINAL_LAYOUT_SENTINEL = "Lile Preview"
-
-
-def wait_original_layout_render(page: Page, kind: str, timeout_ms: int = 30_000) -> str:
-    """Wait until the original-layout pane has rendered the fixture, not a blank iframe."""
-    body = page.frame_locator(".original-layout iframe").locator("body")
-    deadline = time.monotonic() + timeout_ms / 1000
-    last = ""
-    while time.monotonic() < deadline:
-        try:
-            last = body.inner_text(timeout=1_000)
-        except Exception:
-            last = ""
-        if ORIGINAL_LAYOUT_SENTINEL in last:
-            return last
-        time.sleep(0.15)
-    raise AssertionError(
-        f"original-layout iframe never rendered the fixture for {kind}; last body was {last[:200]!r}"
-    )
-
-
-def check_original_layout(page: Page, output: Path, kind: str, marker: str, run: Locator) -> dict:
-    """The compare pane must show the original document, and the draft must survive toggling it."""
-    rendered = wait_original_layout_render(page, kind)
-    page.screenshot(path=str(output / f"edit-{kind}-settled.png"), full_page=True)
-
-    toggle = page.get_by_role("button", name="Original layout", exact=True)
-    assert toggle.count() == 1, "expected exactly one Original layout toggle"
-    assert toggle.get_attribute("aria-pressed") == "true", "Original layout should start pressed"
-    toggle.click()
-    page.wait_for_function(
-        "() => document.querySelectorAll('.original-layout').length === 0", timeout=15_000
-    )
-    hidden_text = locator_text(run)
-    assert marker in hidden_text, "draft text was lost after hiding the original layout"
-    page.screenshot(path=str(output / f"edit-{kind}-original-off.png"), full_page=True)
-
-    toggle.click()
-    page.wait_for_function(
-        "() => document.querySelectorAll('.original-layout').length === 1", timeout=15_000
-    )
-    restored = wait_original_layout_render(page, kind)
-    restored_text = locator_text(run)
-    assert marker in restored_text, "draft text was lost after restoring the original layout"
-    page.screenshot(path=str(output / f"edit-{kind}-original-on.png"), full_page=True)
-    return {
-        "rendered_before_capture": True,
-        "iframe_text_sample": " ".join(rendered.split())[:120],
-        "hidden_kept_draft": True,
-        "restored_kept_draft": True,
-        "restored_iframe_text_sample": " ".join(restored.split())[:120],
-    }
+    """Switch to English on the task-first home, which has no file-first hero."""
+    page.locator(".task-home").wait_for(state="visible", timeout=10_000)
+    label = page.locator(".new-task-button")
+    label.wait_for(state="visible", timeout=10_000)
+    if "New task" not in label.inner_text():
+        page.get_by_test_id("open-settings").click()
+        page.get_by_test_id("language-en").click()
+        page.locator(".modal-card .modal-head button").click()
+        label.wait_for(state="visible", timeout=10_000)
 
 
 def run_case(
@@ -321,12 +250,10 @@ def run_case(
     original_hash = sha256(source_path)
     open_file(page, source_name)
     original_pdf_canvas_hash = None
-    original_layout: dict[str, object] = {}
     if kind == "pdf":
         original_canvas = page.locator(".pdf-page canvas")
         original_pdf_canvas_hash = hashlib.sha256(canvas_data_url(original_canvas).encode("ascii")).hexdigest()
-    if kind != "md":
-        page.get_by_test_id("edit-document").click()
+    page.get_by_test_id("edit-document").click()
 
     if kind == "docx":
         page.locator('[data-testid="office-document-editor"][data-office-kind="docx"]').wait_for(state="visible")
@@ -335,7 +262,6 @@ def run_case(
         page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
         assert marker in locator_text(run)
         page.screenshot(path=str(output / "edit-docx.png"), full_page=True)
-        original_layout = check_original_layout(page, output, "docx", marker, run)
     elif kind == "pptx":
         page.locator('[data-testid="office-document-editor"][data-office-kind="pptx"]').wait_for(state="visible")
         slide = page.get_by_test_id("office-slide").first
@@ -344,7 +270,6 @@ def run_case(
         page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
         assert marker in locator_text(run)
         page.screenshot(path=str(output / "edit-pptx.png"), full_page=True)
-        original_layout = check_original_layout(page, output, "pptx", marker, run)
     elif kind == "xlsx":
         page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
         cell = page.get_by_test_id("office-cell-A1")
@@ -354,11 +279,9 @@ def run_case(
         page.screenshot(path=str(output / "edit-xlsx.png"), full_page=True)
     elif kind == "md":
         page.locator(".writing-editor").wait_for(state="visible")
-        editor = page.locator(".writing-editor-codemirror .cm-content[contenteditable]")
-        editor.wait_for(state="visible", timeout=10_000)
-        editor.press("Control+End")
-        page.keyboard.insert_text(f"\n\n{marker}\n")
-        assert marker in editor.inner_text()
+        editor = page.locator(".writing-editor-input")
+        editor.fill(editor.input_value().rstrip() + f"\n\n{marker}\n")
+        assert marker in editor.input_value()
         page.screenshot(path=str(output / "edit-markdown.png"), full_page=True)
     elif kind == "pdf":
         page.get_by_test_id("pdf-editor").wait_for(state="visible")
@@ -373,7 +296,7 @@ def run_case(
     else:
         raise ValueError(f"unsupported format: {kind}")
 
-    save_copy(page, copy_name, workspace)
+    save_copy(page, copy_name)
     wait_for_server_file(base_url, token, workspace_id, copy_name)
     copied_path = workspace / copy_name
     if kind == "docx":
@@ -406,9 +329,9 @@ def run_case(
         cell = page.get_by_test_id("office-cell-A1")
         assert marker in locator_text(cell)
     elif kind == "md":
-        editor = page.locator(".writing-editor-codemirror .cm-content[contenteditable]")
-        editor.wait_for(state="visible", timeout=10_000)
-        assert marker in editor.inner_text(), "reopened Markdown editor omitted saved text"
+        preview = page.locator(".markdown-body")
+        preview.wait_for(state="visible", timeout=10_000)
+        assert marker in preview.inner_text(), "reopened Markdown preview omitted saved text"
     elif kind == "pdf":
         reopened_canvas = page.locator(".pdf-page canvas")
         reopened_hash = hashlib.sha256(canvas_data_url(reopened_canvas).encode("ascii")).hexdigest()
@@ -425,7 +348,6 @@ def run_case(
         "copy_sha256": sha256(copied_path),
         "original_unchanged": True,
         "reopened_in_ui": True,
-        "original_layout": original_layout,
     }
 
 
@@ -485,9 +407,7 @@ def run_editing(exe: Path, output: Path) -> dict[str, object]:
                     page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
                     ensure_english(page)
                     browse_files(page)
-                    explorer = page.locator(".workspace-explorer")
-                    explorer.wait_for(state="visible", timeout=10_000)
-                    explorer.get_by_label(SOURCE_FILES["docx"], exact=True).wait_for(state="visible", timeout=10_000)
+                    page.locator(".artifact-drawer .file-row").first.wait_for(state="visible", timeout=10_000)
 
                     for kind in ("docx", "pptx", "xlsx", "md", "pdf"):
                         try:

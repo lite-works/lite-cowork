@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 
 	"lile/internal/miniapp"
 	"lile/internal/provider"
@@ -163,8 +165,8 @@ func TestManagerTicketIsSingleUseAndScoped(t *testing.T) {
 // application belong to its session and that the session ends on request.
 func TestManagerCapabilitiesNeedALiveSession(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
-	a, _, h := testApp(t)
-	data, public := signedPackage(t, "news", []string{"storage"})
+	a, state, h := testApp(t)
+	data, public := signedPackage(t, "news", []string{"storage", "base"})
 	trustPackage(t, public)
 
 	a.OpenManager = func(string) error { return nil }
@@ -185,6 +187,10 @@ func TestManagerCapabilitiesNeedALiveSession(t *testing.T) {
 		map[string]string{"X-LiteApp-Window": launched.Window, "Content-Type": "application/octet-stream"}, data)
 	if install.Code != 200 {
 		t.Fatalf("install failed: %d %s", install.Code, install.Body.String())
+	}
+	installedHash := appHash("news")
+	if installedHash == "" {
+		t.Fatal("installed signed package has no digest")
 	}
 	open := managerRequest(t, h, "POST", "/api/liteapp/open",
 		map[string]string{"X-LiteApp-Window": launched.Window, "Content-Type": "application/json"},
@@ -218,6 +224,38 @@ func TestManagerCapabilitiesNeedALiveSession(t *testing.T) {
 	if read.Code != 200 || !bytes.Contains(read.Body.Bytes(), []byte(`"count":1`)) {
 		t.Fatalf("storage.get failed: %d %s", read.Code, read.Body.String())
 	}
+	var baseCalls atomic.Int32
+	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		baseCalls.Add(1)
+		if req.Method != http.MethodPost || req.URL.Path != "/v1/chat/completions" {
+			t.Errorf("provider request = %s %s", req.Method, req.URL.Path)
+		}
+		if req.Header.Get("Authorization") != "" {
+			t.Errorf("no-auth provider received authorization header %q", req.Header.Get("Authorization"))
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Errorf("read provider request: %v", err)
+		}
+		if !strings.Contains(string(body), `"content":"Summarize saved business notes"`) || !strings.Contains(string(body), `"tool_choice":"none"`) || strings.Contains(string(body), `"tools"`) {
+			t.Errorf("unexpected signed app base payload: %s", body)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"Generated signed app summary"}}]}`)
+	}))
+	defer providerServer.Close()
+	configured := request(t, h, http.MethodPost, "/api/settings", map[string]any{
+		"provider": "openai", "baseUrl": providerServer.URL + "/v1", "protocol": "chat", "model": "synthetic-test", "auth": "bearer", "noAuth": true,
+	})
+	if configured.Code != http.StatusOK {
+		t.Fatalf("configure local synthetic provider: %d %s", configured.Code, configured.Body.String())
+	}
+	generated := managerRequest(t, h, "POST", "/api/app-bridge/news",
+		map[string]string{"X-LiteApp-Session": launch.Session, "Content-Type": "application/json"},
+		[]byte(`{"method":"base.generateText","prompt":"Summarize saved business notes"}`))
+	if generated.Code != http.StatusOK || !bytes.Contains(generated.Body.Bytes(), []byte(`"value":"Generated signed app summary"`)) || baseCalls.Load() != 1 {
+		t.Fatalf("base.generateText failed: %d %s (calls %d)", generated.Code, generated.Body.String(), baseCalls.Load())
+	}
 	// A permission the application never asked for stays closed.
 	denied := managerRequest(t, h, "POST", "/api/app-bridge/news",
 		map[string]string{"X-LiteApp-Session": launch.Session, "Content-Type": "application/json"},
@@ -236,6 +274,61 @@ func TestManagerCapabilitiesNeedALiveSession(t *testing.T) {
 		[]byte(`{"method":"storage.get","key":"a"}`))
 	if after.Code == 200 {
 		t.Fatal("a closed session still reached the capabilities")
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Restart the host on the same durable state directory. The signed package
+	// and the operator's saved business data must survive, while the old live
+	// session stays closed.
+	a, err := Open(state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close() })
+	h = a.Handler(fstest.MapFS{})
+	staleSession := managerRequest(t, h, "POST", "/api/app-bridge/news",
+		map[string]string{"X-LiteApp-Session": launch.Session, "Content-Type": "application/json"}, []byte(`{"method":"storage.get","key":"a"}`))
+	if staleSession.Code != http.StatusNotFound {
+		t.Fatalf("pre-restart session returned %d after restart: %s", staleSession.Code, staleSession.Body.String())
+	}
+	persisted, err := os.ReadFile(filepath.Join(a.miniappRoot("news"), "package.liteapp"))
+	if err != nil || !bytes.Equal(persisted, data) || appHash("news") != installedHash {
+		t.Fatalf("signed package did not persist across host restart: %v", err)
+	}
+	manifest, _, err := miniapp.Verify(persisted)
+	if err != nil || manifest.ID != "news" {
+		t.Fatalf("persisted package failed signature verification: manifest=%q err=%v", manifest.ID, err)
+	}
+	a.OpenManager = func(string) error { return nil }
+	if err := a.openManager("news"); err != nil {
+		t.Fatal(err)
+	}
+	restartedClaim := managerRequest(t, h, "POST", "/api/liteapp/claim", map[string]string{"X-LiteApp-Launch": managerTicket(t, a)}, nil)
+	if restartedClaim.Code != http.StatusOK {
+		t.Fatalf("restarted manager claim failed: %d %s", restartedClaim.Code, restartedClaim.Body.String())
+	}
+	var restartedWindow struct {
+		Window string `json:"window"`
+	}
+	if err := json.Unmarshal(restartedClaim.Body.Bytes(), &restartedWindow); err != nil || restartedWindow.Window == "" {
+		t.Fatalf("invalid restarted manager claim: %s err=%v", restartedClaim.Body.String(), err)
+	}
+	restartedOpen := managerRequest(t, h, "POST", "/api/liteapp/open",
+		map[string]string{"X-LiteApp-Window": restartedWindow.Window, "Content-Type": "application/json"}, []byte(`{"id":"news"}`))
+	if restartedOpen.Code != http.StatusOK {
+		t.Fatalf("reopened app failed: %d %s", restartedOpen.Code, restartedOpen.Body.String())
+	}
+	var reopenedSession struct {
+		Session string `json:"session"`
+	}
+	if err := json.Unmarshal(restartedOpen.Body.Bytes(), &reopenedSession); err != nil || reopenedSession.Session == "" {
+		t.Fatalf("invalid reopened app session: %s err=%v", restartedOpen.Body.String(), err)
+	}
+	restored := managerRequest(t, h, "POST", "/api/app-bridge/news",
+		map[string]string{"X-LiteApp-Session": reopenedSession.Session, "Content-Type": "application/json"}, []byte(`{"method":"storage.get","key":"a"}`))
+	if restored.Code != http.StatusOK || !bytes.Contains(restored.Body.Bytes(), []byte(`"count":1`)) {
+		t.Fatalf("saved business data did not survive host restart: %d %s", restored.Code, restored.Body.String())
 	}
 }
 
@@ -369,6 +462,61 @@ func TestManagerReplyUsesTheHostService(t *testing.T) {
 	}
 	if reply.Type != "reply" || reply.Message != "the store is closed" {
 		t.Fatalf("unexpected reply: %s", answer)
+	}
+}
+
+func TestBaseGenerateTextPermissionAndLimits(t *testing.T) {
+	a, _, _ := testApp(t)
+	manifest := miniapp.Manifest{ID: "base-probe", Permissions: []string{"ai"}}
+	session := &liteSession{id: manifest.ID, key: "synthetic-base-session", manifest: manifest, owner: a}
+	a.sessions.Store(session.key, session)
+	call := func(prompt string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"method": "base.generateText", "prompt": prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/app-bridge/"+manifest.ID, bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:43210"
+		req.Host = "127.0.0.1"
+		req.Header.Set("X-LiteApp-Session", session.key)
+		res := httptest.NewRecorder()
+		a.capabilityHTTP(res, req, manifest.ID)
+		return res
+	}
+	if res := call("Use only supplied facts"); res.Code != http.StatusForbidden {
+		t.Fatalf("base.generateText with ai but no base permission = %d %s", res.Code, res.Body)
+	}
+
+	manifest.Permissions = []string{"base"}
+	session.manifest = manifest
+	config := provider.Config{Provider: provider.ProviderOpenRouter, BaseURL: "https://openrouter.ai/api/v1", Model: "openai/gpt-4o-mini", Key: "synthetic-provider-key"}
+	previousConfig, previousClient := appComposerConfig, appComposerClient
+	appComposerConfig = func(*App) (provider.Config, error) { return config, nil }
+	calls := 0
+	appComposerClient = &http.Client{Transport: suggestionRoundTripper(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Header.Get("Authorization") != "Bearer synthetic-provider-key" {
+			t.Fatalf("authorization = %q", req.Header.Get("Authorization"))
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), `"content":"Use only supplied facts"`) || !strings.Contains(string(body), `"tool_choice":"none"`) || strings.Contains(string(body), `"tools"`) {
+			t.Fatalf("unexpected base generation payload: %s", body)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"finish_reason":"stop","message":{"content":"Generated text"}}]}`)), Header: make(http.Header)}, nil
+	})}
+	t.Cleanup(func() { appComposerConfig, appComposerClient = previousConfig, previousClient })
+	if res := call("Use only supplied facts"); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"value":"Generated text"`) {
+		t.Fatalf("base.generateText with permission = %d %s", res.Code, res.Body)
+	}
+	if res := call(strings.Repeat("x", 64001)); res.Code != http.StatusBadGateway {
+		t.Fatalf("oversized base prompt = %d %s", res.Code, res.Body)
+	}
+	if calls != 1 {
+		t.Fatalf("provider calls = %d, want only the authorized bounded request", calls)
 	}
 }
 

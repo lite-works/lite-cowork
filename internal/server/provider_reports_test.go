@@ -37,8 +37,8 @@ func TestReportQuestion(t *testing.T) {
 			t.Fatal("wrong report provider")
 		}
 		var payload object
-		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["tool_choice"] != nil || payload["tools"] != nil {
-			t.Fatal("expected plain chat payload")
+		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["tool_choice"] != "none" || payload["tools"] != nil {
+			t.Fatal("expected tool-free chat payload")
 		}
 		if upstream != 200 {
 			return jsonResponse(upstream, `{"error":"private provider details"}`), nil
@@ -118,7 +118,7 @@ func TestPlainConversationNoDocker(t *testing.T) {
 	t.Cleanup(func() { appComposerClient = original })
 	appComposerClient = &http.Client{Transport: suggestionRoundTripper(func(r *http.Request) (*http.Response, error) {
 		var payload object
-		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["tools"] != nil || payload["tool_choice"] != nil {
+		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload["tools"] != nil || payload["tool_choice"] != "none" {
 			t.Error("unexpected tools")
 		}
 		return jsonResponse(200, `{"choices":[{"finish_reason":"stop","message":{"content":"42"}}]}`), nil

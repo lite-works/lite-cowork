@@ -224,7 +224,7 @@ func (m *Manager) handleAPI(w http.ResponseWriter, r *http.Request, next http.Ha
 		next.ServeHTTP(w, r)
 		return
 	}
-	if r.URL.Path == "/api/apps/package" {
+	if path == "/api/apps/package" {
 		http.Error(w, "CLI required", http.StatusForbidden)
 		return
 	}

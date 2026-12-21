@@ -35,7 +35,7 @@ func newHostBundle(t *testing.T) *hostBundle {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	t.Cleanup(func() { _ = app.Close() })
 	auth, err := pairing.New(dir, 8080)
 	if err != nil {
 		t.Fatal(err)
