@@ -24,7 +24,7 @@ export function MarkdownViewer({ content, path, baseline, workspace, task }: { c
       const query = new URLSearchParams({ workspace, path: relative }); if (task) query.set('task', task);
       return `src=${quote}/api/file?${query.toString()}${quote}`;
     });
-    return DOMPurify.sanitize(withLocalImages, { USE_PROFILES: { html: true }, ALLOWED_URI_REGEXP: /^(?:(?:data:image\/(?:png|jpeg|gif|webp);base64,)|\/api\/file\?workspace=|#)/i });
+    return DOMPurify.sanitize(withLocalImages, { USE_PROFILES: { html: true }, FORBID_TAGS: ['style', 'video', 'audio', 'source'], FORBID_ATTR: ['style', 'srcset', 'poster', 'background'], ALLOWED_URI_REGEXP: /^(?:(?:data:image\/(?:png|jpeg|gif|webp);base64,)|\/api\/file\?workspace=|#)/i });
   }, [content, path, workspace, task]);
   useEffect(() => {
     if (!sourceOpen || !mount.current) return;

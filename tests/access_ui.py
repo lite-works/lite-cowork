@@ -105,7 +105,9 @@ def set_full_mode(page: Page) -> None:
 def open_notes(page: Page) -> None:
     browse = page.get_by_test_id("open-documents")
     if not browse.is_visible():
-        page.get_by_test_id("menu").click()
+        menu = page.get_by_test_id("menu")
+        if menu.count() and menu.is_visible():
+            menu.click()
         browse.wait_for(state="visible", timeout=5_000)
     browse.click()
     file_row = page.locator("button.file-row").filter(has_text="notes.md")
@@ -115,7 +117,9 @@ def open_notes(page: Page) -> None:
 
 
 def select_workspace(page: Page, name: str) -> None:
-    page.get_by_test_id("menu").click()
+    menu = page.get_by_test_id("menu")
+    if menu.count() and menu.is_visible():
+        menu.click()
     row = page.locator(".project-row").filter(has_text=name)
     row.wait_for(state="visible")
     row.click()

@@ -1,8 +1,10 @@
+import { ApprovalPrompt, Capabilities, Targets, useLiteIO } from "./LiteIO";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
 import {
   lazy,
   Suspense,
   useCallback,
+  useLayoutEffect,
   useEffect,
   useMemo,
   useRef,
@@ -29,12 +31,15 @@ import {
   LoaderCircle,
   Menu,
   MessageSquarePlus,
+  Mic,
+  MoreHorizontal,
+  Pin,
   Moon,
   Paperclip,
-  PanelRightClose,
+  ArrowLeft,
   Plus,
   Search,
-  Send,
+  ArrowUp,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -43,9 +48,18 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
+import { ProviderSettings, type SettingsStatus } from "./ProviderSettings";
+import {
+  defaultProviderConfig,
+  engineForProvider,
+  enginesForProvider,
+  normalizeProviderConfig,
+  submittedConfig,
+  type ProviderConfig,
+} from "./provider";
 import "./start.css";
-import type { AppState, EventItem, Task } from "./types";
+import type { AppState, BillingRecord, EventItem, Task } from "./types";
 import { standalone, type NativeDocument, type RecentDocument } from "./standalone";
 const FileViewer = lazy(() =>
   import("./viewers/FileViewer").then((m) => ({ default: m.FileViewer })),
@@ -61,6 +75,24 @@ type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied", "rejected"].includes(status);
+
+function summarizeBilling(records: BillingRecord[]) {
+  const calls = new Map<number, BillingRecord>();
+  records.forEach((record, index) => calls.set(record.call ?? index + 1, record));
+  const values = [...calls.values()];
+  const known = values.flatMap((record) => {
+    const value = record.costUsd?.trim();
+    return value && /^\d+(?:\.\d+)?$/.test(value) ? [value] : [];
+  });
+  const scale = Math.max(2, ...known.map((value) => value.split(".")[1]?.length || 0));
+  const total = known.reduce((sum, value) => {
+    const [whole, fraction = ""] = value.split(".");
+    return sum + BigInt(whole + fraction.padEnd(scale, "0"));
+  }, 0n);
+  const digits = total.toString().padStart(scale + 1, "0");
+  const amount = `$${digits.slice(0, -scale)}.${digits.slice(-scale)}`;
+  return { values, known: known.length, unknown: values.length - known.length, amount };
+}
 
 const copy = {
   zh: {
@@ -87,7 +119,7 @@ const copy = {
     brain: "第二大脑",
     search: "搜索",
     projects: "项目",
-    recents: "最近会话",
+    recents: "最近任务",
     skills: "技能",
     settings: "设置",
     online: "已连接",
@@ -122,18 +154,11 @@ const copy = {
     settingsTitle: "工作区设置",
     credentials: "AI 服务设置",
     configured: "已配置",
-    askAdmin: "请联系管理员配置 AI 服务。",
+    savedSettings: "设置已保存。",
+    removedKey: "已删除本机保存的密钥。",
     checkConnection: "检查连接",
     checkOk: "连接正常",
     checkFailed: "连接检查失败",
-    importEncrypted: "导入加密凭据",
-    encryptedKey: "加密密钥",
-    recoveryFile: "恢复文件 (.json)",
-    password: "恢复密码（可选）",
-    passwordHint: "留空使用较弱的默认密码；真实密钥请使用唯一密码。",
-    saveKey: "导入密钥",
-    keyImported: "凭据已导入",
-    keyFormat: "格式：sk-bar-v1- 加 64 位小写十六进制字符。",
     appearance: "外观",
     language: "系统语言",
     light: "浅色",
@@ -154,9 +179,15 @@ const copy = {
     artifactsTitle: "输出文件",
     readOnly: "只读预览",
     theme: "主题",
-    startHere: "先选择工作文件夹，再描述你想完成的工作…",
+    startHere: "描述任务，发送前选择工作文件夹…",
     command: "使用 / 选择技能，使用 @ 引用项目文件",
     toolDetails: "工具活动",
+    aiUsage: "AI 用量",
+    reportedCost: "已报告费用",
+    unknownCost: "费用未知",
+    knownCalls: "已计费",
+    unknownCalls: "待确认",
+    usageCalls: "次调用",
     toolWait: "正在等待代理启动…",
     newThread: "新会话",
     signIn: "连接 Lite Cowork 工作区",
@@ -198,7 +229,7 @@ const copy = {
     brain: "Second Brain",
     search: "Search",
     projects: "Projects",
-    recents: "Recent threads",
+    recents: "Recent tasks",
     skills: "Skills",
     settings: "Settings",
     online: "Connected",
@@ -233,20 +264,11 @@ const copy = {
     settingsTitle: "Workspace settings",
     credentials: "AI service settings",
     configured: "Configured",
-    askAdmin: "Ask your administrator to configure the AI service.",
+    savedSettings: "Settings saved.",
+    removedKey: "The saved key was removed.",
     checkConnection: "Check connection",
     checkOk: "Connection is healthy",
     checkFailed: "Connection check failed",
-    importEncrypted: "Import encrypted credentials",
-    encryptedKey: "Encrypted key",
-    recoveryFile: "Recovery file (.json)",
-    password: "Recovery password (optional)",
-    passwordHint:
-      "Leave blank for the weak default • use a unique password for real keys.",
-    saveKey: "Import key",
-    keyImported: "Credentials imported",
-    keyFormat:
-      "Format: sk-bar-v1- followed by 64 lowercase hexadecimal characters.",
     appearance: "Appearance",
     language: "System Language",
     light: "Light",
@@ -267,9 +289,15 @@ const copy = {
     artifactsTitle: "Output files",
     readOnly: "Read-only preview",
     theme: "Theme",
-    startHere: "Choose a work folder, then describe what you need…",
+    startHere: "Describe your task, then choose a folder before sending…",
     command: "Use / for a skill or @ to reference a project file",
     toolDetails: "Tool activity",
+    aiUsage: "AI usage",
+    reportedCost: "Reported cost",
+    unknownCost: "Cost unknown",
+    knownCalls: "cost reported",
+    unknownCalls: "unconfirmed",
+    usageCalls: "calls",
     toolWait: "Waiting for the agent to start…",
     newThread: "New thread",
     signIn: "Connect to your Lite Cowork workspace",
@@ -292,8 +320,17 @@ function taskLabel(task: Task) {
     (task.engine === "claude" ? "Claude thread" : "Codex thread")
   );
 }
+// The saved service settings never carry the credential itself.
+const readSettings = (state: AppState | null) => {
+  const settings = state?.settings;
+  const raw = settings?.config ?? settings;
+  const legacy = state?.legacyKey === true || settings?.legacyKey === true;
+  return { config: normalizeProviderConfig(raw), legacyKey: legacy };
+};
+const appsError = "Could not open Lite Cowork Apps. Check that it is installed.";
 const errorMessages = new Map<string, string>([
   ["Unable to connect", "无法连接。"],
+  [appsError, "无法打开 Lite Cowork Apps，请检查是否已安装。"],
   ["Failed to fetch", "连接失败，请检查网络或本地服务。"],
   ["Task could not be started", "无法启动任务。"],
   ["Folder could not be added", "无法添加文件夹。"],
@@ -315,13 +352,71 @@ const errorMessages = new Map<string, string>([
 function App() {
   const [state, setState] = useState<AppState | null>(null);
   const [nativeDocument, setNativeDocument] = useState<NativeDocument | null>(null);
+  const [previewTask, setPreviewTask] = useState<string>();
+  const [previewDirty, setPreviewDirty] = useState(false);
+  const [fileQuery, setFileQuery] = useState("");
+  const dock = useRef<HTMLDivElement>(null);
   const [nativeDirty, setNativeDirty] = useState(false);
   const [recentFiles, setRecentFiles] = useState<RecentDocument[]>([]);
   const [openingNativeFile, setOpeningNativeFile] = useState(false);
-  const [showAIComposer, setShowAIComposer] = useState(false);
+  const [aiEngaged, setAIEngaged] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("lile-sidebar-collapsed") === "true");
+  const [railWidth, setRailWidth] = useState(() =>
+    Math.min(360, Math.max(210, Number(localStorage.getItem("lile-sidebar-width")) || 252)));
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      localStorage.setItem("lile-sidebar-width", String(railWidth));
+      localStorage.setItem("lile-sidebar-collapsed", String(collapsed));
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [railWidth, collapsed]);
+  const [projectsOpen, setProjectsOpen] = useState(true);
+  const [taskMenu, setTaskMenu] = useState<string | null>(null);
+  const [pinned, setPinned] = useState<string[]>(() => {
+    try {
+      const ids: unknown = JSON.parse(localStorage.getItem("lile-pinned-tasks") || "[]");
+      return Array.isArray(ids) ? ids.filter(id => typeof id === "string") : [];
+    } catch { return []; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem("lile-pinned-tasks", JSON.stringify(pinned)); }
+    catch { /* Pinning remains available for this session. */ }
+  }, [pinned]);
+  useEffect(() => {
+    if (!taskMenu) return;
+    const dismiss = (event: Event) => {
+      if (!(event.target instanceof Element && event.target.closest(".task-actions"))) setTaskMenu(null);
+    };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setTaskMenu(null); };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [taskMenu]);
+  const [historyOpen, setHistoryOpen] = useState(true);
+  const [projectOnly, setProjectOnly] = useState(false);
+  const memoryFromSettings = useRef(false);
+  const submitting = useRef(false);
+  type Draft = {prompt:string; skill:string; repeatOf:string};
+  const drafts = useRef(new Map<string, Draft>());
+  const [savedDrafts, setSavedDrafts] = useState<Array<Draft & {workspace:string}>>([]);
+  const keepProjectDraft = (id: string) => {
+    const key = "project:" + id;
+    const draft = drafts.current.get(key);
+    if (draft?.prompt.trim()) setSavedDrafts(old => [{...draft, workspace:id}, ...old]);
+    drafts.current.delete(key);
+  };
+  const scrollPositions = useRef(new Map<string, number>());
+  const threadScroll = useRef<HTMLDivElement>(null);
   const [repeatOf, setRepeatOf] = useState("");
   const [loading, setLoading] = useState(true);
   const [authError, setAuthError] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  const [refreshFailure, setRefreshFailure] = useState<"offline" | "forbidden" | null>(null);
   const [token, setToken] = useState("");
   const [lang, setLang] = useState<Lang>(initialLanguage);
   const [theme, setTheme] = useState(
@@ -338,7 +433,6 @@ function App() {
   const [drawer, setDrawer] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [keyImportOpen, setKeyImportOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState("");
   const [prompt, setPrompt] = useState("");
@@ -346,52 +440,156 @@ function App() {
     localStorage.getItem("lile-engine") === "codex" ? "codex" : "claude",
   );
   const [skill, setSkill] = useState("");
+  const [uploads, setUploads] = useState(0);
+  const lastUploadError = useRef("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [openingApps, setOpeningApps] = useState(false);
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.installedApps>>["apps"]>([]);
+  const appsAvailable = !!state?.appsAvailable;
+  useEffect(() => {
+    if (!appsAvailable) {
+      setCatalog([]);
+      return;
+    }
+    let revision = 0;
+    const refreshCatalog = async () => {
+      const request = ++revision;
+      try {
+        const {apps} = await api.installedApps();
+        if (revision === request) setCatalog(apps || []);
+      } catch {
+        // Older companions still support opening the library.
+        if (revision === request) setCatalog([]);
+      }
+    };
+    void refreshCatalog();
+    window.addEventListener("focus", refreshCatalog);
+    return () => {
+      revision++;
+      window.removeEventListener("focus", refreshCatalog);
+    };
+  }, [appsAvailable, sidebarOpen, collapsed]);
+  const [retryApp, setRetryApp] = useState<string>();
+  const [retryingState, setRetryingState] = useState(false);
   const [events, setEvents] = useState<Record<string, EventItem[]>>({});
   const [files, setFiles] = useState<string[]>([]);
   const [file, setFile] = useState("");
   const [workspaceFile, setWorkspaceFile] = useState(false);
-  const [search, setSearch] = useState("");
   const [showTools, setShowTools] = useState(false);
   const [suggestions, setSuggestions] = useState<"files" | "skills" | null>(
     null,
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const recoveryInput = useRef<HTMLInputElement>(null);
+  const drawerInput = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
-  const [encryptedKey, setEncryptedKey] = useState("");
-  const [recovery, setRecovery] = useState<Record<string, unknown> | null>(
+  const [providerConfig, setProviderConfig] = useState<ProviderConfig>(
+    defaultProviderConfig,
+  );
+  const [savedProviderConfig, setSavedProviderConfig] =
+    useState<ProviderConfig | null>(null);
+  const [legacyKey, setLegacyKey] = useState(false);
+  const [settingsEntry, setSettingsEntry] = useState<"general" | "model" | "submit">("general");
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsStatus, setSettingsStatus] = useState<SettingsStatus | null>(
     null,
   );
-  const [recoveryName, setRecoveryName] = useState("");
-  const [password, setPassword] = useState("");
-  const [importing, setImporting] = useState(false);
-  const [connectionState, setConnectionState] = useState<
-    "idle" | "checking" | "ok" | "error"
-  >("idle");
+  const [settingsEpoch, setSettingsEpoch] = useState(0);
+  useLayoutEffect(() => {
+    const node = dock.current;
+    const shell = node?.closest<HTMLElement>(".app-shell");
+    if (!node || !shell) return;
+    const sync = () => shell.style.setProperty("--dock-height", node.offsetHeight + "px");
+    const observer = new ResizeObserver(sync);
+    observer.observe(node);
+    sync();
+    return () => observer.disconnect();
+  }, [!!state, loading]);
   const current = state?.tasks.find((t) => t.id === selected);
+  const draftKey = selected || "project:" + workspace;
+  const liveDraftKey = useRef(draftKey);
+  useLayoutEffect(() => { liveDraftKey.current = draftKey; }, [draftKey]);
+  const restoreDraft = (key: string) => {
+    const draft = drafts.current.get(key);
+    setPrompt(draft?.prompt || "");
+    setSkill(draft?.skill || "");
+    setRepeatOf(draft?.repeatOf || "");
+    setSuggestions(null);
+  };
+  useLayoutEffect(() => {
+    if (prompt) drafts.current.set(draftKey, {prompt, skill, repeatOf});
+    else drafts.current.delete(draftKey);
+  }, [draftKey, prompt, skill, repeatOf]);
+  useLayoutEffect(() => {
+    const node = threadScroll.current;
+    if (!node || !selected) return;
+    node.scrollTop = scrollPositions.current.get(selected) ?? node.scrollHeight;
+    return () => { scrollPositions.current.set(selected, node.scrollTop); };
+  }, [selected, !!nativeDocument, !!current]);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const openSearch = () => {
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSidebarOpen(false);
+    setModal("search");
+  };
+  useLayoutEffect(() => {
+    if (modal || !returnFocus.current) return;
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    const frame = requestAnimationFrame(() => {
+      if (target.isConnected && target.getClientRects().length) target.focus();
+      else input.current?.focus();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [modal]);
   const currentEvents = selected ? events[selected] || [] : [];
   const tools = currentEvents.filter((e) => e.type === "tool");
+  const billing = [...(current?.billing || [])];
+  for (const event of currentEvents.filter((item) => item.type === "billing")) {
+    try {
+      const record = JSON.parse(event.text) as BillingRecord;
+      if (!billing.some((item) => item.call === record.call)) billing.push(record);
+    } catch {
+      // Ignore malformed billing events; costs must be provider-reported values.
+    }
+  }
+  const billingSummary = summarizeBilling(billing);
   const output = currentEvents
     .filter((e) => e.type === "text")
     .map((e) => e.text)
     .join("");
 
+  const syncProviderConfig = useCallback((next: AppState | null) => {
+    if (!next) return;
+    const { config, legacyKey: legacy } = readSettings(next);
+    setSavedProviderConfig(config);
+    setProviderConfig((old) => ({ ...old, ...config }));
+    setLegacyKey(legacy);
+  }, []);
   const loadState = useCallback(async (diagnostics = false) => {
     try {
       const next = await api.state(diagnostics);
       setState(next);
       setAuthError("");
+      setRefreshFailure(null);
       setWorkspace((old) =>
         old && next.workspaces.some((w) => w.id === old)
           ? old
           : next.workspaces[0]?.id || "",
       );
+      return next;
     } catch (e) {
-      setAuthError(e instanceof Error ? e.message : "Unable to connect");
-      setState(null);
+      // A rejected origin cannot be fixed by submitting credentials.
+      const status = e instanceof ApiError ? e.status : undefined;
+      if (status === 401 || status === 403) {
+        setRefreshFailure(status === 403 ? "forbidden" : null);
+        setAuthError("");
+        setState(null);
+      } else {
+        setRefreshFailure("offline");
+      }
+      return null;
     } finally {
       setLoading(false);
     }
@@ -460,15 +658,29 @@ function App() {
           `${location.pathname}${location.search}`,
         );
       }
-      await loadState();
+      const next = await loadState();
+      syncProviderConfig(next);
     };
     void bootstrap();
-  }, [loadState]);
+  }, [loadState, syncProviderConfig]);
+  const running = state?.tasks.some(task => task.status === "queued" || task.status === "running");
+  const io = useLiteIO(!!state?.local && (aiEngaged || !!current || modal === "settings"), !!state?.local && !!running);
+  useEffect(() => { io.select({}); }, [selected, workspace, engine, aiEngaged]);
+  const targetPicker = <Targets io={io} zh={lang === "zh"} disabled={busy}/>;
   useEffect(() => {
     if (!state) return;
-    const id = window.setInterval(() => void loadState(showAIComposer || modal === "settings"), 5000);
-    return () => clearInterval(id);
-  }, [state, loadState, showAIComposer, modal]);
+    const refresh = () => {
+      if (!document.hidden) void loadState(aiEngaged || modal === "settings");
+    };
+    // The selected task has an event stream. Poll only while work is active,
+    // to catch background tasks and missed terminal events.
+    const id = running ? window.setInterval(refresh, 5000) : undefined;
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [Boolean(state), running, loadState, aiEngaged, modal]);
   useEffect(() => {
     if (!state?.local) return;
     let active = true;
@@ -546,19 +758,35 @@ function App() {
   useEffect(() => {
     localStorage.setItem("lile-engine", engine);
   }, [engine]);
+  // The saved service decides which agent can run.
+  const allowedEngines = enginesForProvider(providerConfig.provider);
+  const allowedEngineKey = allowedEngines.join(",");
+  useEffect(() => {
+    setEngine((current) =>
+      allowedEngines.includes(current) ? current : allowedEngines[0],
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowedEngineKey]);
   const submit = async () => {
-    if (!prompt.trim() || !workspace || busy) return;
-    if (!state?.ready) {
-      try {
-        const diagnostic = await api.state(true);
-        setState(diagnostic);
-        if (!diagnostic.ready) { void openSettings(); setKeyImportOpen(true); return; }
-      } catch { void openSettings(); return; }
+    if (!prompt.trim() || !workspace || busy || uploads > 0 || submitting.current) return;
+    if (previewDirty) {
+      setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
+      return;
     }
+    submitting.current = true;
     setBusy(true);
     setError("");
     try {
+      if (!state?.ready) {
+        const diagnostic = await api.state(true);
+        setState(diagnostic);
+        if (!diagnostic.ready) {
+          await openSettings("submit");
+          return;
+        }
+      }
       const task = await api.createTask({
+        liteIO: io.selection.desktop || io.selection.browser ? io.selection : undefined,
         workspace,
         engine,
         prompt: prompt.trim(),
@@ -566,6 +794,10 @@ function App() {
         parent: current?.workspace === workspace && current.engine === engine && current.status !== "rejected" ? current.id : undefined,
         repeatOf: repeatOf || undefined,
       });
+      setState(previous => previous && ({
+        ...previous, tasks: [task, ...previous.tasks.filter(item => item.id !== task.id)],
+      }));
+      drafts.current.delete(draftKey);
       setPrompt("");
       setSkill("");
       setRepeatOf("");
@@ -575,14 +807,24 @@ function App() {
     } catch (e) {
       setError(e instanceof Error ? e.message : "Task could not be started");
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   };
-  const addWorkspace = async () => {
+  const addWorkspace = async (fromSidebar = false) => {
     try {
       const added = await api.addWorkspace();
       if (added?.id) {
         await loadState();
+        if (fromSidebar || selected || workspace) {
+          if (!leaveDocument()) return;
+          restoreDraft("project:" + added.id);
+          setActivePanel("workspace");
+          setSelected(null);
+          setFile("");
+          setWorkspaceFile(false);
+          setDrawer(false);
+        }
         setWorkspace(added.id);
         return added.id;
       }
@@ -592,14 +834,28 @@ function App() {
     }
   };
   const addFile = async (picked?: File) => {
-    if (!picked || !workspace) return;
+    if (!picked) return;
+    const previousFailure = lastUploadError.current;
+    setError(message => message === previousFailure ? "" : message);
+    if (!workspace) {
+      lastUploadError.current = lang === "zh" ? "请先选择工作文件夹，再添加附件。" : "Choose a work folder before attaching files.";
+      setError(lastUploadError.current);
+      return;
+    }
+    setUploads(n => n + 1);
     try {
       const result = await api.upload(workspace, picked);
+      if (liveDraftKey.current !== draftKey) return;
+      setPrompt(old => old + (old && !old.endsWith(" ") ? " " : "") + "@" + result.path + " ");
+      input.current?.focus();
       setFiles((old) =>
         old.includes(result.path) ? old : [...old, result.path],
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : "File could not be added");
+      lastUploadError.current = e instanceof Error ? e.message : "File could not be added";
+      setError(lastUploadError.current);
+    } finally {
+      setUploads(n => n - 1);
     }
   };
   const handleType = (value: string) => {
@@ -627,25 +883,100 @@ function App() {
       );
     });
   };
-  const checkConnection = async () => {
-    setConnectionState("checking");
+  const connectionMessage = (message: string) => {
+    const zh = lang === "zh";
+    return /401|403/.test(message)
+      ? zh
+        ? "凭据无效。请更换 API 密钥。"
+        : "Credential invalid. Replace the API key."
+      : /402/.test(message)
+        ? zh
+          ? "余额不足。"
+          : "Insufficient credits."
+        : /429|HTTP 5/.test(message)
+          ? zh
+            ? "服务暂时不可用，请稍后重试。"
+            : "Temporarily unavailable. Try again later."
+          : /connection failed|failed to fetch/i.test(message)
+            ? zh
+              ? "离线。请检查网络连接。"
+              : "Offline. Check your connection."
+            : c.checkFailed;
+  };
+  const saveProviderSettings = async (key: string) => {
+    setSettingsBusy(true);
+    setSettingsStatus(null);
     try {
-      await api.check();
-      setConnectionState("ok");
-      await loadState();
+      await api.settings({
+        ...submittedConfig(providerConfig),
+        ...(key ? { key } : {}),
+      });
+      setSettingsEpoch((value) => value + 1);
+      setSettingsStatus({ tone: "ok", text: c.savedSettings });
+      const next = await loadState(true);
+      syncProviderConfig(next);
     } catch (e) {
-      setConnectionState("error");
-      setError(e instanceof Error ? e.message : c.checkFailed);
+      setSettingsStatus({
+        tone: "error",
+        text: localizeError(e instanceof Error ? e.message : c.checkFailed),
+      });
+    } finally {
+      setSettingsBusy(false);
     }
   };
-  const openSettings = async () => {
-    setModal("settings");
-    try { await loadState(true); } catch { /* Keep the local settings shell available. */ }
+  const testProviderSettings = async (key: string) => {
+    setSettingsBusy(true);
+    setSettingsStatus(null);
+    try {
+      // The connection check runs against the saved settings, so save first.
+      await api.settings({
+        ...submittedConfig(providerConfig),
+        ...(key ? { key } : {}),
+      });
+      await api.check();
+      setSettingsEpoch((value) => value + 1);
+      setSettingsStatus({ tone: "ok", text: c.checkOk });
+      const next = await loadState(true);
+      syncProviderConfig(next);
+    } catch (e) {
+      setSettingsStatus({
+        tone: "error",
+        text: connectionMessage(e instanceof Error ? e.message : ""),
+      });
+    } finally {
+      setSettingsBusy(false);
+    }
   };
-  const revealAI = async () => {
-    const next = !showAIComposer;
-    setShowAIComposer(next);
-    if (next) try { await loadState(true); } catch { /* The AI action reports its own connection issue. */ }
+  const clearProviderSettings = async () => {
+    setSettingsBusy(true);
+    setSettingsStatus(null);
+    try {
+      await api.clearKey();
+      setSettingsEpoch((value) => value + 1);
+      setSettingsStatus({ tone: "info", text: c.removedKey });
+      const next = await loadState(true);
+      syncProviderConfig(next);
+    } catch (e) {
+      setSettingsStatus({
+        tone: "error",
+        text: localizeError(e instanceof Error ? e.message : c.checkFailed),
+      });
+    } finally {
+      setSettingsBusy(false);
+    }
+  };
+  const openSettings = async (entry: "general" | "model" | "submit" = "general") => {
+    setSettingsEntry(entry);
+    returnFocus.current = entry === "submit" ? input.current :
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setModal("settings");
+    setSettingsStatus(null);
+    try {
+      const next = await loadState(true);
+      syncProviderConfig(next);
+    } catch {
+      /* Keep the local settings shell available. */
+    }
   };
   const changeAccessMode = async (mode: AccessMode) => {
     const previous = accessMode;
@@ -661,64 +992,53 @@ function App() {
       setAccessSaving(false);
     }
   };
-  const importEncryptedKey = async () => {
-    if (!/^sk-bar-v1-[0-9a-f]{64}$/.test(encryptedKey)) {
-      setError(c.keyFormat);
-      return;
-    }
-    if (!recovery) {
-      setError(
-        lang === "zh"
-          ? "请选择恢复 JSON 文件。"
-          : "Choose a recovery JSON file.",
-      );
-      return;
-    }
-    setImporting(true);
-    try {
-      await api.settings({ key: encryptedKey, recovery, password });
-      setEncryptedKey("");
-      setRecovery(null);
-      setRecoveryName("");
-      setPassword("");
-      setKeyImportOpen(false);
-      if (recoveryInput.current) recoveryInput.current.value = "";
-      await loadState();
-      setError(c.keyImported);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not import credentials");
-    } finally {
-      setImporting(false);
-    }
+  // All exits that would unmount an editor use the same discard decision.
+  const confirmExit = (includeDocument = false) => {
+    if (!previewDirty && !(includeDocument && nativeDirty)) return true;
+    return window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?");
   };
-  const readRecovery = async (picked?: File) => {
-    if (!picked) return;
-    try {
-      const data: unknown = JSON.parse(await picked.text());
-      if (!data || typeof data !== "object" || Array.isArray(data))
-        throw new Error(
-          lang === "zh"
-            ? "恢复文件必须是 JSON 对象。"
-            : "Recovery file must contain a JSON object.",
-        );
-      setRecovery(data as Record<string, unknown>);
-      setRecoveryName(picked.name);
-    } catch (e) {
-      setRecovery(null);
-      setRecoveryName("");
-      setError(e instanceof Error ? e.message : "Invalid recovery JSON");
-    }
+  const closeDrawer = () => {
+    if (!confirmExit()) return;
+    setPreviewDirty(false);
+    setDrawer(false);
+    setDrawerExpanded(false);
+    setFile("");
+    setWorkspaceFile(false);
+    setFileQuery("");
+    input.current?.focus();
   };
   const showFile = (path: string, staged = false) => {
+    const sourceTask = staged ? current?.id : undefined;
+    if (file !== path || workspaceFile !== !staged || previewTask !== sourceTask) {
+      if (!confirmExit()) return false;
+      setPreviewDirty(false);
+    }
+    setActivePanel("workspace");
     setFile(path);
+    setPreviewTask(sourceTask);
     setWorkspaceFile(!staged);
     setDrawer(true);
     setSidebarOpen(false);
+    return true;
   };
   const changeWorkspace = (id: string) => {
+    if (busy || (workspace !== id && !confirmExit())) return;
+    if (workspace !== id && workspace) {
+      // A repeated task can target another project without losing the edited prompt or skill.
+      if (repeatOf && !selected) {
+        keepProjectDraft(id);
+        drafts.current.delete(draftKey);
+        setSuggestions(null);
+      } else {
+        restoreDraft("project:" + id);
+      }
+    }
     setWorkspace(id);
     setActivePanel("workspace");
     if (workspace !== id) {
+      setPreviewDirty(false);
+      setDrawerExpanded(false);
+      setFileQuery("");
       setSelected(null);
       setFile("");
       setWorkspaceFile(false);
@@ -726,21 +1046,26 @@ function App() {
     }
   };
   const leaveDocument = () => {
-    if (nativeDirty && !window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?")) return false;
+    if (!confirmExit(true)) return false;
+    setPreviewDirty(false);
+    setDrawerExpanded(false);
+    setFileQuery("");
     setNativeDirty(false);
     setNativeDocument(null);
     return true;
   };
   const createThread = () => {
-    if (!leaveDocument()) return;
+    if (busy || !leaveDocument()) return;
+    setModal(null);
+    setProjectOnly(false);
     setActivePanel("workspace");
     setSidebarOpen(false);
     setDrawer(false);
+    setDrawerExpanded(false);
     setSelected(null);
-    setSkill("");
-    setRepeatOf("");
-    setShowAIComposer(true);
-    setPrompt("");
+    keepProjectDraft(workspace);
+    restoreDraft("project:" + workspace);
+    setAIEngaged(true);
     setFile("");
     setWorkspaceFile(false);
     setError("");
@@ -748,69 +1073,129 @@ function App() {
   };
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+        if (!modal && sidebarOpen) setSidebarOpen(false);
+        else if (!modal && drawer && activePanel === "workspace" &&
+          event.target instanceof Element && event.target.closest(".artifact-drawer") &&
+          !event.target.closest("input, textarea, [contenteditable=true], [role=dialog]")) closeDrawer();
+        return;
+      }
+      if (modal) return;
       if (!event.ctrlKey || event.altKey) return;
       if (event.key.toLowerCase() === "k") {
         event.preventDefault();
         createThread();
       } else if (event.key === "/") {
         event.preventDefault();
-        setSearch("");
-        setModal("search");
+        openSearch();
       }
     };
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [nativeDirty, lang]);
+  }, [nativeDirty, previewDirty, lang, workspace, busy, modal, sidebarOpen, drawer, activePanel]);
   const activateTask = (task: Task) => {
-    if (!leaveDocument()) return;
-    setRepeatOf("");
-    setSkill("");
+    if (busy || !leaveDocument()) return false;
+    restoreDraft(task.id);
     setActivePanel("workspace");
     setSelected(task.id);
+    if (workspace !== task.workspace) setProjectOnly(false);
     setWorkspace(task.workspace);
-    if (task.engine !== "local") setEngine(task.engine);
+    if (task.engine !== "local")
+      setEngine(
+        engineForProvider(
+          providerConfig.provider,
+          task.engine === "codex" ? "codex" : "claude",
+        ),
+      );
     setFile("");
     setWorkspaceFile(false);
     setDrawer(false);
+    setDrawerExpanded(false);
     setSidebarOpen(false);
+    return true;
   };
   const tasks = state?.tasks || [];
-  const searchResults = useMemo(() => {
-    const q = search.toLowerCase();
-    return {
-      tasks: tasks
-        .filter(
-          (t) =>
-            taskLabel(t).toLowerCase().includes(q) ||
-            t.prompt.toLowerCase().includes(q),
-        )
-        .slice(0, 8),
-      files: files.filter((f) => f.toLowerCase().includes(q)).slice(0, 8),
-    };
-  }, [search, tasks, files, lang]);
+  const visibleTasks = useMemo(() => {
+    const pins = new Set(pinned);
+    return tasks.filter(t => !projectOnly || t.workspace === workspace)
+      .sort((a,b) => Number(pins.has(b.id)) - Number(pins.has(a.id)));
+  }, [tasks, pinned, workspace, projectOnly]);
+  const query = fileQuery.trim().toLowerCase();
+  const drawerFiles = files.filter(path => path.toLowerCase().includes(query));
+  const drawerChanges = current?.changes.filter(change => change.path.toLowerCase().includes(query)) ?? [];
 
   if (loading)
     return (
       <div className="boot-screen">
-        <img className="brand-mark" src="/favicon.svg?v=2" alt="Lite Cowork" />
+        <img className="brand-mark" src="/lite-cowork-icon.png" alt="Lite Cowork" />
         <span>{c.loading}</span>
       </div>
+    );
+  const retryState = async () => {
+    setRetryingState(true);
+    try {
+      const next = await loadState(aiEngaged || modal === "settings");
+      if (!state && next) syncProviderConfig(next);
+    }
+    finally { setRetryingState(false); }
+  };
+  const retryLabel = retryingState ? c.loading : lang === "zh" ? "重试" : "Retry";
+  const openApps = async (appId?: string) => {
+    if (openingApps) return;
+    setRetryApp(appId);
+    setOpeningApps(true);
+    try {
+      await api.openApps(appId);
+      setSidebarOpen(false);
+      setError(previous => previous === appsError ? "" : previous);
+    } catch {
+      setError(appsError);
+    } finally {
+      setOpeningApps(false);
+    }
+  };
+  if (!state && refreshFailure)
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="access-brand"><img src="/lite-cowork-icon.png" alt="" /> Lite Cowork</div>
+          <h1>{refreshFailure === "forbidden"
+            ? lang === "zh" ? "访问被拒绝" : "Access denied"
+            : lang === "zh" ? "无法加载工作区" : "Could not load the workspace"}</h1>
+          <p role="alert">{refreshFailure === "forbidden"
+            ? lang === "zh" ? "请从 Windows 开始菜单重新打开 Lite Cowork。" : "Reopen Lite Cowork from the Windows Start menu."
+            : lang === "zh" ? "请检查 Lite Cowork 本地服务是否正在运行，然后重试。" : "Check that the Lite Cowork local service is running, then try again."}</p>
+          <button className="primary-button" disabled={retryingState} onClick={retryState}>{retryLabel}</button>
+        </div>
+      </main>
     );
   if (!state)
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <img className="brand-mark" src="/favicon.svg?v=2" alt="Lite Cowork" />
+          <img className="brand-mark" src="/lite-cowork-icon.png" alt="Lite Cowork" />
           <h1>{c.signIn}</h1>
-          <p>{localizeError(authError) || c.tokenHint}</p>
+          <p id="access-hint">{c.tokenHint}</p>
           <form
+            aria-busy={connecting}
             onSubmit={async (e) => {
               e.preventDefault();
+              if (connecting || !token.trim()) return;
+              setConnecting(true);
+              setAuthError("");
               try {
                 await api.authLocal(token);
-                await loadState();
+                setToken("");
+                syncProviderConfig(await loadState());
               } catch (ex) {
-                setAuthError(ex instanceof Error ? ex.message : c.unauth);
+                if (ex instanceof ApiError && ex.status === 403) {
+                  setToken("");
+                  setRefreshFailure("forbidden");
+                } else {
+                  setAuthError(c.unauth);
+                }
+              } finally {
+                setConnecting(false);
               }
             }}
           >
@@ -819,13 +1204,18 @@ function App() {
               <input
                 autoFocus
                 type="password"
+                autoComplete="off"
+                readOnly={connecting}
+                aria-invalid={!!authError}
+                aria-describedby={authError ? "access-hint access-error" : "access-hint"}
                 value={token}
-                onChange={(e) => setToken(e.target.value)}
+                onChange={(e) => { setToken(e.target.value); setAuthError(""); }}
                 placeholder="lile_…"
               />
             </label>
-            <button className="primary-button" type="submit">
-              {c.connect}
+            {authError && <div id="access-error" role="alert">{localizeError(authError)}</div>}
+            <button className="primary-button" type="submit" disabled={connecting || !token.trim()}>
+              {connecting ? (lang === "zh" ? "正在连接…" : "Connecting…") : c.connect}
               <ArrowUpRight size={15} />
             </button>
           </form>
@@ -851,19 +1241,45 @@ function App() {
         </div>
       </main>
     );
+  const applicationTools = <>
+          {appsAvailable && <>
+            {catalog.map(app => {
+              const label = lang === "zh" ? app.name.zh || app.name.en : app.name.en;
+              return <button key={app.id} className="nav-row installed-app" data-app-id={app.id}
+                disabled={openingApps} title={label} onClick={() => void openApps(app.id)}>
+                {app.icon ? <img alt="" width="18" height="18" src={app.icon}/> : <LayoutGrid size={16}/>}
+                <span>{label}</span>
+              </button>;
+            })}
+            <button className="nav-row apps-trigger" data-testid="apps-action" disabled={openingApps}
+              onClick={() => void openApps()}>
+              <LayoutGrid size={16}/>{lang === "zh" ? "管理应用" : "Manage apps"}
+            </button>
+          </>}
+            <button
+              className="nav-row"
+              data-testid="open-settings"
+              aria-label={c.settings}
+              title={c.settings}
+              onClick={() => {setSidebarOpen(false); void openSettings();}}
+            >
+              <Settings2 size={16} />{c.settings}
+            </button>
+  </>;
   return (
     <EditorLanguage.Provider value={lang}>
-    <div className="app-shell" data-theme={theme}>
+    <div className={`app-shell ${collapsed ? "rail-hidden" : ""}`} data-theme={theme}
+      style={{ "--rail-width": railWidth + "px" } as React.CSSProperties}>
       <aside className={`sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
         <div className="sidebar-head">
           <div className="brand-lockup">
-            <img className="brand-mark" src="/favicon.svg?v=2" alt="" />
+            <img className="brand-mark" src="/lite-cowork-icon.png" alt="" />
             <span>Lite Cowork</span>
           </div>
           <button
             className="icon-button mobile-only"
             aria-label={lang === "zh" ? "关闭菜单" : "Close menu"}
-            onClick={() => setSidebarOpen(false)}
+            onClick={() => {setSidebarOpen(false); if (window.innerWidth >= 600) setCollapsed(true);}}
           >
             <X size={17} />
           </button>
@@ -877,33 +1293,35 @@ function App() {
           title={lang === "zh" ? "搜索任务与文件（Ctrl /）" : "Search tasks and files (Ctrl /)"}
           className="nav-row"
           onClick={() => {
-            setSidebarOpen(false);
-            setSearch("");
-            setModal("search");
+            openSearch();
           }}
         >
           <Search size={16} />
           {c.search}
           <kbd>Ctrl /</kbd>
         </button>
-        <button className="nav-row" onClick={async () => {
-          const added = await addWorkspace();
-          if (added) { setSidebarOpen(false); setDrawer(true); }
-        }}><Plus size={16}/>{c.addFolder}</button>
-        {workspace && <button className="nav-row" data-testid="open-documents"
-          onClick={() => { setSidebarOpen(false); setDrawer(true); }}>
-          <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
+        <div className="rail-section">
+          <button disabled={!state.workspaces.length} aria-expanded={projectsOpen} onClick={() => setProjectsOpen(!projectsOpen)}><ChevronRight size={14}/>{c.projects}</button>
+          <button title={c.addFolder} aria-label={c.addFolder} onClick={async () => {
+            if (busy) return;
+            const added = await addWorkspace(true);
+            if (added) { setSidebarOpen(false); setProjectOnly(true); setProjectsOpen(true); }
+          }}><Plus size={16}/></button>
+        </div>
+        {!state.workspaces.length && <button className="nav-row rail-add" onClick={() => void addWorkspace(true)}>
+          <FolderOpen size={15}/>{c.addFolder}
         </button>}
-        {state.workspaces.length > 0 && <div className="side-label"><span>{c.projects}</span></div>}
-        <div className="project-list">
+        <div className="project-list" hidden={!projectsOpen}>
           {state.workspaces.length ? (
             state.workspaces.map((w) => (
               <button
                 key={w.id}
                 className={`project-row ${workspace === w.id ? "selected" : ""}`}
                 onClick={() => {
-                  if (!leaveDocument()) return;
-                  setDrawer(true);
+                  if (busy || !leaveDocument()) return;
+                  restoreDraft("project:" + w.id);
+                  setDrawer(false);
+                  setProjectOnly(true);
                   setWorkspace(w.id);
                   setActivePanel("workspace");
                   setSelected(null);
@@ -919,20 +1337,62 @@ function App() {
             ))
           ) : null}
         </div>
-        {tasks.length > 0 && <div className="side-label recents-label"><span>{c.recents}</span></div>}
+        <div className="rail-section">
+          <button aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><ChevronRight size={14}/>{c.recents}</button>
+          {projectOnly && <button onClick={() => setProjectOnly(false)}>{lang === "zh" ? "全部" : "All"}</button>}
+        </div>
         <div className="thread-list">
-          {tasks.slice(0, 30).map((task) => (
+          {historyOpen && visibleTasks.length === 0 && <p className="rail-empty">
+            {lang === "zh" ? "开始任务后，可在这里继续。" : "Your tasks will appear here."}
+          </p>}
+          {historyOpen && visibleTasks.map((task) => (
+            <div className="history-item" key={task.id}>
             <button
-              key={task.id}
-              className={`thread-row ${selected === task.id ? "active" : ""}`}
+              aria-current={activePanel === "workspace" && !nativeDocument && selected === task.id ? "page" : undefined}
+              className={`thread-row ${activePanel === "workspace" && !nativeDocument && selected === task.id ? "active" : ""}`}
               onClick={() => activateTask(task)}
-              title={task.prompt}
+              title={task.prompt + " · " + task.status}
             >
               <span className={`task-status ${task.status}`} />
               <span>{taskLabel(task)}</span>
+              {pinned.includes(task.id) && <Pin size={12}/>}
             </button>
+            <div className="task-actions">
+              <button aria-label={(lang === "zh" ? "任务选项 " : "Task options ") + taskLabel(task)}
+                aria-expanded={taskMenu === task.id}
+                onClick={() => setTaskMenu(taskMenu === task.id ? null : task.id)}><MoreHorizontal size={15}/></button>
+              {taskMenu === task.id && <div className="history-options">
+                <button onClick={() => {
+                  setPinned(ids => ids.includes(task.id) ? ids.filter(id => id !== task.id) : [...ids,task.id]);
+                  setTaskMenu(null);
+                }}>{pinned.includes(task.id) ? (lang === "zh" ? "取消置顶" : "Unpin") : (lang === "zh" ? "置顶" : "Pin")}</button>
+                <button onClick={async () => {
+                  setTaskMenu(null);
+                  try { await navigator.clipboard.writeText(task.prompt); }
+                  catch { setError(lang === "zh" ? "无法复制任务" : "Could not copy task"); }
+                }}>{lang === "zh" ? "复制内容" : "Copy prompt"}</button>
+              </div>}
+            </div>
+            </div>
           ))}
         </div>
+        <div className="rail-tools">
+        {workspace && <button className={drawer && activePanel === "workspace" ? "nav-row active" : "nav-row"} data-testid="open-documents"
+          onClick={() => { setSidebarOpen(false); setActivePanel("workspace"); setDrawer(true); }}>
+          <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
+        </button>}
+          {applicationTools}
+          <button className={activePanel === "brain" ? "nav-row active" : "nav-row"} onClick={() => {
+            memoryFromSettings.current = false;
+            setSidebarOpen(false);
+            setActivePanel("brain");
+          }}><Brain size={16}/>{c.brain}</button>
+        </div>
+        <div className="rail-resizer" role="separator" aria-orientation="vertical" tabIndex={0}
+          aria-label={lang === "zh" ? "调整侧栏宽度" : "Resize sidebar"} aria-valuemin={210} aria-valuemax={360} aria-valuenow={railWidth}
+          onKeyDown={e => { if (["ArrowLeft","ArrowRight"].includes(e.key)) setRailWidth(Math.min(360, Math.max(210, railWidth + (e.key === "ArrowLeft" ? -10 : 10)))); }}
+          onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) setRailWidth(Math.max(210,Math.min(360,e.clientX))); }}/>
       </aside>
       {sidebarOpen && (
         <button
@@ -941,19 +1401,20 @@ function App() {
           onClick={() => setSidebarOpen(false)}
         />
       )}
-      <main className="main-column">
+      <main className={`main-column ${!current && !nativeDocument && activePanel === "workspace" ? "task-home" : ""}`}>
         <header className="topbar">
           <button
             className="icon-button mobile-only"
             data-testid="menu" aria-expanded={sidebarOpen}
-            onClick={() => setSidebarOpen(true)}
+            onClick={() => {if (window.innerWidth >= 600) setCollapsed(false); else setSidebarOpen(true);}}
             aria-label={lang === "zh" ? "菜单" : "Menu"}
           >
             <Menu size={18} />
           </button>
           <div className="breadcrumbs">
-            <span>{activePanel === "brain" ? c.brain : "Lite Cowork"}</span>
-            {activePanel === "workspace" && current && (
+            <span>{activePanel === "brain" ? c.brain : nativeDocument?.name ||
+              (current || projectOnly ? state.workspaces.find(w => w.id === workspace)?.name || c.projects : c.new)}</span>
+            {activePanel === "workspace" && !nativeDocument && current && (
               <>
                 <ChevronRight size={13} />
                 <span className="crumb-current">{taskLabel(current)}</span>
@@ -961,7 +1422,12 @@ function App() {
             )}
           </div>
           <div className="top-actions">
-            {(nativeDocument || current || activePanel === "brain") && <><button className="top-action" aria-label={lang === "zh" ? "打开文件" : "Open file"} disabled={openingNativeFile} onClick={() => void openNativeFile()}>
+            {io.status?.pending?.filter(p => state.tasks.some(t => t.id === p.task && !isTerminal(t.status)) && (p.task !== selected || nativeDocument || activePanel !== "workspace")).slice(0, 1).map(p => (
+              <button key={p.id} className="top-action" onClick={() => activateTask(state.tasks.find(t => t.id === p.task)!)}>
+                <ShieldCheck size={16}/>{lang === "zh" ? "查看操作请求" : "Review action"}
+              </button>
+            ))}
+            {(activePanel !== "brain" && (nativeDocument || current)) && <><button className="top-action" aria-label={lang === "zh" ? "打开文件" : "Open file"} disabled={openingNativeFile} onClick={() => void openNativeFile()}>
               <FolderOpen size={17} /><span>{lang === "zh" ? "打开文件" : "Open file"}</span>
             </button>
             <button
@@ -974,67 +1440,92 @@ function App() {
               <span>{lang === "zh" ? "新建文档" : "New document"}</span>
             </button>
             </>}
-            {state.appsAvailable && <button className="top-action apps-trigger" data-testid="apps-action" onClick={async () => { try { await api.openApps(); } catch (e) { setError(e instanceof Error ? e.message : "Could not open apps"); } }}><LayoutGrid size={16}/><span>{lang === "zh" ? "应用" : "Apps"}</span></button>}
-            <button
-              className="icon-button"
-              data-testid="open-settings"
-              aria-label={c.settings}
-              title={c.settings}
-              onClick={() => void openSettings()}
-            >
-              <Settings2 size={17} />
-            </button>
           </div>
         </header>
-        {error && (
-          <div className="toast">
-            <span>{localizeError(error)}</span>
-            <button onClick={() => setError("")}>
-              <X size={14} />
-            </button>
+        {(error || refreshFailure) && (
+          <div className="toast-stack">
+            {refreshFailure && (
+              <div className="toast">
+                <span role="alert">{lang === "zh"
+                  ? "无法刷新工作区。请检查本地服务后重试。"
+                  : "Could not refresh the workspace. Check the local service and try again."}</span>
+                <button disabled={retryingState} onClick={retryState}>{retryLabel}</button>
+                <button aria-label={c.close} title={c.close} onClick={() => setRefreshFailure(null)}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
+            {error && (
+              <div className="toast">
+                <span role="alert">{localizeError(error)}</span>
+                {error === appsError && (
+                  <button disabled={openingApps} onClick={() => void openApps(retryApp)}>{lang === "zh" ? "重试" : "Retry"}</button>
+                )}
+                <button aria-label={c.close} title={c.close} onClick={() => setError("")}>
+                  <X size={14} />
+                </button>
+              </div>
+            )}
           </div>
         )}
-        <section className="workspace-content" onDragOver={(event) => event.preventDefault()} onDrop={(event) => void dropLocalFile(event)}>
-          {nativeDocument ? (
-            <Suspense fallback={<div className="viewer-loading">{c.loading}</div>}>
-              <FileViewer workspace="" path={nativeDocument.name} nativeDocument={nativeDocument}
-                onNativeSaved={(saved: NativeDocument) => { setNativeDocument(saved); void loadRecentFiles(); }}
-                onDirtyChange={setNativeDirty}
-                onClose={() => {setNativeDirty(false); setNativeDocument(null);}} />
-            </Suspense>
-          ) : activePanel === "brain" ? (
+        {activePanel === "brain" && <section className="workspace-content">
             <Suspense
               fallback={<div className="viewer-loading">{c.loading}</div>}
             >
               <BrainPanel
+                backToSettings={memoryFromSettings.current}
                 workspace={workspace}
                 skills={state.skills}
-                onClose={() => setActivePanel("workspace")}
+                onClose={() => {setActivePanel("workspace"); if (memoryFromSettings.current) setModal("settings"); memoryFromSettings.current = false;}}
               />
             </Suspense>
+        </section>}
+        <section className="workspace-content" style={activePanel === "brain" ? {display:"none"} : undefined} onDragOver={(event) => event.preventDefault()} onDrop={(event) => void dropLocalFile(event)}>
+          {nativeDocument ? (
+            <Suspense fallback={<div className="viewer-loading">{c.loading}</div>}>
+              <FileViewer workspace="" path={nativeDocument.name} nativeDocument={nativeDocument}
+                location={nativeDocument.path}
+                onNativeSaved={(saved: NativeDocument) => { setNativeDocument(saved); void loadRecentFiles(); }}
+                onDirtyChange={setNativeDirty}
+                onClose={() => {setNativeDirty(false); setNativeDocument(null);}} />
+            </Suspense>
           ) : !current ? (
-            <div className="home-view file-first-home">
-              <div className="hero">
-                <div className="hero-mark"><img className="brand-mark" src="/favicon.svg?v=2" alt="" /></div>
-                <h1>{lang === "zh" ? "从一个文件开始" : "Start with a file"}</h1>
-                <p>{lang === "zh" ? "把文件拖到这里，或新建一份文档。" : "Drop a file here or start a new document."}</p>
-              </div>
+            <div className="home-view home-content">
+              <h1><img className="workspace-symbol" src="/lite-cowork-icon.png" alt="" />
+                {lang === "zh" ? "你想处理什么任务？" : "What would you like to work on?"}</h1>
+              {savedDrafts.some(d => d.workspace === workspace) && <div className="project-context">
+                <strong>{lang === "zh" ? "草稿" : "Drafts"}</strong>
+                {savedDrafts.map((draft,index) => draft.workspace === workspace &&
+                  <button key={index} disabled={busy} title={draft.prompt} onClick={() => {
+                    setSavedDrafts(old => old.filter(item => item !== draft));
+                    keepProjectDraft(workspace);
+                    setPrompt(draft.prompt);
+                    setSkill(draft.skill);
+                    setRepeatOf(draft.repeatOf);
+                    input.current?.focus();
+                  }}>{draft.prompt.slice(0,45)}</button>)}
+              </div>}
+              {projectOnly && <div className="project-context">
+                <strong>{state.workspaces.find(w => w.id === workspace)?.name}</strong>
+                <button onClick={() => setDrawer(true)}>{c.files}</button>
+                {tasks.filter(t => t.workspace === workspace).slice(0,3).map(t =>
+                  <button key={t.id} onClick={() => activateTask(t)}>{taskLabel(t)}</button>)}
+              </div>}
               <div className="file-first-actions">
                 <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
               </div>
-              {recentFiles.length > 0 && !showAIComposer && (
+              {recentFiles.length > 0 && (
                 <div className="file-first-recent" data-testid="recent-files">
                   <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
-                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span>{recent.name}</span><ChevronRight size={15}/></button>)}
+                  {recentFiles.map((recent) => <button data-testid="recent-file-open" key={recent.id} title={recent.path || recent.name} aria-label={recent.path ? `${recent.name}, ${recent.path}` : recent.name} onClick={() => void openRecentFile(recent)}><FileText size={15}/><span className="file-first-recent-details"><strong>{recent.name}</strong>{recent.path && <small>{recent.path}</small>}</span><ChevronRight size={15}/></button>)}
                 </div>
               )}
-              <button className="ai-nudge" data-testid="show-ai-task" onClick={() => void revealAI()}><Sparkles size={15}/>{lang === "zh" ? "需要 AI 帮忙？" : "Need AI help?"}<ChevronDown size={15}/></button>
-              {showAIComposer && <div className="ai-task-reveal"><p>{lang === "zh" ? "AI 任务需要先选择一个工作文件夹。结果会在应用前供你检查。" : "AI tasks need a work folder. Review changes before applying them."}</p><Composer c={c} workspace={workspace} workspaces={state.workspaces} onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType} onSubmit={submit} busy={busy} state={state} suggestions={suggestions} insertSuggestion={insertSuggestion} files={files} input={input} fileInput={fileInput} addFile={addFile} skill={skill} setSuggestions={setSuggestions} onAddWorkspace={addWorkspace} /></div>}
+
             </div>
           ) : (
             <div className="thread-view">
-              <div className="thread-scroll">
+              <div className="thread-scroll" ref={threadScroll}>
                 <div className="thread-request">
                   <div className="user-avatar">{c.user.slice(0, 1)}</div>
                   <div className="request-copy">
@@ -1054,7 +1545,7 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(current.engine === "codex" ? "codex" : "claude"); setSkill(current.skill || ""); setSelected(null); setShowAIComposer(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
@@ -1068,7 +1559,7 @@ function App() {
                     </div>
                     <div className="agent-status">
                       <b>
-                        {current.engine === "claude" ? "Claude Code" : "Codex"}
+                        {current.engine === "local" ? "Lite Cowork" : current.engine === "claude" ? "Claude Code" : "Codex"}
                       </b>
                       <span>
                         <i className={`status-dot ${current.status}`} />
@@ -1121,6 +1612,30 @@ function App() {
                         </div>
                       )}
                     </div>
+                  )}
+                  {billingSummary.values.length > 0 && (
+                    <details className="billing-card">
+                      <summary className="billing-heading">
+                        <span>{c.aiUsage}</span>
+                        <strong>
+                          {billingSummary.known > 0
+                            ? `${c.reportedCost} ${billingSummary.amount}`
+                            : c.unknownCost}
+                        </strong>
+                      </summary>
+                      <div className="billing-meta">
+                        {billingSummary.known} {c.knownCalls} · {billingSummary.unknown} {c.unknownCalls} · {billingSummary.values.length} {c.usageCalls}
+                      </div>
+                      <ul className="billing-list">
+                        {billingSummary.values.map((record, index) => (
+                          <li key={`${record.call ?? index}-${record.generationId || "call"}`}>
+                            <span>{lang === "zh" ? `第 ${record.call ?? index + 1} 次调用` : `Call ${record.call ?? index + 1}`}</span>
+                            <strong>{record.costUsd ? `$${record.costUsd}` : c.unknownCost}</strong>
+                            {record.generationId && <code>{record.generationId}</code>}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
                   )}
                   {output && (
                     <Suspense
@@ -1193,61 +1708,44 @@ function App() {
                 </div>
                 <div ref={endRef} />
               </div>
-              <div className="thread-composer">
-                <Composer
-                  c={c}
-                  workspace={workspace}
-                  workspaces={state.workspaces}
-                  onWorkspace={changeWorkspace}
-                  prompt={prompt}
-                  setPrompt={handleType}
-                  onSubmit={submit}
-                  busy={busy}
-                  state={state}
-                  suggestions={suggestions}
-                  insertSuggestion={insertSuggestion}
-                  files={files}
-                  input={input}
-                  fileInput={fileInput}
-                  addFile={addFile}
-                  skill={skill}
-                  setSuggestions={setSuggestions}
-                  onAddWorkspace={addWorkspace}
-                  compact
-                />
-                <div className="thread-actions">
-                  {!isTerminal(current.status) && (
-                    <button
-                      className="stop-button"
-                      onClick={async () => {
-                        try {
-                          await api.cancel(current.id);
-                          await loadState();
-                        } catch (e) {
-                          setError(
-                            e instanceof Error
-                              ? e.message
-                              : "Unable to stop task",
-                          );
-                        }
-                      }}
-                    >
-                      <Square size={13} fill="currentColor" />
-                      {c.stop}
-                    </button>
-                  )}
-
-                </div>
-              </div>
             </div>
           )}
         </section>
+        <div className="composer-dock" ref={dock} onFocus={() => setAIEngaged(true)}
+          data-idle-document={nativeDocument && !busy && !uploads && (!current || isTerminal(current.status)) ? "" : undefined}
+          style={activePanel === "brain" && !busy && !uploads && (!current || isTerminal(current.status))
+            ? { display: "none" } : undefined}>
+          <div className="dock-extras">
+            {current && !isTerminal(current.status) && <ApprovalPrompt task={current.id} io={io} zh={lang === "zh"}/>}
+            {targetPicker}
+          </div>
+          <Composer
+            c={c} workspace={workspace} workspaces={state.workspaces}
+            onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}
+            onSubmit={submit} uploading={uploads > 0} busy={busy} state={state}
+            suggestions={suggestions} insertSuggestion={insertSuggestion} files={files}
+            input={input} fileInput={fileInput} addFile={addFile} skill={skill}
+            setSuggestions={setSuggestions} onAddWorkspace={() => void addWorkspace()}
+            modelLabel={serviceText(providerConfig.model || providerConfig.provider)}
+            onModel={() => void openSettings("model")}
+            access={accessMode} accessLoaded={accessLoaded} onAccess={() => void openSettings()}
+            onStop={current && !isTerminal(current.status) ? async () => {
+              try { await api.cancel(current.id); await loadState(); }
+              catch (e) { setError(e instanceof Error ? e.message : "Unable to stop task"); }
+            } : undefined}
+          />
+        </div>
       </main>
       {drawer && (
-        <aside
-          className={`artifact-drawer ${file ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""}`}
+        <aside style={activePanel === "brain" ? {display:"none"} : undefined}
+          className={`artifact-drawer ${file ? "preview-open" : ""} ${drawerExpanded ? "expanded" : ""} ${
+            file && !busy && (!current || isTerminal(current.status)) && activePanel === "workspace" ? "reading-file" : ""
+          }`}
         >
           <div className="drawer-head">
+            <button type="button" className="files-back" onClick={closeDrawer}>
+              <ArrowLeft size={16} aria-hidden="true" />{lang === "zh" ? "返回" : "Back"}
+            </button>
             <div>
               <span className="drawer-kicker">
                 {current ? c.artifactsTitle : c.files}
@@ -1269,39 +1767,44 @@ function App() {
                 <Maximize2 size={16} />
               )}
             </button>
-            <button
-              className="icon-button"
-              aria-label={c.close}
-              onClick={() => {
-                setDrawer(false);
-                setDrawerExpanded(false);
-              }}
-            >
-              <PanelRightClose size={17} />
-            </button>
           </div>
           <div className="drawer-tools">
             <label className="drawer-search">
               <Search size={14} />
               <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={c.searchPlaceholder}
+                value={fileQuery}
+                onChange={(e) => setFileQuery(e.target.value)}
+                onKeyDown={e => { if (e.key === "Escape") {
+                  e.stopPropagation();
+                  if (fileQuery) setFileQuery("");
+                  else closeDrawer();
+                } }}
+                placeholder={lang === "zh" ? "筛选文件…" : "Filter files…"}
+                aria-label={lang === "zh" ? "筛选文件" : "Filter files"}
               />
             </label>
-            <button onClick={() => fileInput.current?.click()} title={c.attach}>
+            {fileQuery && drawerFiles.length + drawerChanges.length > 0 && (
+              <button type="button" aria-label={lang === "zh" ? "清除筛选" : "Clear filter"}
+                onClick={e => {
+                  e.currentTarget.parentElement?.querySelector("input")?.focus();
+                  setFileQuery("");
+                }}><X size={15} /></button>
+            )}
+            <button onClick={() => drawerInput.current?.click()} title={c.attach}>
               <Plus size={15} />
             </button>
           </div>
           <div className="drawer-file-list">
-{current?.changes.length ? (
+          {drawerChanges.length ? (
             <>
               <div className="drawer-section-label">
                 {c.changes.toUpperCase()}
               </div>
-              {current.changes.map((x) => (
+              {drawerChanges.map((x) => (
                 <button
                   key={x.path}
+                  title={x.path}
+                  aria-current={file === x.path ? "true" : undefined}
                   className={`file-row ${file === x.path ? "active" : ""}`}
                   onClick={() => showFile(x.path, true)}
                 >
@@ -1313,9 +1816,11 @@ function App() {
             </>
           ) : null}
           <div className="drawer-section-label">{c.files.toUpperCase()}</div>
-          {files.map((path) => (
+          {drawerFiles.map((path) => (
             <button
               key={path}
+              title={path}
+              aria-current={file === path ? "true" : undefined}
               className={`file-row ${file === path ? "active" : ""}`}
               onClick={() =>
                 showFile(
@@ -1329,10 +1834,13 @@ function App() {
               <span>{path}</span>
             </button>
           ))}
-          {!files.length && (
+          {!drawerFiles.length && !drawerChanges.length && (
             <div className="drawer-empty">
               <FolderOpen size={20} />
-              {c.noFiles}
+              {query ? (lang === "zh" ? "没有匹配的文件" : "No matching files") : c.noFiles}
+              {query && <button className="secondary-button" onClick={() => setFileQuery("")}>
+                {lang === "zh" ? "清除筛选" : "Clear filter"}
+              </button>}
             </div>
           )}
           </div>
@@ -1342,15 +1850,11 @@ function App() {
                 fallback={<div className="viewer-loading">{c.loading}</div>}
               >
                 <FileViewer
+                  key={JSON.stringify([workspace, file, workspaceFile, previewTask])}
+                  onDirtyChange={setPreviewDirty}
                   workspace={workspace}
                   path={file}
-                  task={
-                    !workspaceFile &&
-                    current &&
-                    (current.status === "done" || current.status === "applied" || current.status === "rejected")
-                      ? current.id
-                      : undefined
-                  }
+                  task={workspaceFile ? undefined : previewTask}
                   onClose={() => {
                     setFile("");
                     setWorkspaceFile(false);
@@ -1373,7 +1877,7 @@ function App() {
             </div>
           )}
           <input
-            ref={fileInput}
+            ref={drawerInput}
             hidden
             type="file"
             onChange={(e) => {
@@ -1384,72 +1888,28 @@ function App() {
         </aside>
       )}
       {modal === "search" && (
-        <div
-          className="modal-scrim"
-          onMouseDown={(e) => e.target === e.currentTarget && setModal(null)}
-        >
-          <section className="search-modal">
-            <div className="search-modal-input">
-              <Search size={18} />
-              <input
-                autoFocus
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={c.searchPlaceholder}
-              />
-              <kbd>ESC</kbd>
-            </div>
-            {searchResults.tasks.length > 0 && (
-              <>
-                <div className="modal-label">{c.recents}</div>
-                {searchResults.tasks.map((t) => (
-                  <button
-                    className="search-result"
-                    key={t.id}
-                    onClick={() => {
-                      activateTask(t);
-                      setModal(null);
-                    }}
-                  >
-                    <History size={15} />
-                    <span>{taskLabel(t)}</span>
-                    <small>{new Date(t.created).toLocaleDateString(lang === "zh" ? "zh-CN" : "en-US")}</small>
-                  </button>
-                ))}
-              </>
-            )}
-            {searchResults.files.length > 0 && (
-              <>
-                <div className="modal-label">{c.files}</div>
-                {searchResults.files.map((f) => (
-                  <button
-                    className="search-result"
-                    key={f}
-                    onClick={() => {
-                      showFile(
-                        f,
-                        !!current &&
-                          (current.status === "done" ||
-                            current.status === "applied" || current.status === "rejected"),
-                      );
-                      setModal(null);
-                    }}
-                  >
-                    <FileText size={15} />
-                    <span>{f}</span>
-                  </button>
-                ))}
-              </>
-            )}
-            {!searchResults.tasks.length && !searchResults.files.length && (
-              <div className="search-empty">{c.emptyTasks}</div>
-            )}
-          </section>
-        </div>
+        <WorkspaceSearch
+          tasks={tasks} files={files} label={taskLabel} lang={lang}
+          placeholder={c.searchPlaceholder} recents={c.recents} fileHeading={c.files}
+          close={() => setModal(null)}
+          openTask={activateTask}
+          openFile={path => showFile(path, !!current &&
+            (current.status === "done" || current.status === "applied" || current.status === "rejected"))}
+        />
       )}
       {modal === "settings" && (
-        <ModalShell title={c.settingsTitle} close={() => setModal(null)}>
-          <div className="settings-group language-group">
+        <ModalShell title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
+          <SettingsLayout general={settingsEntry === "general"}>
+          {settingsEntry === "submit" && <div className="setup-return" role="status">
+            <p>{(state.settings?.ready ?? state.ready)
+              ? (lang === "zh" ? "服务已就绪。返回草稿后即可发送。" : "Your service is ready. Return to your draft to send it.")
+              : (lang === "zh" ? "任务尚未发送。请先配置 AI 服务。草稿已保留，你仍可打开和编辑文件。" : "Your task hasn’t been sent. Set up an AI service to run it. Your draft is still here, and you can open and edit files without AI.")}</p>
+            <button className="secondary-button" data-testid="return-to-draft" onClick={() => setModal(null)}>
+              {lang === "zh" ? "返回草稿" : "Return to draft"}
+            </button>
+          </div>}
+          {settingsEntry === "general" && <>
+          <div className="settings-group language-group" data-section="general" tabIndex={-1}>
             <h3>{c.general}</h3>
             <div className="settings-label">
               <span id="language-label">{c.language}</span>
@@ -1471,8 +1931,9 @@ function App() {
             <div className="settings-label">
               <span>{c.appearance}</span>
             </div>
-            <div className="segmented">
+            <div className="segmented" role="group" aria-label={c.appearance}>
               <button
+                aria-pressed={theme === "light"}
                 className={theme === "light" ? "selected" : ""}
                 onClick={() => setTheme("light")}
               >
@@ -1480,6 +1941,7 @@ function App() {
                 {c.light}
               </button>
               <button
+                aria-pressed={theme === "dark"}
                 className={theme === "dark" ? "selected" : ""}
                 onClick={() => setTheme("dark")}
               >
@@ -1488,11 +1950,12 @@ function App() {
               </button>
             </div>
           </div>
-          <div className="settings-group">
+          <div className="settings-group" data-section="agent" tabIndex={-1}>
+            <h3>{lang === "zh" ? "代理与权限" : "Agent & access"}</h3>
             <div className="settings-label"><span>{lang === "zh" ? "代理引擎" : "Agent engine"}</span></div>
             <div className="segmented" role="group" aria-label={lang === "zh" ? "代理引擎" : "Agent engine"}>
-              <button data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>
-              <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>
+              {allowedEngines.includes("claude") && <button data-testid="engine-claude" aria-pressed={engine === "claude"} className={engine === "claude" ? "selected" : ""} onClick={() => setEngine("claude")}>Claude Code</button>}
+              {allowedEngines.includes("codex") && <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>}
             </div>
           </div>
           <div className="settings-group settings-tools">
@@ -1500,7 +1963,7 @@ function App() {
             <button className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
               <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
             </button>
-            <button className="secondary-button" data-testid="manage-memory" onClick={() => { setModal(null); setActivePanel("brain"); }}>
+            <button className="secondary-button" data-testid="manage-memory" onClick={() => { memoryFromSettings.current = true; returnFocus.current = null; setModal(null); setActivePanel("brain"); }}>
               <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
             </button>
           </div>
@@ -1526,100 +1989,36 @@ function App() {
               {c[`${accessMode}Description`]}
             </p>
           </div>
-          <div className="settings-group">
-            <div className="settings-label">
-              <span>{c.credentials}</span>
-
-            </div>
-            <div className="credential-status">
-              <span
-                className={`credential-dot ${state.ready ? "configured" : ""}`}
-              />
-              <b>{state.ready ? c.configured : c.askAdmin}</b>
-            </div>
-            <button
-              className="secondary-button connection-check"
-              disabled={connectionState === "checking"}
-              onClick={checkConnection}
-            >
-              {connectionState === "checking" ? (
-                <LoaderCircle className="spin" size={14} />
-              ) : (
-                <Activity size={14} />
-              )}
-              {connectionState === "ok" ? c.checkOk : c.checkConnection}
-            </button>
+          <Capabilities io={io} zh={lang === "zh"}/>
+          </>}
+          <div className="settings-group provider-settings-group" data-section="service" tabIndex={-1}>
+            <ProviderSettings
+              key={settingsEpoch}
+              lang={lang}
+              config={providerConfig}
+              savedConfig={savedProviderConfig}
+              legacyKey={legacyKey}
+              ready={state.settings?.ready ?? state.ready}
+              busy={settingsBusy}
+              status={settingsStatus}
+              onConfig={(next) => {
+                setProviderConfig(next);
+                setSettingsStatus(null);
+              }}
+              onSave={saveProviderSettings}
+              onTest={testProviderSettings}
+              onClear={clearProviderSettings}
+            />
           </div>
-          <details
-            className="key-import"
-            open={keyImportOpen}
-            onToggle={(e) => setKeyImportOpen(e.currentTarget.open)}
-          >
-            <summary>
-              <span>{c.importEncrypted}</span>
-              <ChevronDown size={14} />
-            </summary>
-            <div className="key-import-body">
-              <label>
-                {c.encryptedKey}
-                <input
-                  className="settings-input"
-                  spellCheck={false}
-                  autoComplete="off"
-                  value={encryptedKey}
-                  onChange={(e) => setEncryptedKey(e.target.value)}
-                  placeholder="sk-bar-v1-…"
-                />
-              </label>
-              <small>{c.keyFormat}</small>
-              <label>
-                {c.recoveryFile}
-                <input
-                  ref={recoveryInput}
-                  type="file"
-                  accept=".json,application/json"
-                  onChange={(e) => void readRecovery(e.target.files?.[0])}
-                />
-                {recoveryName && (
-                  <span className="recovery-name">
-                    <Check size={12} />
-                    {recoveryName}
-                  </span>
-                )}
-              </label>
-              <label>
-                {c.password}
-                <input
-                  className="settings-input"
-                  type="password"
-                  autoComplete="new-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                />
-              </label>
-              <small>{c.passwordHint}</small>
-              <button
-                className="secondary-button import-key-button"
-                disabled={importing}
-                onClick={importEncryptedKey}
-              >
-                {importing ? (
-                  <LoaderCircle className="spin" size={14} />
-                ) : (
-                  <ShieldCheck size={14} />
-                )}
-                {c.saveKey}
-              </button>
-            </div>
-          </details>
           <div className="settings-footer">
             <ShieldCheck size={15} />
             {c.localOnly}
           </div>
+          </SettingsLayout>
         </ModalShell>
       )}
       {modal === "skills" && (
-        <ModalShell title={c.skills} close={() => setModal(null)}>
+        <ModalShell title={c.skills} close={() => setModal("settings")}>
           <div className="skill-manager">
             {state.skills.map((s) => (
               <div className="skill-manage-row" key={s.name}>
@@ -1704,8 +2103,11 @@ function Composer({
   addFile,
   skill,
   setSuggestions,
+  uploading,
+  modelLabel,
+  onModel,
   onAddWorkspace,
-  compact = false,
+  access, accessLoaded, onAccess, onStop,
 }: {
   c: typeof copy.en;
   workspace: string;
@@ -1724,8 +2126,14 @@ function Composer({
   addFile: (f?: File) => Promise<void>;
   skill: string;
   setSuggestions: (v: "files" | "skills" | null) => void;
+  uploading: boolean;
+  modelLabel?: string;
+  onModel?: () => void;
   onAddWorkspace: () => void;
-  compact?: boolean;
+  access: AccessMode;
+  accessLoaded: boolean;
+  onAccess: () => void;
+  onStop?: () => Promise<void>;
 }) {
   const list =
     suggestions === "skills"
@@ -1734,18 +2142,69 @@ function Composer({
         ? files
         : [];
   const hasWorkspace = !!workspace;
+  const [dragging, setDragging] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [voiceHint, setVoiceHint] = useState(false);
+  const plus = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const zh = c === copy.zh;
+  const hint = zh ? "Enter 发送 · Shift+Enter 换行" : "Enter to send · Shift+Enter for a new line";
+  useEffect(() => {
+    if (!adding) return;
+    const dismiss = (e: Event) => {
+      if (e.target instanceof Node && !menu.current?.contains(e.target)) setAdding(false);
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setAdding(false); plus.current?.focus(); }
+    };
+    document.addEventListener("pointerdown", dismiss);
+    document.addEventListener("focusin", dismiss);
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("pointerdown", dismiss);
+      document.removeEventListener("focusin", dismiss);
+      document.removeEventListener("keydown", escape);
+    };
+  }, [adding]);
+  useEffect(() => {
+    if (!voiceHint) return;
+    const timer = window.setTimeout(() => setVoiceHint(false), 8000);
+    return () => window.clearTimeout(timer);
+  }, [voiceHint]);
   return (
-    <div className={`composer-card ${compact ? "compact" : ""}`}>
+    <div className={`composer-card dock-card ${dragging ? "dragging" : ""}`}
+      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false); }}
+      onDragOver={e => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setDragging(!busy);
+          e.dataTransfer.dropEffect = busy ? "none" : "copy";
+        }
+      }}
+      onDrop={e => {
+        setDragging(false);
+        if (!e.dataTransfer.files.length) return;
+        e.stopPropagation();
+        e.preventDefault();
+        if (busy) return;
+        for (const picked of Array.from(e.dataTransfer.files)) addFile(picked);
+      }}>
       <div className="composer-input-wrap">
         <textarea
           ref={input}
-          rows={compact ? 3 : 4}
+          data-voice-draft=""
+          rows={2}
+          title={hint}
+          aria-label={hasWorkspace ? c.placeholder : c.startHere}
+          readOnly={busy}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {setVoiceHint(false); setPrompt(e.target.value);}}
           onKeyDown={(e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+            if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
               e.preventDefault();
-              onSubmit();
+              if (!e.repeat && !onStop && !busy && !uploading && hasWorkspace && prompt.trim()) onSubmit();
             }
             if (e.key === "Escape") setSuggestions(null);
           }}
@@ -1775,64 +2234,62 @@ function Composer({
             ))}
           </div>
         )}
-        {!compact && !hasWorkspace && (
-          <button className="choose-project" onClick={onAddWorkspace}>
-            <Plus size={14} />
-            {c.addFolder}
-          </button>
-        )}
       </div>
+      {voiceHint && <div className="voice-hint" role="status">
+        {zh ? "如果未出现听写工具栏，请按 Win + H。Windows 使用在线语音识别。请检查文字后再发送。" :
+          "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review your draft before sending."}
+      </div>}
       <div className="composer-toolbar">
         <div className="composer-left">
-          {workspaces.length > 0 && <>
-            <select
-              className="workspace-select"
-              value={workspace}
-              onChange={(e) => onWorkspace(e.target.value)}
-              aria-label={c.workspace}
-            >
-              <option value="">{c.select}</option>
-              {workspaces.map((w) => (
-                <option value={w.id} key={w.id}>{w.name}</option>
-              ))}
-            </select>
-          </>}
+          <div className="add-control" ref={menu}>
+            <button type="button" className="attach-button" ref={plus}
+              aria-expanded={adding} aria-label={zh ? "附件和项目" : "Attachments and projects"}
+              title={zh ? "附件和项目" : "Attachments and projects"} onClick={() => setAdding(!adding)}>
+              <Plus size={21}/>
+            </button>
+            {adding && <div className="add-popover">
+              {workspaces.length > 0 && <select className="workspace-select" value={workspace}
+                onChange={e => {onWorkspace(e.target.value); setAdding(false);}} aria-label={c.workspace}>
+                {workspaces.map(w => <option value={w.id} key={w.id}>{w.name}</option>)}
+              </select>}
+              <button onClick={() => {setAdding(false); onAddWorkspace();}}><FolderOpen size={16}/>{c.addFolder}</button>
+              <button disabled={!hasWorkspace || busy} onClick={() => {setAdding(false); fileInput.current?.click();}}>
+                <Paperclip size={16}/>{c.attach}
+              </button>
+              <small>{c.command}</small>
+              <small>{hint}</small>
+            </div>}
+          </div>
+          {!hasWorkspace ? <button className="access-link" onClick={onAddWorkspace}>{c.addFolder}</button> :
+            <button className="access-link" data-mode={access} onClick={onAccess} title={c.accessMode}>
+              {!accessLoaded ? c.accessMode : access === "full" ? (zh ? "完全访问" : "Full access") :
+                access === "auto" ? c.autoMode : (zh ? "操作前询问" : "Ask first")}
+            </button>}
         </div>
         <div className="composer-right">
-          <button
-            className="attach-button"
-            onClick={() => fileInput.current?.click()}
-            title={c.attach}
-          >
-            <Paperclip size={16} />
-            {!compact && <span>{c.attach}</span>}
+          {onModel && <button className="model-link" title={modelLabel} onClick={onModel}>{modelLabel}</button>}
+          <button className="voice-button" data-voice-type="" disabled={busy}
+            aria-label={zh ? "Windows 语音输入" : "Windows voice typing"}
+            title={zh ? "Windows 语音输入 (Win + H) · 在线识别" : "Windows voice typing (Win + H) · Online recognition"}
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => {input.current?.focus({preventScroll:true}); setVoiceHint(true);}}>
+            <Mic size={19}/>
           </button>
-          <button
-            className="send-button"
-            disabled={!prompt.trim() || !workspace || busy}
-            onClick={onSubmit}
-            title={c.run}
-          >
-            {busy ? (
-              <LoaderCircle size={16} className="spin" />
-            ) : (
-              <Send size={16} />
-            )}
-          </button>
+          {onStop ? <button className="send-button stop-button" title={c.stop} aria-label={c.stop}
+            disabled={stopping} onClick={async () => {
+              if (stopping) return;
+              setStopping(true);
+              try { await onStop(); } finally { setStopping(false); }
+            }}><Square size={16} fill="currentColor" aria-hidden="true" /></button> :
+            <button className="send-button" aria-label={c.run} title={hint}
+              disabled={!prompt.trim() || !hasWorkspace || busy || uploading} onClick={onSubmit}>
+              {busy || uploading ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
+            </button>}
         </div>
       </div>
-      <div className="composer-hints">
-        <span>
-          {skill ? (
-            <>
-              <Sparkles size={12} />
-              {skill} ·{" "}
-            </>
-          ) : null}
-          {c.command}
-        </span>
-        <kbd>Ctrl ↵</kbd>
-      </div>
+      {(uploading || skill) && <small className="composer-status" role="status">
+        {uploading ? (zh ? "正在添加附件…" : "Attaching files…") : skill}
+      </small>}
       <input
         ref={fileInput}
         hidden
@@ -1845,19 +2302,149 @@ function Composer({
     </div>
   );
 }
+function WorkspaceSearch({ tasks, files, label, lang, placeholder, recents, fileHeading, close, openTask, openFile }: {
+  tasks: Task[];
+  files: string[];
+  label: (task: Task) => string;
+  lang: Lang;
+  placeholder: string;
+  recents: string;
+  fileHeading: string;
+  close: () => void;
+  openTask: (task: Task) => boolean;
+  openFile: (path: string) => boolean;
+}) {
+  const [text, setText] = useState("");
+  const [cursor, setCursor] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
+  const query = text.trim().toLowerCase();
+  const matches = tasks.filter(task => label(task).toLowerCase().includes(query) ||
+    task.prompt.toLowerCase().includes(query)).slice(0, 8);
+  const paths = files.filter(path => path.toLowerCase().includes(query)).slice(0, 8);
+  const rows = [...matches, ...paths];
+  const active = Math.min(cursor, rows.length - 1);
+  const zh = lang === "zh";
+  useLayoutEffect(() => {
+    const panel = list.current;
+    if (!panel) return;
+    if (active <= 0) panel.scrollTop = 0;
+    else panel.querySelector('[aria-selected="true"]')?.scrollIntoView({block: "nearest"});
+  }, [active, query]);
+  const choose = (item: Task | string) => {
+    if (typeof item === "string" ? openFile(item) : openTask(item)) close();
+  };
+  return <ModalShell title={placeholder} close={close} search>
+    <div className="search-modal-input">
+      <Search size={19} aria-hidden="true" />
+      <input autoFocus role="combobox" aria-label={placeholder} aria-expanded="true"
+        aria-controls="workspace-matches" aria-autocomplete="list"
+        aria-activedescendant={active >= 0 ? `match-${active}` : undefined}
+        placeholder={placeholder} value={text}
+        onChange={e => { setText(e.target.value); setCursor(0); }}
+        onKeyDown={e => {
+          if (e.nativeEvent.isComposing || !rows.length) return;
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            e.preventDefault();
+            setCursor((active + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            choose(rows[active]);
+          }
+        }} />
+      <button type="button" onClick={close} aria-label={zh ? "关闭搜索" : "Close search"}>Esc</button>
+    </div>
+    <div ref={list} id="workspace-matches" role="listbox" aria-label={placeholder} className="search-matches">
+      {rows.map((item, i) => {
+        const isFile = typeof item === "string";
+        const title = isFile ? item : item.prompt.trim().replace(/\s+/g, " ") || label(item);
+        const heading = isFile ? fileHeading : query ? (zh ? "任务" : "Tasks") : recents;
+        return <div role="presentation" key={isFile ? "file-" + item : "task-" + item.id}>
+          {(i === 0 || i === matches.length) && <div className="modal-label" role="presentation">{heading}</div>}
+          <button type="button" className="search-result" role="option" tabIndex={-1}
+            id={`match-${i}`} aria-selected={i === active} title={title}
+            onMouseDown={e => e.preventDefault()} onClick={() => choose(item)}>
+            {isFile ? <FileText size={17}/> : <History size={17}/>}
+            <span>{title}</span>
+            {!isFile && <small>{new Date(item.created).toLocaleDateString(zh ? "zh-CN" : "en-US")}</small>}
+          </button>
+        </div>;
+      })}
+    </div>
+    {!rows.length ? <div className="search-empty" role="status">
+      <strong>{query ? (zh ? "没有匹配的任务或文件" : "No matching tasks or files") :
+        (zh ? "还没有任务或文件" : "No tasks or files yet")}</strong>
+      {query && <span>{zh ? "试试更短的关键词或文件名。" : "Try a shorter search or a file name."}</span>}
+    </div> : <div className="search-keys" aria-hidden="true">
+      <kbd>↑ ↓</kbd>{zh ? "选择" : "Navigate"}<kbd>Enter</kbd>{zh ? "打开" : "Open"}
+    </div>}
+  </ModalShell>;
+}
+
+function SettingsLayout({ general, children }: { general: boolean; children: React.ReactNode }) {
+  const t = useEditorText();
+  const pane = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState("general");
+  const sections = [
+    { id: "general", label: t("General", "常规"), Icon: Settings2 },
+    { id: "agent", label: t("Agent & access", "代理与权限"), Icon: ShieldCheck },
+    { id: "service", label: t("AI service", "AI 服务"), Icon: Sparkles },
+  ];
+  const jump = (id: string) => {
+    const section = pane.current?.querySelector<HTMLElement>(`[data-section="${id}"]`);
+    if (!section) return;
+    section.scrollIntoView({ block: "start" });
+    section.focus({ preventScroll: true });
+  };
+  return <div className="settings-layout">
+    {general && <nav aria-label={t("Settings sections", "设置分区")}>
+      {sections.map(({ id, label, Icon }) => <button key={id} type="button"
+        aria-current={active === id ? "location" : undefined} onClick={() => jump(id)}>
+        <Icon size={16} aria-hidden="true"/>{label}
+      </button>)}
+    </nav>}
+    <div className="settings-pane" ref={pane} onScroll={event => {
+      if (!general) return;
+      const host = event.currentTarget;
+      const edge = host.getBoundingClientRect().top + 32;
+      let current = "general";
+      for (const group of host.querySelectorAll<HTMLElement>("[data-section]")) {
+        if (group.getBoundingClientRect().top <= edge) current = group.dataset.section!;
+      }
+      setActive(host.scrollTop + host.clientHeight >= host.scrollHeight - 1 ? "service" : current);
+    }}>{children}</div>
+  </div>;
+}
+
 function ModalShell({
   title,
   close,
   children,
+  search = false,
 }: {
   title: string;
   close: () => void;
   children: React.ReactNode;
+  search?: boolean;
 }) {
   const t = useEditorText();
+  const card = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const dialog = card.current;
+    const scrim = dialog?.parentElement;
+    if (!dialog || !scrim?.parentElement) return;
+    // Keep background controls out of keyboard and accessibility navigation.
+    const background = Array.from(scrim.parentElement.children).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el !== scrim && !el.inert,
+    );
+    background.forEach(el => { el.inert = true; });
+    if (!dialog.contains(document.activeElement)) {
+      dialog.querySelector<HTMLButtonElement>(".modal-head button")?.focus({preventScroll: true});
+    }
+    return () => background.forEach(el => { el.inert = false; });
+  }, []);
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
+      if (event.key === "Escape" && !event.isComposing && !event.defaultPrevented) close();
     };
     window.addEventListener("keydown", escape);
     return () => window.removeEventListener("keydown", escape);
@@ -1867,13 +2454,25 @@ function ModalShell({
       className="modal-scrim"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <section className="modal-card" role="dialog" aria-modal="true" aria-label={title}>
-        <header className="modal-head">
+      <section ref={card} className={search ? "search-modal" : "modal-card"} role="dialog" aria-modal="true" aria-label={title}
+        onKeyDown={event => {
+          if (event.key !== "Tab" || event.defaultPrevented) return;
+          const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(
+            'button, input, select, textarea, a[href], [tabindex], [contenteditable="true"]',
+          )).filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") &&
+            el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+          const first = controls[0], last = controls[controls.length - 1];
+          if (first && document.activeElement === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        }}>
+        {!search && <header className="modal-head">
           <h2>{title}</h2>
           <button className="icon-button" onClick={close} aria-label={t("Close", "关闭")}>
             <X size={17} />
           </button>
-        </header>
+        </header>}
         {children}
       </section>
     </div>

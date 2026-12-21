@@ -22,9 +22,9 @@ import (
 	"time"
 
 	"lile/internal/pairing"
+	"lile/internal/provider"
 	"lile/internal/sandbox"
 	"lile/internal/server"
-	"lile/internal/vault"
 	"lile/web"
 )
 
@@ -81,6 +81,166 @@ func dataDir() (string, error) {
 	}
 	return filepath.Abs(root)
 }
+
+// flagSet reports whether the caller supplied a flag explicitly. Only an
+// explicit choice overrides a value derived from the saved provider settings.
+func flagSet(flags *flag.FlagSet, name string) bool {
+	given := false
+	flags.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			given = true
+		}
+	})
+	return given
+}
+
+// preferredEngine returns the agent engine that the saved provider settings
+// support. A custom destination that serves one agent only restricts the CLI
+// default to that engine; an unset or open router setup keeps Claude Code.
+// The protocol of the destination does not change this: an OpenAI service
+// that speaks the chat protocol still serves Codex.
+func preferredEngine(dir string) string {
+	config, _ := provider.NewStore(dir).Snapshot()
+	if config.Provider == "" || config.Provider == provider.ProviderOpenRouter {
+		return ""
+	}
+	claude, codex := config.Supports(provider.EngineClaude), config.Supports(provider.EngineCodex)
+	switch {
+	case codex && !claude:
+		return provider.EngineCodex
+	case claude && !codex:
+		return provider.EngineClaude
+	}
+	return ""
+}
+
+// liveState asks a running local host for its current session state. It is
+// best effort: a host that is not running leaves the persisted view intact.
+// The local bearer is only offered to the local host, so an answer that is not
+// the state is refused instead of followed.
+func liveState(dir string, port int) (map[string]any, bool) {
+	token, err := os.ReadFile(filepath.Join(dir, "local.token"))
+	if err != nil {
+		return nil, false
+	}
+	request, err := http.NewRequest("GET", "http://127.0.0.1:"+strconv.Itoa(port)+"/api/state", nil)
+	if err != nil {
+		return nil, false
+	}
+	request.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	response, err := client.Do(request)
+	if err != nil {
+		return nil, false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != 200 {
+		return nil, false
+	}
+	var payload map[string]any
+	if err := json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&payload); err != nil {
+		return nil, false
+	}
+	return payload, true
+}
+
+// doctorReport describes the provider state of this PC. The persisted view
+// reports the credential that is stored on this computer; the session view
+// reports the destination as it can be used right now. A key that is only
+// held in memory belongs to the session alone, and a destination without a
+// credential is usable but holds no key.
+func doctorReport(dir string, port int) map[string]any {
+	store := provider.NewStore(dir)
+	// The store of this process reads the saved settings from disk, so it
+	// shows what this computer keeps and not what a running host holds. The
+	// snapshot never carries the credential, so the stored key is only asked
+	// for separately and never reported.
+	config, _ := store.Snapshot()
+	noAuth := config.NoAuth
+	storedKey := false
+	if active, err := store.Active(); err == nil {
+		storedKey = strings.TrimSpace(active.Key) != ""
+	}
+	report := map[string]any{
+		"docker":     sandbox.Available(),
+		"key":        false,
+		"model":      server.Model,
+		"version":    version,
+		"data":       dir,
+		"provider":   config.Provider,
+		"baseUrl":    config.BaseURL,
+		"protocol":   config.Protocol,
+		"auth":       config.Auth,
+		"remember":   config.Remember,
+		"noAuth":     noAuth,
+		"configured": config.Provider != "",
+		"persisted":  storedKey,
+		"session":    noAuth || storedKey,
+		"legacyKey":  store.Legacy(),
+	}
+	if config.Model != "" {
+		report["model"] = config.Model
+	}
+	live, hasLive := liveState(dir, port)
+	if hasLive {
+		settings, _ := live["settings"].(map[string]any)
+		// The settings of the host are authoritative. The older top level
+		// fields are only used when the host does not report them.
+		ready, found := live["ready"].(bool)
+		if settings != nil {
+			if value, ok := settings["ready"].(bool); ok {
+				ready, found = value, true
+			}
+		}
+		if found {
+			report["session"] = ready
+		}
+		legacy, found := live["legacyKey"].(bool)
+		if settings != nil {
+			if value, ok := settings["legacyKey"].(bool); ok {
+				legacy, found = value, true
+			}
+		}
+		if found {
+			report["legacyKey"] = legacy
+		}
+		if settings != nil {
+			if liveConfig, ok := settings["config"].(map[string]any); ok {
+				for _, field := range []string{"provider", "baseUrl", "protocol", "model", "auth", "remember", "noAuth"} {
+					if value, ok := liveConfig[field]; ok {
+						report[field] = value
+					}
+				}
+			}
+		}
+		// The host answers for the credential it holds now. A destination
+		// without a credential holds no key, not even in the session.
+		liveNoAuth, _ := report["noAuth"].(bool)
+		liveSession, _ := report["session"].(bool)
+		report["key"] = !liveNoAuth && liveSession
+	} else {
+		// Without a running host the saved settings decide what the next
+		// start can use.
+		report["key"] = storedKey
+	}
+	report["configured"] = report["provider"] != ""
+	if report["docker"] == false {
+		report["dockerFix"] = "Start Docker Desktop in Linux containers mode and retry."
+	}
+	if report["session"] == false {
+		if report["configured"] == false {
+			report["keyFix"] = "Save an AI provider and key in Settings on this PC."
+		} else {
+			report["keyFix"] = "Save the API key for this AI service in Settings on this PC."
+		}
+	}
+	return report
+}
 func openWindow(c client) error {
 	var bootstrap struct{ Token string }
 	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
@@ -119,7 +279,7 @@ func main() {
 		os.Exit(1)
 	}
 }
-func command() error {
+func command() (resultErr error) {
 	args := os.Args[1:]
 	if len(args) == 0 {
 		args = []string{"serve", "--open"}
@@ -135,6 +295,7 @@ func command() error {
 		defaultPort = n
 	}
 	port := flags.Int("port", defaultPort, "local host port")
+	packageFile := flags.String("liteapp", "", "signed application package")
 	launch := flags.Bool("open", false, "open the desktop window")
 	folder := flags.String("workspace", ".", "workspace folder")
 	engine := flags.String("engine", "claude", "claude or codex")
@@ -151,18 +312,17 @@ func command() error {
 	if err != nil {
 		return err
 	}
+	// A custom destination may serve a single protocol, so the saved provider
+	// settings decide the default engine unless the caller chose one.
+	if !flagSet(flags, "engine") {
+		if preferred := preferredEngine(dir); preferred != "" {
+			*engine = preferred
+		}
+	}
 	printJSON := func(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 	switch command {
 	case "doctor":
-		_, e := vault.Load(dir)
-		report := map[string]any{"docker": sandbox.Available(), "key": e == nil, "model": server.Model, "version": version, "data": dir}
-		if report["docker"] == false {
-			report["dockerFix"] = "Start Docker Desktop in Linux containers mode and retry."
-		}
-		if e != nil {
-			report["keyFix"] = "Import an encrypted key from your administrator on this PC."
-		}
-		return printJSON(report)
+		return printJSON(doctorReport(dir, *port))
 	case "serve", "run", "stop", "status", "apply", "cancel", "preview", "check", "list":
 	default:
 		return errors.New("usage: lile serve --open | doctor | check | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop")
@@ -182,6 +342,9 @@ func command() error {
 		if command == "serve" {
 			if err := c.call("state", nil, nil); err != nil {
 				return err
+			}
+			if *packageFile != "" {
+				return c.call("apps/package", map[string]string{"path": *packageFile}, nil)
 			}
 			if *launch {
 				return openWindow(c)
@@ -204,7 +367,7 @@ func command() error {
 		if err != nil {
 			return err
 		}
-		defer app.Close()
+		defer func() { resultErr = errors.Join(resultErr, app.Close()) }()
 		static, err := fs.Sub(web.FS, "dist")
 		if err != nil {
 			return err
@@ -235,7 +398,11 @@ func command() error {
 			}
 		}()
 		if command == "serve" {
-			if *launch {
+			if *packageFile != "" {
+				if err := c.call("apps/package", map[string]string{"path": *packageFile}, nil); err != nil {
+					return err
+				}
+			} else if *launch {
 				if err := openWindow(c); err != nil {
 					return err
 				}

@@ -4,6 +4,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -13,6 +15,87 @@ using Microsoft.Web.WebView2.WinForms;
 namespace LileBrowser
 {
     internal enum ViewKind { App, External }
+
+    internal static class VoiceKeys
+    {
+        public const uint InputKeyboard = 1;
+        public const uint KeyEventKeyUp = 0x0002;
+        public const uint KeyEventScanCode = 0x0008;
+        public const uint KeyEventExtendedKey = 0x0001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct KeyEvent
+        {
+            public ushort VirtualKey;
+            public ushort ScanCode;
+            public uint Flags;
+            public uint Time;
+            public IntPtr ExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct Input
+        {
+            public uint Type;
+            public KeyEvent Key;
+            // The native INPUT union is sized by MOUSEINPUT: 32 bytes on x64 and
+            // 24 bytes on x86. These two uints pad the union so the marshalled
+            // structure is 40 bytes on x64 and 28 bytes on x86, which is what
+            // SendInput expects in cbSize.
+            public uint Padding0;
+            public uint Padding1;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint count, Input[] inputs, int size);
+
+        [DllImport("user32.dll")]
+        private static extern uint MapVirtualKey(uint code, uint mapType);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int virtualKey);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        public static bool AnyModifierHeld()
+        {
+            int[] keys = new int[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }; // Shift, Ctrl, Alt, LWin, RWin
+            for (int i = 0; i < keys.Length; i++)
+                if ((GetAsyncKeyState(keys[i]) & 0x8000) != 0) return true;
+            return false;
+        }
+
+        /// <summary>Sends one fixed Windows+H shortcut. No caller-supplied key data is accepted.</summary>
+        public static bool SendVoiceTypingShortcut()
+        {
+            ushort winScan = (ushort)MapVirtualKey(0x5B, 0); // LWin
+            ushort hScan = (ushort)MapVirtualKey(0x48, 0);  // H
+            if (winScan == 0 || hScan == 0) return false;
+            Input[] inputs = new Input[4];
+            inputs[0] = Key(0x5B, winScan, KeyEventScanCode | KeyEventExtendedKey);
+            inputs[1] = Key(0x48, hScan, KeyEventScanCode);
+            inputs[2] = Key(0x48, hScan, KeyEventScanCode | KeyEventKeyUp);
+            inputs[3] = Key(0x5B, winScan, KeyEventScanCode | KeyEventExtendedKey | KeyEventKeyUp);
+            int size = Marshal.SizeOf(typeof(Input));
+            int expected = IntPtr.Size == 8 ? 40 : 28;
+            if (size != expected) return false;
+            uint sent = SendInput(4, inputs, size);
+            return sent == 4;
+        }
+
+        private static Input Key(ushort virtualKey, ushort scanCode, uint flags)
+        {
+            Input input = new Input();
+            input.Type = InputKeyboard;
+            input.Key.VirtualKey = virtualKey;
+            input.Key.ScanCode = scanCode;
+            input.Key.Flags = flags;
+            input.Key.Time = 0;
+            input.Key.ExtraInfo = IntPtr.Zero;
+            return input;
+        }
+    }
 
     internal sealed class BrowserTab
     {
@@ -42,7 +125,17 @@ namespace LileBrowser
         private readonly bool appMode;
         private bool chineseUi;
         private readonly bool allowLoopbackForSmoke;
+        private readonly bool voiceDryRun;
+        private readonly string voiceDryRunFile;
+        private readonly string appRootPath;
+        private readonly string voiceRequestPath;
+        private int voiceSeq;
+        private string voiceDocId;
+        private DateTime lastVoiceSent = DateTime.MinValue;
         private readonly TabControl tabs = new TabControl();
+        private readonly FlowLayoutPanel toolbar = new FlowLayoutPanel {
+            Dock = DockStyle.Top, Height = 38, Padding = new Padding(5, 4, 5, 2), WrapContents = false
+        };
         private readonly TextBox address = new TextBox();
         private readonly Button back = new Button();
         private readonly Button forward = new Button();
@@ -76,6 +169,14 @@ namespace LileBrowser
             if (isApp && (!TryHttpUri(initialAddress, out parsedApp) || !IsLoopback(parsedApp.Host)))
                 throw new ArgumentException("The app URL must use HTTP or HTTPS on a loopback host.");
             appOrigin = isApp ? parsedApp : null;
+            appRootPath = isApp ? AppRootPath(appAddress) : "";
+            voiceRequestPath = appRootPath + VoicePath;
+            string dryRun = Environment.GetEnvironmentVariable("LILE_BROWSER_VOICE_DRYRUN");
+            voiceDryRun = string.Equals(dryRun, "1", StringComparison.Ordinal) || string.Equals(dryRun, "true", StringComparison.OrdinalIgnoreCase);
+            string dryRunFile = Environment.GetEnvironmentVariable("LILE_BROWSER_VOICE_DRYRUN_FILE");
+            voiceDryRunFile = string.IsNullOrWhiteSpace(dryRunFile)
+                ? Path.Combine(Path.GetTempPath(), "lile-voice-dryrun.log")
+                : Path.GetFullPath(dryRunFile);
 
             string customData = Environment.GetEnvironmentVariable("LILE_BROWSER_DATA_DIR");
             string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -91,13 +192,12 @@ namespace LileBrowser
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new System.Drawing.Size(640, 420);
 
-            var toolbar = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 38, Padding = new Padding(5, 4, 5, 2), WrapContents = false };
             back.Text = "←"; back.Width = 38; back.Enabled = false; back.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.GoBack(); };
             forward.Text = "→"; forward.Width = 38; forward.Enabled = false; forward.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.GoForward(); };
             reload.Text = "↻"; reload.Width = 38; reload.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.Reload(); };
             address.Width = 690; address.Anchor = AnchorStyles.Left | AnchorStyles.Right; address.KeyDown += AddressKeyDown;
             go.Text = "Go"; go.Width = 44; go.Click += delegate { NavigateAddress(); };
-            newTab.Text = "+"; newTab.Width = 34; newTab.Click += delegate { OpenExternalTab("https://www.example.com/"); };
+            newTab.Text = "+"; newTab.Width = 34; newTab.Click += delegate { OpenBrowserTab(); };
             closeTab.Text = "×"; closeTab.Width = 34; closeTab.Click += delegate { CloseCurrentTab(); };
             toolbar.Controls.AddRange(new Control[] { back, forward, reload, address, go, newTab, closeTab });
             tabs.Dock = DockStyle.Fill;
@@ -109,6 +209,7 @@ namespace LileBrowser
             Controls.Add(tabs);
             Controls.Add(status);
             Controls.Add(toolbar);
+            UpdateWorkspaceChrome(null);
             FormClosing += delegate { foreach (BrowserTab item in views.ToArray()) item.View.Dispose(); };
         }
 
@@ -166,6 +267,9 @@ namespace LileBrowser
                 // WebView content preferences can differ from the Windows display language.
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(
                     "if(window===window.top) window.lileSystemLanguage='" + (chineseUi ? "zh-CN" : "en") + "';");
+                // Voice typing trigger. The script only arms on a trusted (human) click on
+                // button[data-voice-type] and asks the host to send one fixed Win+H.
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildVoiceScript());
             }
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = true;
@@ -189,6 +293,18 @@ namespace LileBrowser
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
             {
+                int voiceSeq = 0;
+                if (tab.Kind == ViewKind.App && IsVoicePath(e.Request.Uri))
+                {
+                    // The voice request never reaches the app server: the host answers it here.
+                    e.Response = core.Environment.CreateWebResourceResponse(null, 204, "No Content", "Content-Length: 0");
+                    if (TryReadVoiceRequest(e.Request.Uri, out voiceSeq))
+                    {
+                        int seq = voiceSeq;
+                        BeginInvoke(new Action(delegate { HandleVoiceRequest(tab, seq); }));
+                    }
+                    return;
+                }
                 Uri resource;
                 if (!AllowedResource(tab, e.Request.Uri, out resource))
                     e.Response = core.Environment.CreateWebResourceResponse(null, 403, "Blocked", "Content-Type: text/plain");
@@ -199,6 +315,9 @@ namespace LileBrowser
                 bool valid = TryHttpUri(e.Uri, out targetUri);
                 if (tab.Kind == ViewKind.App)
                 {
+                    // A new document invalidates any pending voice click grant.
+                    voiceDocId = null;
+                    voiceSeq = 0;
                     if ((valid && SameOrigin(targetUri, appOrigin)) || IsSameAppBlob(e.Uri)) return;
                     e.Cancel = true;
                     if (valid && e.IsUserInitiated && !IsAppOrigin(targetUri))
@@ -475,9 +594,36 @@ namespace LileBrowser
             settingAddress = false;
         }
 
+        private void UpdateWorkspaceChrome(BrowserTab selected)
+        {
+            bool external = selected != null && selected.Kind == ViewKind.External;
+            toolbar.Visible = !appMode || external;
+            status.Visible = !appMode || external;
+            bool singleWorkspace = appMode && views.Count <= 1 && !external;
+            tabs.Appearance = singleWorkspace ? TabAppearance.FlatButtons : TabAppearance.Normal;
+            tabs.SizeMode = singleWorkspace ? TabSizeMode.Fixed : TabSizeMode.Normal;
+            tabs.ItemSize = singleWorkspace ? new System.Drawing.Size(1, 1) : System.Drawing.Size.Empty;
+        }
+
+        private void OpenBrowserTab()
+        {
+            OpenExternalTab("https://www.example.com/");
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.T))
+            {
+                OpenBrowserTab();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         private void UpdateToolbar()
         {
             BrowserTab tab = CurrentView();
+            UpdateWorkspaceChrome(tab);
             if (tab == null || tab.View.CoreWebView2 == null)
             {
                 back.Enabled = forward.Enabled = reload.Enabled = false;
@@ -517,6 +663,244 @@ namespace LileBrowser
         }
 
         private bool IsAppOrigin(Uri uri) { return appOrigin != null && SameOrigin(uri, appOrigin); }
+
+        // ---- Voice typing (Win+H) ------------------------------------------------
+        // The page never sends key data. It only asks the host to send one fixed
+        // Windows+H shortcut, and only after a trusted human click on
+        // button[data-voice-type] inside the top-level document of the app origin.
+        private const string VoicePath = "/__lile/voice-type";
+
+        private string BuildVoiceScript()
+        {
+            string origin = appOrigin.GetLeftPart(UriPartial.Authority);
+            string endpoint = origin + appRootPath + VoicePath + "?s=";
+            // Trusted-click gate. The grant is created inside an isTrusted click
+            // listener, is bound to this document, is consumed at most once and
+            // expires quickly. The page is given no public request entry point
+            // and no secret: only a real human click on the mic button of an
+            // app-root page can reach the host, and the host confirms the grant
+            // itself before any shortcut is sent.
+            return ";(function(){"
+                + "if(window.top!==window.self)return;"
+                + "if(location.origin!=='" + origin + "')return;"
+                + "var root='" + appRootPath + "';"
+                + "var here=location.pathname||'/';"
+                + "if(here!==root&&here!==root+'/')return;"
+                + "var seq=0;"
+                + "var pending=null;"
+                + "var used=true;"
+                + "var docId=Math.random().toString(36).slice(2)+Date.now().toString(36);"
+                + "function consume(){if(used||!pending)return null;used=true;var g=pending;pending=null;return g;}"
+                + "function post(){try{"
+                + "fetch('" + endpoint + "'+seq,{method:'GET',credentials:'same-origin',cache:'no-store',mode:'same-origin'}).catch(function(){});"
+                + "}catch(e){}}"
+                + "document.addEventListener('click',function(e){"
+                + "if(!e.isTrusted)return;"
+                + "var n=e.target;if(!n||!n.closest)return;"
+                + "var b=n.closest('button[data-voice-type]');if(!b)return;"
+                // The grant is stamped at click time, never at consumption time.
+                + "seq=seq+1;pending={seq:seq,docId:docId,at:Date.now()};used=false;"
+                + "setTimeout(post,0);"
+                + "},true);"
+                + "Object.defineProperty(window,'__lileVoice',{value:Object.freeze({"
+                + "consume:consume,invalidate:function(){used=true;pending=null;}})});"
+                + "})();";
+        }
+
+        private bool TryReadVoiceRequest(string requestUri, out int seq)
+        {
+            seq = 0;
+            if (appOrigin == null) return false;
+            Uri uri;
+            if (!Uri.TryCreate(requestUri, UriKind.Absolute, out uri)) return false;
+            if (!SameOrigin(uri, appOrigin)) return false;
+            string seqText = null;
+            string query = uri.Query;
+            if (query.StartsWith("?", StringComparison.Ordinal)) query = query.Substring(1);
+            string[] parts = query.Split('&');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                int eq = parts[i].IndexOf('=');
+                string key = eq < 0 ? parts[i] : parts[i].Substring(0, eq);
+                string value = eq < 0 ? "" : parts[i].Substring(eq + 1);
+                if (key == "s") seqText = value;
+            }
+            if (seqText == null) return false;
+            int parsed;
+            if (!int.TryParse(seqText, out parsed) || parsed < 0) return false;
+            seq = parsed;
+            return true;
+        }
+
+        private bool IsVoicePath(string requestUri)
+        {
+            if (appOrigin == null) return false;
+            Uri uri;
+            if (!Uri.TryCreate(requestUri, UriKind.Absolute, out uri)) return false;
+            if (!SameOrigin(uri, appOrigin)) return false;
+            return string.Equals(uri.AbsolutePath, voiceRequestPath, StringComparison.Ordinal);
+        }
+
+        private async void HandleVoiceRequest(BrowserTab tab, int seq)
+        {
+            string reason = await CheckVoiceRequest(tab, seq);
+            if (reason != null)
+            {
+                if (reason == "duplicate") return; // the same click already submitted one shortcut
+                InvalidateVoiceGrant(tab);
+                SetStatus(VoiceStatusText(false, reason));
+                NotifyVoiceResult(tab, "denied", reason);
+                return;
+            }
+            lastVoiceSent = DateTime.UtcNow;
+            bool sent = SendVoiceShortcut(voiceDocId, voiceSeq);
+            SetStatus(VoiceStatusText(sent, sent ? "" : "key-send-failed"));
+            NotifyVoiceResult(tab, sent ? (voiceDryRun ? "dry-run" : "submitted") : "failed", sent ? "" : "key-send-failed");
+        }
+
+        private async Task<string> CheckVoiceRequest(BrowserTab tab, int seq)
+        {
+            if (!appMode || appOrigin == null) return "not-app-mode";
+            if (tab.Kind != ViewKind.App) return "external-view";
+            if (tab.View.IsDisposed || IsDisposed) return "closed";
+            if (tabs.SelectedTab != tab.Page) return "not-active-tab";
+            if (!IsForeground()) return "not-foreground";
+            if (!IsExactAppPage(tab)) return "not-app-page";
+            string probe;
+            try { probe = await tab.View.CoreWebView2.ExecuteScriptAsync(VoiceGrantProbe); }
+            catch (InvalidOperationException) { return "page-closed"; }
+            catch (System.Runtime.InteropServices.COMException) { return "page-closed"; }
+            probe = (probe == null ? "" : probe).Trim().Trim('"');
+            string[] parts = probe.Split('|');
+            if (parts.Length < 5) return "probe-error";
+            int code;
+            int grantSeq;
+            long grantAt;
+            long pageNow;
+            if (!int.TryParse(parts[0], out code)) return "probe-error";
+            if (!int.TryParse(parts[1], out grantSeq)) return "probe-error";
+            string docId = parts[2];
+            if (!long.TryParse(parts[3], out grantAt)) return "probe-error";
+            if (!long.TryParse(parts[4], out pageNow)) return "probe-error";
+            if (code == 1) return "not-top-frame";
+            if (code == 7) return "voice-unsupported";
+            if (code == 8) return voiceDocId != null && seq == voiceSeq ? "duplicate" : "no-grant";
+            if (code != 0) return VoiceProbeReason(code);
+            if (grantSeq <= 0) return "not-trusted-click";
+            if (grantSeq != seq) return "seq-mismatch";
+            long age = pageNow - grantAt;
+            if (age < 0 || age > 5000) return "stale-grant";
+            if (voiceDocId == null || voiceDocId != docId) voiceSeq = 0; // new document: rebase the counter
+            if (grantSeq <= voiceSeq) return "replayed-grant";
+            voiceDocId = docId;
+            voiceSeq = grantSeq;
+            // Re-check every precondition immediately before the fixed shortcut.
+            if (tabs.SelectedTab != tab.Page) return "not-active-tab";
+            if (!IsForeground()) return "not-foreground";
+            if (!IsExactAppPage(tab)) return "not-app-page";
+            if (!tab.View.ContainsFocus) return "view-not-focused";
+            if (VoiceKeys.AnyModifierHeld()) return "modifier-held";
+            if ((DateTime.UtcNow - lastVoiceSent).TotalSeconds < 1.5) return "too-soon";
+            return null;
+        }
+
+        private static string VoiceProbeReason(int code)
+        {
+            if (code == 2) return "no-active-element";
+            if (code == 3) return "not-textarea";
+            if (code == 4) return "not-voice-draft";
+            if (code == 5) return "no-mic-button";
+            if (code == 9) return "document-not-focused";
+            return "probe-error";
+        }
+
+        private bool IsForeground()
+        {
+            // Form.Focused is not reliable for a container form, so the foreground
+            // window handle is compared with this form's own handle instead.
+            if (!IsHandleCreated) return false;
+            IntPtr foreground = VoiceKeys.GetForegroundWindow();
+            if (foreground == IntPtr.Zero) return false;
+            return foreground == this.Handle;
+        }
+
+        private bool SendVoiceShortcut(string docId, int seq)
+        {
+            if (!voiceDryRun) return VoiceKeys.SendVoiceTypingShortcut();
+            try
+            {
+                string line = DateTime.UtcNow.ToString("o") + " voice-intent Win+H doc=" + docId + " seq=" + seq + Environment.NewLine;
+                File.AppendAllText(voiceDryRunFile, line, Encoding.UTF8);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            return true;
+        }
+
+        private static string AppRootPath(string address)
+        {
+            if (string.IsNullOrEmpty(address)) return "";
+            Uri uri;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out uri)) return "";
+            string path = uri.AbsolutePath;
+            if (path == "/") return "";
+            return path.TrimEnd('/');
+        }
+
+        private bool IsExactAppPage(BrowserTab tab)
+        {
+            Uri source = tab.View.Source;
+            if (source == null || appOrigin == null) return false;
+            if (!SameOrigin(source, appOrigin)) return false;
+            string path = source.AbsolutePath;
+            return path == appRootPath || path == appRootPath + "/";
+        }
+
+        private void NotifyVoiceResult(BrowserTab tab, string status, string reason)
+        {
+            if (tab.View.IsDisposed || IsDisposed) return;
+            string script = "(function(){try{window.dispatchEvent(new CustomEvent('lile-voice-type',{detail:{status:'"
+                + status + "',reason:'" + reason + "'}}));}catch(e){}})();";
+            try { tab.View.CoreWebView2.ExecuteScriptAsync(script); }
+            catch (InvalidOperationException) { }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
+
+        private void InvalidateVoiceGrant(BrowserTab tab)
+        {
+            if (tab.Kind != ViewKind.App || tab.View.IsDisposed || IsDisposed) return;
+            try { tab.View.CoreWebView2.ExecuteScriptAsync("try{if(window.__lileVoice&&window.__lileVoice.invalidate)window.__lileVoice.invalidate();}catch(e){}"); }
+            catch (InvalidOperationException) { }
+            catch (System.Runtime.InteropServices.COMException) { }
+        }
+
+        private string VoiceStatusText(bool started, string reason)
+        {
+            if (started && voiceDryRun) return chineseUi ? "演练：已记录一次 Win+H 请求，未发送按键。" : "Dry run: one Win+H request recorded, no keys sent.";
+            if (started) return chineseUi ? "已发送 Win+H 语音输入快捷键。" : "Voice typing shortcut (Win+H) submitted.";
+            if (chineseUi) return "未发送语音输入快捷键（" + reason + "）。请按 Win+H 手动输入。";
+            return "Voice typing shortcut was not submitted (" + reason + "). Press Win+H to dictate.";
+        }
+
+        // Consumes the pending click grant and reports the grant, the page clock and
+        // the focus state of the top-level app document in one round trip.
+        // Format: code|seq|docId|grantedAt|pageNow
+        private const string VoiceGrantProbe =
+            "(function(){try{"
+            + "if(window.top!==window.self)return '1|-1||0|0';"
+            + "var v=window.__lileVoice;"
+            + "if(!v||typeof v.consume!=='function')return '7|-1||0|0';"
+            + "var g=v.consume();"
+            + "if(!g)return '8|-1||0|0';"
+            + "var now=Date.now();"
+            + "var a=document.activeElement;var code=0;"
+            + "if(!a)code=2;"
+            + "else if(!a.tagName||a.tagName.toUpperCase()!=='TEXTAREA')code=3;"
+            + "else if(!a.hasAttribute||!a.hasAttribute('data-voice-draft'))code=4;"
+            + "else if(!document.querySelector('button[data-voice-type]'))code=5;"
+            + "else if(!document.hasFocus())code=9;"
+            + "return code+'|'+g.seq+'|'+g.docId+'|'+g.at+'|'+now;"
+            + "}catch(e){return '6|-1||0|0';}})()";
 
         private bool IsSameAppBlob(string value)
         {

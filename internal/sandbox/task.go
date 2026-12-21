@@ -21,6 +21,7 @@ import (
 
 	"lile/internal/agent"
 	"lile/internal/gateway"
+	"lile/internal/provider"
 	"lile/internal/workspace"
 	assets "lile/runtime"
 )
@@ -71,13 +72,36 @@ func tail(b []byte) string {
 	return strings.TrimSpace(string(b))
 }
 
+// LiteIOBroker is the host side of the optional local capability. It answers
+// the three narrow requests of the task and holds every permit.
+type LiteIOBroker interface {
+	Handle(path string, body []byte) (int, []byte)
+}
+
 type Task struct {
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
+	Provider                                       provider.Config
 	Emit                                           func(string, string)
+
+	// LiteIO is the broker of the optional local capability. It is nil when
+	// the task may not read a window or a tab.
+	LiteIO LiteIOBroker
+}
+
+// settings resolves the destination, the credential and the model of a task.
+// The provider settings win over the legacy key and model fields.
+func (t Task) settings() (provider.Config, error) {
+	return gateway.Effective(t.Provider, t.Key, t.Model)
 }
 
 func (t Task) Run(ctx context.Context) error {
-	if t.Key == "" {
+	// The destination, the credential and the model come from the provider
+	// settings. The legacy key and model fields stay supported.
+	cfg, err := t.settings()
+	if err != nil {
+		return fmt.Errorf("the configured AI service cannot be used: %w", err)
+	}
+	if cfg.Key == "" && !cfg.NoAuth {
 		return errors.New("configure the AI service in Settings")
 	}
 	if err := Prepare(ctx, t.Emit); err != nil {
@@ -97,8 +121,19 @@ func (t Task) Run(ctx context.Context) error {
 		return err
 	}
 	t.Emit("tool", "Starting "+t.Engine)
-	p := &gateway.Proxy{Engine: t.Engine, Model: t.Model, Key: t.Key}
+	p := &gateway.Proxy{Engine: t.Engine, Model: cfg.Model, Key: cfg.Key, Provider: cfg}
+	billing := &billingLog{}
+	p.OnBilling = billing.add
 	err = t.stream(ctx, id, p)
+	// The billing metadata of every call is reported as its own event. The
+	// event holds the reported cost and the generation identifier only.
+	for _, record := range billing.snapshot() {
+		payload, marshalErr := json.Marshal(record)
+		if marshalErr != nil {
+			continue
+		}
+		t.Emit("billing", string(payload))
+	}
 	t.Emit("tool", p.Summary())
 	if err != nil {
 		return err
@@ -157,6 +192,11 @@ func (t Task) input(ctx context.Context, id string) error {
 			return put(target, b, 0755)
 		})
 	}
+	if t.LiteIO != nil {
+		// The shim and its registration travel with the task. Without them the
+		// engines never see the optional local tools.
+		err = errors.Join(err, put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
+	}
 	err = errors.Join(err, tw.Close(), in.Close(), c.Wait())
 	if err != nil {
 		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
@@ -182,8 +222,16 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	}
 	enc := json.NewEncoder(in)
 	var mu sync.Mutex
-	send := func(v gateway.Response) error { mu.Lock(); defer mu.Unlock(); return enc.Encode(v) }
-	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": t.Model, "prompt": t.Prompt}); err != nil {
+	closed := false
+	send := func(v gateway.Response) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return errors.New("the task output is closed")
+		}
+		return enc.Encode(v)
+	}
+	if err = enc.Encode(map[string]string{"engine": t.Engine, "model": p.Model, "prompt": t.Prompt}); err != nil {
 		cancel()
 	}
 	reader := bufio.NewScanner(out)
@@ -191,7 +239,7 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	s := agent.Stream{Emit: t.Emit}
 	var agentErr string
 	var total int
-	workers := make(chan struct{}, 12)
+	requests := newModelRequests(12)
 	for reader.Scan() {
 		total += len(reader.Bytes())
 		if total > 128<<20 {
@@ -208,10 +256,11 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		}
 		switch {
 		case frame.ID > 0:
-			select {
-			case workers <- struct{}{}:
-				go func(r gateway.Request) { defer func() { <-workers }(); p.Serve(ctx, r, send) }(frame.Request)
-			default:
+			if t.liteIOFrame(frame, send) {
+				continue
+			}
+			r := frame.Request
+			if !requests.serve(ctx, p, r, send) {
 				_ = send(gateway.Response{ID: frame.ID, Code: 429, End: true})
 			}
 		case frame.Out != "":
@@ -223,6 +272,14 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	if reader.Err() != nil {
 		cancel()
 	}
+	// The task stopped, so no further response reaches it. A pending request
+	// stops instead of waiting for a pipe that nobody reads.
+	mu.Lock()
+	closed = true
+	mu.Unlock()
+	// The accepted requests are drained before the billing snapshot is taken,
+	// so the record of a concurrent call is never lost.
+	requests.drain()
 	_ = in.Close()
 	err = errors.Join(err, reader.Err(), c.Wait())
 	if s.Failed != "" {
@@ -238,6 +295,23 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		return errors.New("agent stopped before returning a model result")
 	}
 	return nil
+}
+
+// liteIOFrame routes one frame of the local capability. It reports whether
+// the frame belonged to the capability. Only the three narrow requests of the
+// task are reachable, so a task can never approve an action.
+func (t Task) liteIOFrame(frame struct {
+	gateway.Request
+	Out, Err string
+}, send func(gateway.Response) error) bool {
+	if t.LiteIO == nil || !strings.HasPrefix(frame.Path, "/lite-io/") {
+		return false
+	}
+	go func() {
+		code, body := t.LiteIO.Handle(frame.Path, frame.Data)
+		_ = send(gateway.Response{ID: frame.ID, Code: code, Content: "application/json", Chunk: body, End: true})
+	}()
+	return true
 }
 
 func (t Task) output(ctx context.Context, id string) error {

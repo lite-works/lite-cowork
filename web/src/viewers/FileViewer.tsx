@@ -3,6 +3,7 @@ import { AlertCircle, FileCode2, LoaderCircle } from 'lucide-react';
 import { api } from '../api';
 import { standalone, type NativeDocument } from '../standalone';
 import { DocumentEditor } from './DocumentEditor';
+import { DiscardDialog } from './DiscardDialog';
 import { useEditorText } from './language';
 import './viewers.css';
 
@@ -15,6 +16,7 @@ const ImageViewer = lazy(() => import('./ImageViewer').then(m => ({ default: m.I
 const OfficeDocumentEditor = lazy(() => import('./OfficeEditor').then(m => ({ default: m.OfficeDocumentEditor })));
 
 type LoadState = 'loading' | 'ready' | 'error';
+const LEGACY_OFFICE = new Set(['doc', 'dot', 'xls', 'xlsb', 'ppt', 'pps', 'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'ppsm', 'odt', 'ods', 'odp']);
 const BINARY_EXTENSIONS = new Set(['pdf', 'docx', 'pptx', 'xlsx', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
 
 function extensionOf(path: string) {
@@ -27,7 +29,7 @@ function decode(bytes: Uint8Array) {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
-export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, task, onClose, onSaved, onDirtyChange }: { nativeDocument?: NativeDocument; onNativeSaved?: (document: NativeDocument) => void; workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
+export function FileViewer({ nativeDocument, location, onNativeSaved, workspace, path, task, onClose, onSaved, onDirtyChange }: { nativeDocument?: NativeDocument; location?: string; onNativeSaved?: (document: NativeDocument) => void; workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
   const t = useEditorText();
   const [payload, setPayload] = useState<Uint8Array | null>(null);
   const [error, setError] = useState('');
@@ -36,27 +38,47 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   const [baseline, setBaseline] = useState<string | null | undefined>(undefined);
   const [baselineState, setBaselineState] = useState<LoadState>('ready');
   const ext = extensionOf(path);
-  const isBinary = BINARY_EXTENSIONS.has(ext);
+  const isBinary = BINARY_EXTENSIONS.has(ext) || LEGACY_OFFICE.has(ext);
   const isMarkdown = ext === 'md' || ext === 'markdown';
   const isCSV = ext === 'csv';
   const isImage = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext);
-  const text = useMemo(() => payload ? decode(payload) : '', [payload]);
+  const text = useMemo(() => payload && !isBinary ? decode(payload) : '', [payload, isBinary]);
 
   useEffect(() => {
     let active = true;
     setPayload(null);
     setError('');
-    if (nativeDocument) {
-      setPayload(Uint8Array.from(atob(nativeDocument.content), c => c.charCodeAt(0)));
-      return;
+    async function load() {
+      if (LEGACY_OFFICE.has(ext)) throw new Error(t(
+        'This format needs its original Office application. Open a converted DOCX, XLSX or PPTX copy here.',
+        '此格式需要原办公软件。请转换为 DOCX、XLSX 或 PPTX 副本后再打开。'));
+      const bytes = nativeDocument
+        ? Uint8Array.from(atob(nativeDocument.content), c => c.charCodeAt(0))
+        : (await api.file(workspace, path, task)).bytes;
+      if (ext === 'docx' || ext === 'xlsx' || ext === 'pptx') {
+        const { inspectOffice } = await import('./officeSafety');
+        const result = await inspectOffice(bytes, ext);
+        if (result !== 'editable') throw new Error({
+          protected: t('Protected or signed file. Use the original Office application.', '文件已受保护或带签名，请使用原办公软件。'),
+          oversized: t('This document exceeds safe preview limits.', '文件超过安全预览限制。'),
+          unsupported: t('Unsupported Office content. Open it in the original application.', '文件包含不支持的内容，请使用原办公软件。'),
+          invalid: t('This document is damaged or encrypted. The original is unchanged.', '文件已损坏或加密，原件未更改。'),
+        }[result]);
+      }
+      if (!isBinary) {
+        try {
+          if (new TextDecoder('utf-8', { fatal: true }).decode(bytes).includes('\0')) throw new Error();
+        } catch {
+          throw new Error(t('This file is not UTF-8 text. Convert a copy to UTF-8 to edit it.', '这不是 UTF-8 文本。请转换副本为 UTF-8 后编辑。'));
+        }
+      }
+      if (active) setPayload(bytes);
     }
-    api.file(workspace, path, task).then(body => {
-      if (active) setPayload(body.bytes);
-    }).catch(e => {
+    void load().catch(e => {
       if (active) setError(e instanceof Error ? e.message : t('Unable to open file', '无法打开文件'));
     });
     return () => { active = false; };
-  }, [workspace, path, task, reload, nativeDocument]);
+  }, [workspace, path, task, reload, nativeDocument, ext]);
 
   useEffect(() => {
     let active = true;
@@ -87,18 +109,20 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
   const bytes = payload || new Uint8Array();
   const showBaselineLoading = Boolean(task && !isBinary && baselineState === 'loading');
   const editableKind = ['docx', 'pptx', 'xlsx', 'pdf', 'csv', 'md', 'markdown'].includes(ext) || !isBinary;
+  const [closing, setClosing] = useState(false);
   const close = useCallback(() => {
-    if (dirty && !window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) return;
+    setClosing(false);
     setDirty(false);
     onDirtyChange?.(false);
     onClose();
-  }, [dirty, onClose, onDirtyChange]);
+  }, [onClose, onDirtyChange]);
   const savedInPlace = useCallback(() => {
     setDirty(false);
+    onDirtyChange?.(false);
     setPayload(null);
     setError('');
     setReload(value => value + 1);
-  }, []);
+  }, [onDirtyChange]);
   const savedCopy = useCallback((savedPath: string, useWorkspaceFile: boolean) => {
     setDirty(false);
     onDirtyChange?.(false);
@@ -123,35 +147,20 @@ export function FileViewer({ nativeDocument, onNativeSaved, workspace, path, tas
     setDirty(value);
     onDirtyChange?.(value);
   }, [onDirtyChange]);
-  useEffect(() => {
-    if (!dirty) return;
-    const guardFileNavigation = (event: MouseEvent) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!target?.closest('.file-row, .drawer-head .icon-button')) return;
-      if (window.confirm(t('Discard your unsaved changes?', '放弃尚未保存的修改吗？'))) {
-        setDirty(false);
-        onDirtyChange?.(false);
-        return;
-      }
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    };
-    document.addEventListener('click', guardFileNavigation, true);
-    return () => document.removeEventListener('click', guardFileNavigation, true);
-  }, [dirty, onDirtyChange]);
   return <section className="file-viewer">
-    <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={close} aria-label={t('Close preview', '关闭预览')}>×</button></header>
+    <header className="file-viewer-header"><div className="file-name"><FileCode2 size={16}/><span title={path}>{path}</span></div><button className="icon-button" onClick={() => dirty ? setClosing(true) : close()} aria-label={t('Close preview', '关闭预览')}>×</button></header>
+    {closing && <DiscardDialog path={path} closing cancel={() => setClosing(false)} discard={close}/>}
     {error ? <div className="viewer-error"><AlertCircle size={16}/>{error}</div>
       : payload === null ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading preview…', '正在加载预览…')}</div>
       : showBaselineLoading ? <div className="viewer-loading"><LoaderCircle className="spin"/> {t('Loading original version…', '正在加载原始版本…')}</div>
       : <div className="viewer-scroll">
         {baselineState === 'error' && <div className="viewer-error" role="status">{t('The original version could not be loaded. Showing the staged file without a diff.', '无法加载原始版本。当前显示暂存文件，不提供差异对比。')}</div>}
         <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div>}>
-          {editableKind ? <DocumentEditor draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
+          {editableKind ? <DocumentEditor documentId={nativeDocument?.documentId} draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} location={location} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
             isCSV ? <div className="file-preview-stack"><CSVViewer content={text}/>{task && <TextViewer content={text} baseline={baseline} path={path}/>}</div>
               : ext === 'pdf' ? <PDFViewer bytes={bytes}/>
               : ext === 'docx' || ext === 'pptx' ? <OfficeViewer bytes={bytes} kind={ext}/>
-              : ext === 'xlsx' ? <OfficeDocumentEditor kind="xlsx" bytes={bytes} readOnly onChange={() => {}}/>
+              : ext === 'xlsx' ? <OfficeDocumentEditor documentId={nativeDocument?.documentId} kind="xlsx" bytes={bytes} readOnly onChange={() => {}}/>
               : isMarkdown ? <MarkdownViewer content={text} path={path} baseline={baseline} workspace={workspace} task={task}/>
               : isImage ? <ImageViewer bytes={bytes} path={path} kind={ext}/>
               : <TextViewer content={text} baseline={baseline} path={path}/>

@@ -26,7 +26,7 @@ func testApp(t *testing.T) (*App, string, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	t.Cleanup(func() { _ = a.Close() })
 	return a, state, a.Handler(fstest.MapFS{})
 }
 
@@ -149,7 +149,7 @@ func TestHandlerEventsReconnectAndRestartInterruption(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(b.Close)
+	t.Cleanup(func() { _ = b.Close() })
 	interrupted, err := b.task(id + "x")
 	if err != nil || interrupted.Status != "error" || !strings.Contains(interrupted.Error, "Host interrupted") {
 		t.Fatalf("restart recovery = %+v, err %v", interrupted, err)
@@ -291,20 +291,43 @@ func TestHandlerCancelSignalsRunningTask(t *testing.T) {
 	}
 }
 
-func TestHandlerSettingsRejectsPlaintextAndOpenRouterKey(t *testing.T) {
-	for _, key := range []string{"sk-or-v1-" + strings.Repeat("a", 64), "raw-secret-value"} {
-		t.Run(key[:min(len(key), 10)], func(t *testing.T) {
-			a, state, h := testApp(t)
-			w := request(t, h, http.MethodPost, "/api/settings", map[string]string{"Key": key, "Password": ""})
-			if w.Code != http.StatusBadRequest {
-				t.Fatalf("settings accepted plaintext key: %d %s", w.Code, w.Body)
-			}
-			if _, err := os.Stat(filepath.Join(state, "openrouter.dpapi")); !os.IsNotExist(err) {
-				t.Fatalf("settings wrote credential file after rejection: %v", err)
-			}
-			if a == nil {
-				t.Fatal("app fixture missing")
-			}
-		})
+func TestHandlerSettingsAcceptsRawKeyWithoutEchoingIt(t *testing.T) {
+	a, _, h := testApp(t)
+	key := "sk-or-v1-" + strings.Repeat("a", 64)
+	body := map[string]any{"provider": "openrouter", "model": Model, "auth": "bearer", "remember": true, "key": key}
+	w := request(t, h, http.MethodPost, "/api/settings", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("settings = %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), key) {
+		t.Fatalf("settings echoed the key: %s", w.Body)
+	}
+	state := request(t, h, http.MethodGet, "/api/state", nil)
+	if state.Code != http.StatusOK {
+		t.Fatalf("state = %d %s", state.Code, state.Body)
+	}
+	text := state.Body.String()
+	if !strings.Contains(text, `"ready":true`) {
+		t.Fatalf("state = %s", text)
+	}
+	if strings.Contains(text, key) {
+		t.Fatalf("state published the key: %s", text)
+	}
+	active, err := a.provider.Active()
+	if err != nil || active.Key != key {
+		t.Fatalf("stored key = %q, err %v", active.Key, err)
+	}
+	// The encrypted key file of the previous workflow is not an API key.
+	legacy := "sk-bar-v1-" + strings.Repeat("b", 64)
+	w = request(t, h, http.MethodPost, "/api/settings", map[string]any{"provider": "openrouter", "model": Model, "auth": "bearer", "key": legacy})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("settings accepted an encrypted key file: %d %s", w.Code, w.Body)
+	}
+	if strings.Contains(w.Body.String(), legacy) {
+		t.Fatalf("error echoed the key: %s", w.Body)
+	}
+	active, err = a.provider.Active()
+	if err != nil || active.Key != key {
+		t.Fatalf("stored key after the rejection = %q, err %v", active.Key, err)
 	}
 }

@@ -88,12 +88,24 @@ func safeSegment(s string) bool {
 }
 
 func excludedSegment(s string) bool {
+	key := strings.ToLower(strings.TrimRight(s, " ."))
+	if key == "miniapps" || key == "lite-cowork-apps" || strings.HasSuffix(key, ".liteapp") || strings.HasSuffix(key, ".lileapp") {
+		return true
+	}
 	lower := strings.ToLower(s)
 	if strings.HasSuffix(lower, ".dpapi") || strings.HasSuffix(lower, ".recovery.json") {
 		return true
 	}
 	switch lower {
 	case "local.token", ".npmrc", ".pypirc", ".netrc", "_netrc", "credentials", "credentials.json", "auth.json", ".git-credentials", ".docker", ".kube", ".gnupg", ".gcloud":
+		return true
+	}
+	// The provider credential file and its atomic-write temporaries live in the
+	// data directory, which a user may select as their workspace root.
+	if lower == "provider.json" {
+		return true
+	}
+	if strings.HasPrefix(lower, ".provider-") {
 		return true
 	}
 	if lower == ".git" || lower == ".svn" || lower == ".hg" || lower == ".bzr" {
@@ -541,6 +553,11 @@ func canonicalRoot(root string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return "", err
+	}
+	for _, part := range strings.Split(filepath.ToSlash(resolved), "/") {
+		if strings.EqualFold(part, "lite-cowork-apps") || strings.EqualFold(part, "miniapps") {
+			return "", fmt.Errorf("protected app directory")
+		}
 	}
 	info, err := os.Stat(resolved)
 	if err != nil {

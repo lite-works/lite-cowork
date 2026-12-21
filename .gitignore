@@ -20,4 +20,6 @@ __pycache__/
 *.recovery.json
 *.dpapi
 local.token
+provider.json
+.provider-*.tmp
 installer/dist/

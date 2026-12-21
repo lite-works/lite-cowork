@@ -1,6 +1,15 @@
+import type { ProviderConfig } from "./provider";
+
 export type Workspace = { id: string; name: string };
 export type Skill = { name: string; description: string; enabled: boolean };
 export type Change = { path: string; kind: "added" | "modified" | "deleted" };
+export type BillingRecord = {
+  call?: number;
+  generationId?: string;
+  costUsd?: string;
+  promptTokens?: number;
+  completionTokens?: number;
+};
 export type Task = {
   id: string;
   workspace: string;
@@ -13,6 +22,7 @@ export type Task = {
   error?: string;
   changes: Change[];
   repeatOf?: string;
+  billing?: BillingRecord[];
 };
 export type AppState = {
   local: boolean;
@@ -24,9 +34,16 @@ export type AppState = {
   workspaces: Workspace[];
   skills: Skill[];
   tasks: Task[];
+  // Saved service settings. The credential is never part of the state.
+  settings?: {
+    config?: Partial<ProviderConfig>;
+    ready?: boolean;
+    legacyKey?: boolean;
+  } & Partial<ProviderConfig>;
+  legacyKey?: boolean;
 };
 export type EventItem = {
   seq: number;
-  type: "status" | "text" | "tool" | "error";
+  type: "status" | "text" | "tool" | "error" | "billing";
   text: string;
 };

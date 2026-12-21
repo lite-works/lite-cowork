@@ -17,7 +17,7 @@
 | 本机 `feat/cowork` 曾在 `9cf053b3a856833a643e72a62528764268e10594`，另有大量修改和未跟踪文件 | 有一个早期实现可作为比较点 | 当前文件与提交完全一致、主分支已包含应用 |
 | 2026-12-12 本机 `installer/dist/lile-Setup.exe` 曾为 12,896,015 字节，SHA-256 为 `9625dd979c72bdfbda8b347a3ef418a500d81edd441c5a7df250796764ed885b`，与当时校验文件一致 | 这是一个历史包快照 | Lite Cowork 新增功能已装入此包，或当前安装包只有这么大 |
 | 本机另一个 legacy `lile-Setup.exe` 曾为 32,255,281 字节，SHA-256 为 `939B539E4F9AC0247508E495E1946DD3BE9BBDBC43FE3B41CBE8D4CF6F96E1D1` | 仅作本地遗留包的历史参考 | 当前源码、当前候选包、功能完整性或任何验收已通过 |
-| `build/desktop-qa/qa-result.json`、`build/form.txt`、`build/smoke.txt`、`build/local-check.txt` | 历史记录包含四种文件预览、加密导入、安装生命周期、Docker 测试通过 | 有真实编辑、学习、Chrome 凭据或完整新增工作流证明 |
+| `build/desktop-qa/qa-result.json`、`build/form.txt`、`build/smoke.txt`、`build/local-check.txt` | 历史记录包含四种文件预览、旧版加密导入、安装生命周期、Docker 测试通过 | 有真实编辑、学习、Chrome 凭据或完整新增工作流证明 |
 | `build/order-e2e.txt` 曾记录调拨 4 改为采购 2 和重启恢复；`build/bridge-overlay.json` 指向含空 learn 的隔离文件 | 有合成业务路径的诊断记录。旧日志的模型调用描述也须与实际预设检查核对 | 该记录绑定当前源码或安装版，或已验证自学习 |
 | 规划期间 `brain.go` 与 `BrainPanel.tsx` 可见性发生变化，稍后均出现 | 需要固定待测版本，检查依赖契约 | 可以断言当前构建仍失败或已经修复 |
 
@@ -57,7 +57,6 @@ docker --context desktop-linux info --format '{{.OSType}}'
 以下是当前可发现的入口。先确认参数和依赖，逐条执行，任何非零退出都要记录并在该步停下。只在隔离副本运行依赖安装。不要并行运行清空 dist 的前端构建与 Go 嵌入编译。
 
 ```powershell
-python -m pip install -r admin/requirements.txt
 python -m pip install playwright python-docx python-pptx reportlab pypdf pillow openpyxl
 pwsh -NoProfile -File tests/check.ps1 -Docker -Desktop
 pwsh -NoProfile -File installer/build.ps1
@@ -67,7 +66,7 @@ pwsh -NoProfile -File installer/smoke.ps1 -SetupPath $setupPath
 ```
 
 - 先阅读脚本，并核实当前输出是否为 `Lite-Cowork-Setup.exe`。CLI 名称 `lile` 和 `.lileapp` 扩展名是现有技术兼容边界，品牌改名不能使它们失效。检查脚本可能只构建主 UI，打包脚本还须覆盖订货静态页、服务、浏览器和可选工作组件。不得用旧 dist 代替缺少的产物。即使 npm 通过，Go 编译、资源嵌入、安装清单和已安装运行仍需分别核验。
-- 烟测如果发现已有同名安装，换干净账户或隔离虚拟机。烟测结束常会卸载临时程序。随后在隔离账户中安装同一 SHA-256 的包，使用开始菜单打开应用；用快捷方式和进程路径确认运行的是安装版。用同目录的 CLI 运行 `doctor --json`。检查路径、Docker、预设、是否有凭据，不输出凭据值。
+- 烟测如果发现已有同名安装，换干净账户或隔离虚拟机。烟测结束常会卸载临时程序。随后在隔离账户中安装同一 SHA-256 的包，使用开始菜单打开应用；用快捷方式和进程路径确认运行的是安装版。用同目录的 CLI 运行 `doctor --json`。检查路径、Docker、模型预设、AI 服务设置是否已配置，不输出密钥值。
 - 环境不齐先写 BLOCKED 及恢复条件。若编译失败，用错误行定位调用者和定义。例如 UI 导入缺失先查文件与导出名，Go 签名不匹配先查调用者和测试。禁止添加空 learn 或空白面板绕过失败。只修首个根因，重新运行原失败命令，再跑此前相关的检查。
 
 ## 第三步，制作一次性输入
