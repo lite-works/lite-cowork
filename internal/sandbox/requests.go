@@ -2,11 +2,28 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 
 	"lile/internal/gateway"
 	"lile/internal/provider"
 )
+
+// EmitBilling reports the billing metadata of the calls of a task as its own
+// events. The event holds the reported cost and the generation identifier
+// only, never a prompt and never a credential.
+func EmitBilling(emit func(string, string), records []provider.Billing) {
+	if emit == nil {
+		return
+	}
+	for _, record := range records {
+		payload, err := json.Marshal(record)
+		if err != nil {
+			continue
+		}
+		emit("billing", string(payload))
+	}
+}
 
 // modelRequests runs the accepted model requests of one task. It keeps the
 // concurrency limit of the task and lets the caller drain the accepted

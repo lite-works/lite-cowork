@@ -698,6 +698,8 @@ namespace LileBrowser
                 + "if(!e.isTrusted)return;"
                 + "var n=e.target;if(!n||!n.closest)return;"
                 + "var b=n.closest('button[data-voice-type]');if(!b)return;"
+                + "var c=b.closest('[data-voice-composer=\"main\"]');if(!c)return;"
+                + "if(!c.querySelector('textarea[data-voice-draft]'))return;"
                 // The grant is stamped at click time, never at consumption time.
                 + "seq=seq+1;pending={seq:seq,docId:docId,at:Date.now()};used=false;"
                 + "setTimeout(post,0);"
@@ -811,6 +813,7 @@ namespace LileBrowser
             if (code == 4) return "not-voice-draft";
             if (code == 5) return "no-mic-button";
             if (code == 9) return "document-not-focused";
+            if (code == 11) return "not-main-composer";
             return "probe-error";
         }
 
@@ -894,10 +897,13 @@ namespace LileBrowser
             + "if(!g)return '8|-1||0|0';"
             + "var now=Date.now();"
             + "var a=document.activeElement;var code=0;"
+            + "var c=document.querySelector('[data-voice-composer=\"main\"]');"
             + "if(!a)code=2;"
+            + "else if(!c)code=11;"
+            + "else if(!c.querySelector('textarea[data-voice-draft]'))code=4;"
+            + "else if(!c.querySelector('button[data-voice-type]'))code=5;"
             + "else if(!a.tagName||a.tagName.toUpperCase()!=='TEXTAREA')code=3;"
             + "else if(!a.hasAttribute||!a.hasAttribute('data-voice-draft'))code=4;"
-            + "else if(!document.querySelector('button[data-voice-type]'))code=5;"
             + "else if(!document.hasFocus())code=9;"
             + "return code+'|'+g.seq+'|'+g.docId+'|'+g.at+'|'+now;"
             + "}catch(e){return '6|-1||0|0';}})()";

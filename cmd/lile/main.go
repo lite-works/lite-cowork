@@ -279,6 +279,24 @@ func main() {
 		os.Exit(1)
 	}
 }
+
+// desktopTarget obtains a one-use browser bootstrap token before opening the
+// desktop surface. A ticket may direct the window to an installed app.
+func desktopTarget(c client, ticket string) (string, error) {
+	var bootstrap struct{ Token string }
+	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
+		return "", err
+	}
+	target := c.url + "/api/desktop"
+	if ticket != "" {
+		target += "?liteapps=1&launch=" + url.QueryEscape(ticket)
+	}
+	target += "#local=" + bootstrap.Token
+	return target, nil
+}
+
+const shutdownGrace = 7 * time.Second
+
 func command() (resultErr error) {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -323,9 +341,9 @@ func command() (resultErr error) {
 	switch command {
 	case "doctor":
 		return printJSON(doctorReport(dir, *port))
-	case "serve", "run", "stop", "status", "apply", "cancel", "preview", "check", "list":
+	case "serve", "run", "stop", "status", "apply", "cancel", "preview", "check", "list", "apps":
 	default:
-		return errors.New("usage: lile serve --open | doctor | check | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop")
+		return errors.New("usage: lile serve --open | doctor | check | apps | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop")
 	}
 	if *port < 1 || *port > 65535 {
 		return errors.New("invalid port")

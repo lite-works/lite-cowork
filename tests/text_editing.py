@@ -1,6 +1,8 @@
 """Headless literal text editing checks using synthetic native-document routes."""
 from __future__ import annotations
 
+from ui_helpers import close_file_viewer
+
 import argparse
 import base64
 import csv
@@ -83,7 +85,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                 for name, raw_text in FIXTURES:
                     signature = "\ufeff" if raw_text.startswith("\ufeff") else ""
                     original = raw_text.removeprefix(signature)
-                    page.get_by_test_id("open-native-file").first.click()
+                    page.get_by_role("button", name="Open file", exact=True).first.click()
                     page.locator(".file-viewer").wait_for(state="visible", timeout=15_000)
                     page.get_by_test_id("edit-document").click()
                     editor = page.locator(".writing-editor-input")
@@ -136,7 +138,7 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     if name.endswith(".csv"):
                         rows = list(csv.reader(io.StringIO(saved[-1][1], newline=""), strict=True))
                         assert rows == [["id", "description", "amount"], ["00124", "中文", "替换 line"], ["00123", "第一行\r\n第二行", "替换 line"]]
-                    page.get_by_role("button", name="Close preview").click()
+                    close_file_viewer(page)
                 assert fixture_index == len(FIXTURES)
                 context.close()
                 browser.close()

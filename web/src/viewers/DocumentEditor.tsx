@@ -84,6 +84,7 @@ function controlName(input: string, kind: string, readOnly: boolean) {
 }
 
 export function DocumentEditor({
+  onClose,
   draft = false,
   saveAs,
   workspace,
@@ -98,6 +99,7 @@ export function DocumentEditor({
   onDirtyChange,
   documentId,
 }: {
+  onClose?: () => void;
   draft?: boolean;
   saveAs?: (content: Uint8Array) => Promise<void>;
   workspace: string;
@@ -173,6 +175,7 @@ export function DocumentEditor({
     setOfficePending(false);
     setError('');
     setEditing(false);
+    onClose?.();
   };
 
   const saveInPlace = useCallback(async () => {

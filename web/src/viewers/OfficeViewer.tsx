@@ -6,6 +6,7 @@ export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' 
   const t = useEditorText();
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [hostWidth, setHostWidth] = useState(0);
 
   useEffect(() => {
@@ -24,6 +25,7 @@ export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' 
     if (!host.current || hostWidth < 120) return;
     host.current.replaceChildren();
     setError('');
+    setLoading(true);
     const safeFrame = (html: string) => {
       if (!live) return;
       const frame = document.createElement('iframe');
@@ -45,6 +47,9 @@ export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' 
         .docx table{width:100%!important;max-width:100%!important;table-layout:fixed;border-collapse:collapse}.docx td,.docx th{overflow-wrap:anywhere}
         .page>div{max-width:100%!important;margin-left:auto!important;margin-right:auto!important}
       </style>${safeHtml}`;
+      frame.addEventListener('load', () => {
+        if (live) setLoading(false);
+      }, { once: true });
       host.current?.replaceChildren(frame);
     };
     (async () => {
@@ -79,5 +84,7 @@ export function OfficeViewer({ bytes, kind }: { bytes: Uint8Array; kind: 'docx' 
     return () => { live = false; host.current?.replaceChildren(); };
   }, [bytes, kind, hostWidth, t]);
 
-  return <div className="office-viewer">{error ? <div className="viewer-error" role="alert"><strong>{t('Preview unavailable', '无法预览')}</strong><span>{error}</span></div> : null}<div className="office-frame" ref={host}/></div>;
+  return <div className="office-viewer">
+    {loading && !error && <div role="status" className="office-rendering">{t('Loading original layout…', '正在载入原始版式…')}</div>}
+    {error ? <div className="viewer-error" role="alert"><strong>{t('Preview unavailable', '无法预览')}</strong><span>{error}</span></div> : null}<div className="office-frame" ref={host}/></div>;
 }

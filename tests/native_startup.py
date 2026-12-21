@@ -7,6 +7,9 @@ from core_host import local_bearer, reserve_port, start_host, stop_host, wait_re
 
 ROOT = Path(__file__).resolve().parents[1]
 BROWSER_SOURCE = ROOT / "installer" / "browser" / "Browser.cs"
+BROWSER_MANIFEST = ROOT / "installer" / "browser" / "app.manifest"
+BROWSER_ICON = ROOT / "installer" / "lile.ico"
+BROWSER_ICON_RESOURCE = "LileBrowser.lile.ico"
 BROWSER_DEPS = ROOT / "build" / "browser"
 
 MEASURE_METHOD = r'''
@@ -86,13 +89,17 @@ def build_temp_browser(temp: Path) -> Path:
     core = BROWSER_DEPS / "Microsoft.Web.WebView2.Core.dll"
     winforms = BROWSER_DEPS / "Microsoft.Web.WebView2.WinForms.dll"
     loader = BROWSER_DEPS / "WebView2Loader.dll"
-    missing = [str(p) for p in (compiler, core, winforms, loader) if not p.is_file()]
+    missing = [str(p) for p in (compiler, core, winforms, loader, BROWSER_MANIFEST, BROWSER_ICON) if not p.is_file()]
     if missing:
         raise RuntimeError("missing cached native browser build dependency: " + ", ".join(missing))
     source = temp / "Browser.measure.cs"
     source.write_text(instrumented_source(), encoding="utf-8")
     exe = temp / "lile-browser-measure.exe"
-    cp = subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", f"/out:{exe}", f"/reference:{core}", f"/reference:{winforms}", str(source)], capture_output=True, text=True, timeout=60)
+    cp = subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64",
+                         f"/win32icon:{BROWSER_ICON}", f"/win32manifest:{BROWSER_MANIFEST}",
+                         f"/resource:{BROWSER_ICON},{BROWSER_ICON_RESOURCE}",
+                         f"/out:{exe}", f"/reference:{core}", f"/reference:{winforms}", str(source)],
+                        capture_output=True, text=True, timeout=60)
     if cp.returncode:
         raise RuntimeError("temporary browser compile failed: " + cp.stdout + cp.stderr)
     for dep in (core, winforms, loader): shutil.copy2(dep, temp / dep.name)

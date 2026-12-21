@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import json
 import shutil
 import socket
@@ -24,6 +25,7 @@ from playwright.sync_api import expect, sync_playwright
 
 TASK_BILLING = "task-billing-disclosure"
 TASK_PLAIN = "task-without-billing"
+TASK_CLAUDE = "task-claude-tool-activity"
 
 # Synthetic billing state. Call 1 and 2 carry known costs, call 3 has none.
 STATE_BILLING = [
@@ -39,6 +41,49 @@ EVENTS_BILLING = [
     {"seq": 2, "type": "billing", "text": "{not-json"},
 ]
 EVENTS_PLAIN: list[dict] = []
+
+# Synthetic Claude task: an assistant answer, 20 tool calls and an applied status.
+STATE_CLAUDE = [
+    {"call": 1, "costUsd": "0.0110", "generationId": "gen-claude-1"},
+    {"call": 2, "costUsd": "0.0065", "generationId": "gen-claude-2"},
+    {"call": 3, "generationId": "gen-claude-3"},
+]
+
+CLAUDE_TOOL_NAMES = [
+    "Read notes.md",
+    "Grep 'pending' in notes.md",
+    "Read src/app.tsx",
+    "List files in workspace",
+    "Read package.json",
+    "Search for 'TODO'",
+    "Read web/src/styles.css",
+    "Edit notes.md",
+    "Read tests/editing.py",
+    "Glob **/*.docx",
+    "Read web/src/App.tsx",
+    "Grep 'apply' in internal",
+    "Read internal/server/store.go",
+    "Read go.mod",
+    "List workspace folders",
+    "Read demo/data.csv",
+    "Grep 'QA-' in tests",
+    "Read web/src/viewers/OfficeEditor.tsx",
+    "Read installer/build.ps1",
+    "Summarize changes",
+]
+
+EVENTS_CLAUDE = (
+    [
+        {"seq": index + 1, "type": "tool", "text": name}
+        for index, name in enumerate(CLAUDE_TOOL_NAMES)
+    ]
+    + [
+        {"seq": 21, "type": "text", "text": "Claude 已完成本地修改并应用。\n\n- 更新了 `notes.md` 中的待定项\n- 校验了 20 次工具调用\n- 没有请求任何远程接口"},
+        {"seq": 22, "type": "status", "text": "applied"},
+        {"seq": 23, "type": "billing", "text": '{"call":1,"costUsd":"0.0110","generationId":"gen-claude-1"}'},
+    ]
+)
+
 
 EXPECTED_AMOUNT = "$0.0050"
 EXPECTED_META = "2 cost reported · 1 unconfirmed · 3 calls"
@@ -64,6 +109,16 @@ def app_state() -> dict:
                 "created": "2026-12-17T00:00:00Z",
                 "changes": [],
                 "billing": STATE_BILLING,
+            },
+            {
+                "id": TASK_CLAUDE,
+                "workspace": "ws-billing",
+                "prompt": "Claude tool activity regression task",
+                "engine": "claude",
+                "status": "applied",
+                "created": "2026-12-17T00:00:02Z",
+                "changes": [],
+                "billing": STATE_CLAUDE,
             },
             {
                 "id": TASK_PLAIN,
@@ -102,7 +157,12 @@ class MockHost(SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def stream_events(self, task_id: str) -> None:
-        events = EVENTS_BILLING if task_id == TASK_BILLING else EVENTS_PLAIN
+        if task_id == TASK_BILLING:
+            events = EVENTS_BILLING
+        elif task_id == TASK_CLAUDE:
+            events = EVENTS_CLAUDE
+        else:
+            events = EVENTS_PLAIN
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
@@ -175,8 +235,8 @@ def tree_digest(root: Path) -> str:
 
 
 def open_task(page, query: str, label: str) -> None:
-    # The task-first build keeps the sidebar visible, and the search modal
-    # (Ctrl+/) is the direct way to reach a task by name.
+    # The file-first build hides the sidebar, so tasks are reached through the
+    # search modal (Ctrl+/).
     page.keyboard.press("Control+/")
     expect(page.locator(".search-modal")).to_be_visible()
     page.fill(".search-modal-input input", query)
@@ -398,6 +458,87 @@ def main() -> int:
                 json.dumps(sorted(set(zh_off_host))),
                 "zh",
             )
+
+            # A 150% scale Chinese run of the Claude task: an assistant answer,
+            # 20 tool calls and an applied status.
+            scale_context = browser.new_context(
+                viewport={"width": 1280, "height": 900}, device_scale_factor=1.5
+            )
+            scale_context.add_init_script("window.localStorage.setItem('lile-lang', 'zh');")
+            scale_page = scale_context.new_page()
+            scale_off_host: list[str] = []
+            scale_page.on(
+                "request",
+                lambda request: scale_off_host.append(request.url)
+                if not request.url.startswith(base)
+                else None,
+            )
+            scale_page.goto(base, wait_until="networkidle")
+            expect(scale_page.locator("html")).to_have_attribute("lang", "zh-CN")
+
+            open_task(scale_page, "Claude", "Claude tool activity regression task")
+            claude_card = scale_page.locator(".agent-card")
+            expect(claude_card).to_be_visible()
+            expect(claude_card).to_have_class(re.compile(r"\bapplied\b"))
+            record("claude engine label", "Claude Code", " ".join(claude_card.locator(".agent-status b").inner_text().split()), "zh-150")
+            record("claude applied status", "已应用", " ".join(claude_card.locator(".agent-status span").inner_text().split()), "zh-150")
+
+            claude_toggle = claude_card.locator(".tool-toggle")
+            expect(claude_toggle).to_be_visible()
+            record("tool toggle count", "20", " ".join(claude_toggle.inner_text().split())[-2:], "zh-150")
+            expect(claude_card.locator(".tool-events")).to_have_count(0)
+
+            claude_billing = scale_page.locator("details.billing-card")
+            expect(claude_billing).to_be_visible()
+            record(
+                "claude billing collapsed amount",
+                "AI 用量 已报告费用 $0.0175",
+                " ".join(claude_billing.locator("summary.billing-heading").inner_text().split()),
+                "zh-150",
+            )
+
+            claude_collapsed_path = output_dir / "claude-tool-activity-zh-150-collapsed.png"
+            scale_page.screenshot(path=str(claude_collapsed_path), full_page=True)
+            report["claudeCollapsedScreenshot"] = str(claude_collapsed_path)
+
+            claude_toggle.click()
+            expect(claude_card.locator(".tool-events")).to_have_count(1)
+            expect(claude_card.locator(".tool-event")).to_have_count(20)
+            record("expanded tool count", "20", str(claude_card.locator(".tool-event").count()), "zh-150")
+            record(
+                "first tool row",
+                "Read notes.md",
+                " ".join(claude_card.locator(".tool-event").nth(0).inner_text().split()),
+                "zh-150",
+            )
+            record(
+                "last tool row",
+                "Summarize changes",
+                " ".join(claude_card.locator(".tool-event").nth(19).inner_text().split()),
+                "zh-150",
+            )
+            expect(scale_page.get_by_text("Claude 已完成本地修改并应用。")).to_be_visible()
+            record("claude answer visible", "1", str(scale_page.get_by_text("Claude 已完成本地修改并应用。").count()), "zh-150")
+
+            claude_expanded_path = output_dir / "claude-tool-activity-zh-150-expanded.png"
+            scale_page.screenshot(path=str(claude_expanded_path), full_page=True)
+            report["claudeExpandedScreenshot"] = str(claude_expanded_path)
+
+            claude_billing.locator("summary.billing-heading").click()
+            expect(claude_billing).to_have_attribute("open", "")
+            claude_meta = " ".join(claude_billing.locator(".billing-meta").inner_text().split())
+            record("claude billing expanded meta", "2 已计费 · 1 待确认 · 3 次调用", claude_meta, "zh-150")
+            claude_billing_expanded_path = output_dir / "claude-billing-zh-150-expanded.png"
+            claude_billing.screenshot(path=str(claude_billing_expanded_path))
+            report["claudeBillingExpandedScreenshot"] = str(claude_billing_expanded_path)
+
+            record(
+                "claude run makes no off-host request",
+                "[]",
+                json.dumps(sorted(set(scale_off_host))),
+                "zh-150",
+            )
+            scale_context.close()
             zh_context.close()
             browser.close()
     finally:

@@ -1,19 +1,24 @@
 import type { AppState, Task, Workspace, Skill } from "./types";
+import type { ReportEdit } from "./reportEdits";
 
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
+  readonly upstreamStatus?: number;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string, upstreamStatus?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.code = code;
+    this.upstreamStatus = upstreamStatus;
   }
 }
 
 async function errorMessage(response: Response): Promise<string> {
   const fallback = `${response.status} ${response.statusText}`;
   try {
-    const body = await response.json() as { error?: unknown } | null;
+    const body = await response.json() as { error?: unknown; code?: unknown; upstreamStatus?: unknown } | null;
     if (body && typeof body.error === "string" && body.error) return body.error;
     return fallback;
   } catch {
@@ -34,12 +39,23 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     },
   });
   if (!response.ok) {
-    throw new ApiError(response.status, await errorMessage(response));
+    let code: string | undefined;
+    let upstreamStatus: number | undefined;
+    try {
+      const body = await response.clone().json() as { code?: unknown; upstreamStatus?: unknown };
+      if (typeof body.code === "string") code = body.code;
+      if (typeof body.upstreamStatus === "number" && Number.isInteger(body.upstreamStatus)) upstreamStatus = body.upstreamStatus;
+    } catch { /* Keep HTTP message. */ }
+    throw new ApiError(response.status, await errorMessage(response), code, upstreamStatus);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 export const api = {
+  planReportEdits: (prompt: string, context: string, signal: AbortSignal) =>
+    request<{ edits: ReportEdit[] }>("/api/reports/edit", { method: "POST", body: JSON.stringify({ prompt, context }), signal }),
+  askReport: (prompt: string, context: string, signal: AbortSignal) =>
+    request<{ answer: string }>("/api/reports/ask", { method: "POST", body: JSON.stringify({ prompt, context }), signal }),
   installedApps: () => request<{apps: {icon?: string; id: string; name: {en: string; zh?: string}; version: string}[]}>("/api/apps/catalog"),
   openApps: (appId?: string) => request<{ ok: boolean }>("/api/apps/open", {
     method: "POST", body: appId ? JSON.stringify({ appId }) : undefined,
@@ -58,17 +74,20 @@ export const api = {
     }),
   createTask: (input: {
     liteIO?: import("./LiteIO").Selection;
+    requireSandbox?: boolean;
     workspace: string;
     engine: "claude" | "codex";
     prompt: string;
     skill?: string;
     parent?: string;
     repeatOf?: string;
-  }) =>
-    request<Task>("/api/tasks", {
-      method: "POST",
-      body: JSON.stringify(input),
-    }),
+  }, attachment?: File[]) => {
+    if (!attachment?.length) return request<Task>("/api/tasks", { method: "POST", body: JSON.stringify(input) });
+    const body = new FormData();
+    body.append("input", JSON.stringify(input));
+    for (const file of attachment) body.append("attachment", file, file.name);
+    return request<Task>("/api/tasks", { method: "POST", body });
+  },
   cancel: (id: string) =>
     request<Task>(`/api/tasks/${encodeURIComponent(id)}/cancel`, {
       method: "POST",

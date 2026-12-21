@@ -2,6 +2,8 @@ package main
 
 import (
 	"net"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"lile/internal/provider"
@@ -209,5 +211,30 @@ func TestDoctorReportCountsNoAuthAsUsableWithoutAKey(t *testing.T) {
 	}
 	if report["noAuth"] != true {
 		t.Fatalf("the service without a credential is reported: %v", report)
+	}
+}
+
+func TestDefaultWorkspaceStaysInsideLileDataDirSandbox(t *testing.T) {
+	sandbox := t.TempDir()
+	configured := filepath.Join(sandbox, "data")
+	t.Setenv("LILE_DATA_DIR", configured)
+	got, err := dataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Clean(got) != filepath.Clean(configured) {
+		t.Fatalf("dataDir = %q, want %q", got, configured)
+	}
+	app, err := server.Open(got, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	defaultRoot := filepath.Join(sandbox, "projects")
+	if info, err := os.Stat(defaultRoot); err != nil || !info.IsDir() {
+		t.Fatalf("isolated default workspace was not created at %q: %v", defaultRoot, err)
+	}
+	if _, err := os.Stat(filepath.Join(got, "lile.sqlite")); err != nil {
+		t.Fatalf("app state was not stored under LILE_DATA_DIR: %v", err)
 	}
 }

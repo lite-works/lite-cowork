@@ -1,0 +1,9 @@
+ID,Date,Description,Type,Amount,Currency
+000900,2026-02-01,"=SUM(1,2) <b>bold</b> & ""quoted""",charge,1.00,USD
+,2026-02-02,Missing identifier,charge,5.00,USD
+000901,2026-02-03,Bad amount,charge,not-a-number,USD
+000902,2026-02-04,Sub-cent amount,charge,10.005,USD
+000903,03/04/2026,Ambiguous date,charge,2.00,USD
+000904,2026-02-05,Unknown type,mystery,3.00,USD
+000905,2026-02-06,EUR row,charge,7.50,EUR
+000906,2026-02-07,中文摘要 refund,refund,2.00,USD

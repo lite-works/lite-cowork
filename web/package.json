@@ -11,9 +11,11 @@
   "dependencies": {
     "@codemirror/commands": "^6.8.1",
     "@codemirror/lang-markdown": "^6.3.2",
+    "@codemirror/language": "6.13.1",
     "@codemirror/merge": "^6.13.0",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.38.6",
+    "@lezer/markdown": "1.8.3",
     "docx-preview": "^0.3.6",
     "dompurify": "^3.2.6",
     "jszip": "3.10.1",
@@ -24,7 +26,8 @@
     "pdfjs-dist": "^4.10.38",
     "pptx-preview": "^1.0.6",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/dompurify": "^3.0.5",

@@ -271,7 +271,7 @@ func TestAutoApplyBoundaryRejectsShutdownAndCancellation(t *testing.T) {
 	a.mu.Lock()
 	checked := make(chan bool, 1)
 	go func() { checked <- a.beginAutoApply(ctx) }()
-	a.stopping = true
+	a.stopping.Store(true)
 	cancel()
 	a.mu.Unlock()
 	select {

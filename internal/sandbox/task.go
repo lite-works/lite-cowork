@@ -26,7 +26,48 @@ import (
 	assets "lile/runtime"
 )
 
-const image = "lile-runner:r3"
+const (
+	image              = "lile-runner:r5"
+	MaxAttachments     = 20
+	MaxAttachmentBytes = 16 << 20
+)
+
+type Attachment struct {
+	Name  string
+	Bytes []byte
+}
+
+func ValidateAttachment(name string, data []byte) error {
+	if !workspace.Allowed(name) || strings.ContainsAny(name, "/\\") {
+		return errors.New("invalid attachment filename")
+	}
+	if len(data) > MaxAttachmentBytes {
+		return errors.New("attachment exceeds 16 MiB")
+	}
+	return nil
+}
+
+func ValidateAttachments(files []Attachment) error {
+	if len(files) > MaxAttachments {
+		return errors.New("a task accepts at most 20 attachments")
+	}
+	total := 0
+	for i, f := range files {
+		if err := ValidateAttachment(f.Name, f.Bytes); err != nil {
+			return err
+		}
+		total += len(f.Bytes)
+		if total > MaxAttachmentBytes {
+			return errors.New("attachments exceed 16 MiB in total")
+		}
+		for _, prev := range files[:i] {
+			if strings.EqualFold(prev.Name, f.Name) {
+				return errors.New("duplicate attachment filename")
+			}
+		}
+	}
+	return nil
+}
 
 var buildMu sync.Mutex
 
@@ -44,6 +85,12 @@ func docker(ctx context.Context, args ...string) *exec.Cmd {
 	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	return c
 }
+func ImageReady(parent context.Context) bool {
+	ctx, cancel := context.WithTimeout(parent, 6*time.Second)
+	defer cancel()
+	return docker(ctx, "image", "inspect", image).Run() == nil
+}
+
 func Available() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
@@ -79,9 +126,11 @@ type LiteIOBroker interface {
 }
 
 type Task struct {
+	Conversation, Request                          string
 	Base, Stage, Skill, Engine, Model, Prompt, Key string
 	Provider                                       provider.Config
 	Emit                                           func(string, string)
+	Attachments                                    []Attachment
 
 	// LiteIO is the broker of the optional local capability. It is nil when
 	// the task may not read a window or a tab.
@@ -127,13 +176,7 @@ func (t Task) Run(ctx context.Context) error {
 	err = t.stream(ctx, id, p)
 	// The billing metadata of every call is reported as its own event. The
 	// event holds the reported cost and the generation identifier only.
-	for _, record := range billing.snapshot() {
-		payload, marshalErr := json.Marshal(record)
-		if marshalErr != nil {
-			continue
-		}
-		t.Emit("billing", string(payload))
-	}
+	EmitBilling(t.Emit, billing.snapshot())
 	t.Emit("tool", p.Summary())
 	if err != nil {
 		return err
@@ -152,10 +195,22 @@ func (t Task) input(ctx context.Context, id string) error {
 	if err = c.Start(); err != nil {
 		return err
 	}
-	tw := tar.NewWriter(in)
+	err = errors.Join(t.writeInputArchive(in), in.Close(), c.Wait())
+	if err != nil {
+		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+	}
+	return nil
+}
+
+func (t Task) writeInputArchive(dst io.Writer) (result error) {
+	if err := ValidateAttachments(t.Attachments); err != nil {
+		return err
+	}
+	tw := tar.NewWriter(dst)
+	defer func() { result = errors.Join(result, tw.Close()) }()
 	put := func(name string, data []byte, mode int64) error {
 		uid := 1000
-		if strings.HasPrefix(name, "opt/skill/") || name == "tmp/lile.cjs" {
+		if strings.HasPrefix(name, "opt/skill/") || strings.HasPrefix(name, "opt/lite-attachment/") || name == "tmp/lile.cjs" {
 			uid = 0
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(data)), Uid: uid, Gid: uid}); err != nil {
@@ -164,7 +219,7 @@ func (t Task) input(ctx context.Context, id string) error {
 		_, err := tw.Write(data)
 		return err
 	}
-	err = put("tmp/lile.cjs", assets.Relay, 0644)
+	err := put("tmp/lile.cjs", assets.Relay, 0644)
 	for root, dst := range map[string]string{t.Base: "work", t.Skill: "opt/skill"} {
 		if root == "" || err != nil {
 			continue
@@ -192,17 +247,26 @@ func (t Task) input(ctx context.Context, id string) error {
 			return put(target, b, 0755)
 		})
 	}
-	if t.LiteIO != nil {
+	if err == nil && t.LiteIO != nil {
 		// The shim and its registration travel with the task. Without them the
 		// engines never see the optional local tools.
-		err = errors.Join(err, put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
+		err = errors.Join(put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
 	}
-	err = errors.Join(err, tw.Close(), in.Close(), c.Wait())
+	if err == nil && len(t.Attachments) > 0 {
+		err = tw.WriteHeader(&tar.Header{Name: "opt/lite-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
+		for _, file := range t.Attachments {
+			if err != nil {
+				break
+			}
+			err = put(path.Join("opt/lite-attachment", file.Name), file.Bytes, 0444)
+		}
+	}
 	if err != nil {
-		return fmt.Errorf("staging files: %w %s", err, tail(stderr.Bytes()))
+		return fmt.Errorf("staging files: %w", err)
 	}
 	return nil
 }
+
 func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()

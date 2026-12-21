@@ -29,8 +29,11 @@ func stopApps() {
 		broker.listener.Close()
 		broker.listener = nil
 	}
+	broker.until = time.Time{}
 	broker.grants = nil
 	broker.windows = nil
+	broker.instance = ""
+	broker.next = ""
 }
 func armApps(id string) error {
 	if id != "" && !strings.HasPrefix(id, "file:") && appHash(id) == "" {
@@ -64,6 +67,16 @@ func armApps(id string) error {
 	broker.until = time.Now().Add(45 * time.Second)
 	return nil
 }
+
+// composerAllowed reports whether the companion may run a composer turn for
+// the application of its grant. Only the companion that holds the open grant
+// of this application is allowed.
+func composerAllowed(instance, grant, id, digest string) bool {
+	broker.Lock()
+	defer broker.Unlock()
+	return broker.listener != nil && broker.instance == instance &&
+		broker.grants[grant] == id+":"+digest
+}
 func authorize(c net.Conn) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -75,8 +88,25 @@ func authorize(c net.Conn) {
 	if enc.Encode(nonce) != nil {
 		return
 	}
-	var r struct{ Nonce, Op, ID, Digest, Instance, Grant string }
+	var r struct {
+		Nonce, Op, ID, Digest, Instance, Grant string
+		Prompt                                 string
+		Attachments                            []appAttachment
+	}
 	if json.NewDecoder(c).Decode(&r) != nil || r.Nonce != nonce || r.Instance == "" {
+		return
+	}
+	if r.Op == "composer" {
+		if !composerAllowed(r.Instance, r.Grant, r.ID, r.Digest) {
+			return
+		}
+		c.SetDeadline(time.Now().Add(3 * time.Minute))
+		answer, err := composerBridgeRun(r.ID, r.Prompt, r.Attachments)
+		if err != nil {
+			enc.Encode(object{"ok": false, "error": err.Error()})
+			return
+		}
+		enc.Encode(object{"ok": true, "text": answer.Text, "model": answer.Model})
 		return
 	}
 	broker.Lock()
@@ -91,6 +121,7 @@ func authorize(c net.Conn) {
 		}
 		broker.until = time.Time{}
 		if broker.instance != r.Instance {
+			broker.windows = map[string]string{}
 			broker.grants = map[string]string{}
 		}
 		broker.instance = r.Instance
@@ -118,6 +149,7 @@ func authorize(c net.Conn) {
 		key := rand.Text()
 		broker.grants[key] = r.ID + ":" + r.Digest
 		enc.Encode(key)
+
 	case "check", "close":
 		if broker.instance != r.Instance || broker.grants[r.Grant] != r.ID+":"+r.Digest {
 			return

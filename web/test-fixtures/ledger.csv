@@ -1,0 +1,4 @@
+ID,Date,Description,Type,Amount,Currency
+000123,2026-01-05,Office supplies,charge,10.00,USD
+000123,2026-01-05,Office supplies,charge,10.00,USD
+000456,2026-01-06,"Refund, hosting & tools",refund,-2.00,USD

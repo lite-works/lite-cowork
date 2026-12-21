@@ -1,0 +1,245 @@
+.composer-reports {
+  padding: 4px 12px 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.report-chips {
+  display: flex;
+  flex-wrap: wrap;
+  flex: 1 1 255px;
+  gap: 5px;
+  min-width: 0;
+  max-height: 108px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.report-tools {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+.composer-card .composer-attachment-chip {
+  display: flex;
+  align-items: center;
+  flex: 0 1 196px;
+  max-width: calc(50% - 3px);
+  min-width: 0;
+  padding-left: 8px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 10px;
+  background: color-mix(in srgb, currentColor 3%, transparent);
+}
+.composer-attachment-chip:only-child {
+  max-width: 100%;
+}
+.composer-card .composer-attachment-chip button {
+  display: flex;
+  align-items: center;
+  padding: 0;
+  gap: 5px;
+  height: 30px;
+  min-width: 0;
+  font: inherit;
+  font-size: 12px;
+}
+.composer-attachment-chip button:first-child {
+  flex: 1;
+}
+.composer-attachment-chip svg {
+  flex: none;
+  color: #31826a;
+}
+.composer-attachment-chip span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer-card .composer-attachment-chip button:last-child {
+  justify-content: center;
+  flex: none;
+  width: 26px;
+}
+.composer-attachment-chip button:last-child svg {
+  color: var(--muted);
+}
+.composer-attachment-chip button:last-child:hover svg {
+  color: var(--text);
+}
+.report-selection {
+  max-height: min(28vh, 200px);
+  overflow: auto;
+  scrollbar-width: thin;
+  margin-bottom: 10px;
+}
+.report-selection label {
+  display: flex !important;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+.report-preview.combined .report-selection input {
+  flex: none;
+}
+.report-tools .report-all:last-child {
+  background: color-mix(in srgb, #31826a 8%, transparent);
+  border-color: #31826a44;
+}
+.composer-attachment-chip button,
+.report-preview button {
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  padding: 6px 9px;
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.report-preview {
+  width: min(920px, 94vw);
+  padding: 20px;
+  border: 1px solid #8886;
+  border-radius: 16px;
+  color: CanvasText;
+  background: Canvas;
+  max-height: 90vh;
+  overflow: auto;
+}
+.report-preview::backdrop {
+  background: #10192377;
+}
+.report-preview header {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.report-preview :is(input, button, select) {
+  border: 1px solid #8886;
+  border-radius: 8px;
+  padding: 8px;
+  max-width: 100%;
+  color: inherit;
+  background: Canvas;
+}
+.report-preview input {
+  flex: 1;
+  min-width: 110px;
+}
+.report-preview button:disabled {
+  opacity: 0.45;
+}
+.report-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.report-data {
+  max-height: 43vh;
+  overflow: auto;
+  margin: 14px 0;
+}
+.report-data table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.report-data td {
+  border: 1px solid #8884;
+  padding: 6px;
+  white-space: pre;
+  max-width: 70vw;
+  overflow: auto;
+}
+.report-data tr:nth-child(odd) {
+  background: #8080800d;
+}
+
+.report-all {
+  white-space: nowrap;
+  cursor: pointer;
+  color: inherit;
+  border: 1px solid #8886;
+  border-radius: 8px;
+  background: transparent;
+}
+.report-preview.combined input[type="checkbox"] {
+  min-width: auto;
+  accent-color: #217759;
+}
+
+.report-action,
+.report-all {
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 9px;
+  border: 1px solid var(--line, #ddd);
+  border-radius: 9px;
+  background: var(--bg, white);
+  color: inherit;
+  cursor: pointer;
+}
+.report-action {
+  margin: 4px 0;
+}
+.report-action:hover,
+.report-all:hover,
+.composer-attachment-chip:hover {
+  background: var(--hover, #8882);
+}
+.report-reply {
+  max-height: 20vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  padding: 8px;
+  background: #8080800d;
+  border-radius: 8px;
+}
+.report-reply summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.report-preview header button:last-child:not(:disabled) {
+  background: #1c5544;
+  color: white;
+}
+.report-preview header:first-child button {
+  background: transparent !important;
+  color: inherit !important;
+}
+
+.report-preview button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.report-preview .report-data th {
+  position: sticky;
+  top: 0;
+  background: Canvas;
+  text-align: left;
+  padding: 8px;
+}
+.report-preview.combined > button {
+  margin-inline-end: 6px;
+}
+.report-preview.combined > small {
+  display: block;
+  margin-block: 8px;
+}
+
+.composer-attachment-chip .file-tail {
+  font: inherit;
+  flex: none;
+  margin-left: -5px;
+}
+.composer-attachment-chip span {
+  min-width: 1.3em;
+}
+.report-preview.combined > header input {
+  flex-basis: 240px;
+}

@@ -178,6 +178,12 @@ func TestPersistentSessionSameOriginAndLogout(t *testing.T) {
 	cookie := responseCookie(t, login)
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusAccepted) })
 
+	if got := serve(m, next, http.MethodPost, "/api/apps/package", "127.0.0.1:8080", "127.0.0.1:41000", "http://127.0.0.1:8080", cookie.Value, "", nil, "same-origin"); got.Code != http.StatusForbidden {
+		t.Fatalf("browser package handoff status %d", got.Code)
+	}
+	if got := serve(m, next, http.MethodPost, "/api/apps/package", "127.0.0.1:8080", "127.0.0.1:41000", "", "", m.Token(), nil, ""); got.Code != http.StatusAccepted {
+		t.Fatalf("CLI package handoff status %d", got.Code)
+	}
 	restarted, err := New(dir, 8080)
 	if err != nil {
 		t.Fatal(err)
