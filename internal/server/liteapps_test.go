@@ -372,6 +372,61 @@ func TestManagerReplyUsesTheHostService(t *testing.T) {
 	}
 }
 
+func TestBaseGenerateTextPermissionAndLimits(t *testing.T) {
+	a, _, _ := testApp(t)
+	manifest := miniapp.Manifest{ID: "base-probe", Permissions: []string{"ai"}}
+	session := &liteSession{id: manifest.ID, key: "synthetic-base-session", manifest: manifest, owner: a}
+	a.sessions.Store(session.key, session)
+	call := func(prompt string) *httptest.ResponseRecorder {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"method": "base.generateText", "prompt": prompt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/app-bridge/"+manifest.ID, bytes.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:43210"
+		req.Host = "127.0.0.1"
+		req.Header.Set("X-LiteApp-Session", session.key)
+		res := httptest.NewRecorder()
+		a.capabilityHTTP(res, req, manifest.ID)
+		return res
+	}
+	if res := call("Use only supplied facts"); res.Code != http.StatusForbidden {
+		t.Fatalf("base.generateText with ai but no base permission = %d %s", res.Code, res.Body)
+	}
+
+	manifest.Permissions = []string{"base"}
+	session.manifest = manifest
+	config := provider.Config{Provider: provider.ProviderOpenRouter, BaseURL: "https://openrouter.ai/api/v1", Model: "openai/gpt-4o-mini", Key: "synthetic-provider-key"}
+	previousConfig, previousClient := appComposerConfig, appComposerClient
+	appComposerConfig = func(*App) (provider.Config, error) { return config, nil }
+	calls := 0
+	appComposerClient = &http.Client{Transport: suggestionRoundTripper(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.Header.Get("Authorization") != "Bearer synthetic-provider-key" {
+			t.Fatalf("authorization = %q", req.Header.Get("Authorization"))
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), `"content":"Use only supplied facts"`) || !strings.Contains(string(body), `"tool_choice":"none"`) || strings.Contains(string(body), `"tools"`) {
+			t.Fatalf("unexpected base generation payload: %s", body)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"choices":[{"finish_reason":"stop","message":{"content":"Generated text"}}]}`)), Header: make(http.Header)}, nil
+	})}
+	t.Cleanup(func() { appComposerConfig, appComposerClient = previousConfig, previousClient })
+	if res := call("Use only supplied facts"); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"value":"Generated text"`) {
+		t.Fatalf("base.generateText with permission = %d %s", res.Code, res.Body)
+	}
+	if res := call(strings.Repeat("x", 64001)); res.Code != http.StatusBadGateway {
+		t.Fatalf("oversized base prompt = %d %s", res.Code, res.Body)
+	}
+	if calls != 1 {
+		t.Fatalf("provider calls = %d, want only the authorized bounded request", calls)
+	}
+}
+
 func TestCleanProfileDesktopLaunches(t *testing.T) {
 	t.Setenv("LOCALAPPDATA", t.TempDir())
 	a, _, h := testApp(t)

@@ -20,7 +20,7 @@ func TestLiteAppIdentityAndSignedIcon(t *testing.T) {
 	old := PublicKeyHex
 	PublicKeyHex = hex.EncodeToString(pub)
 	defer func() { PublicKeyHex = old }()
-	m := Manifest{ID: "xiaoe-commerce", Version: "1.0.0", Name: map[string]string{"en": "Xiao E"}, FormatVersion: 1, SDKVersion: "1.0", Icon: "brand.png"}
+	m := Manifest{ID: "test-app", Version: "1.0.0", Name: map[string]string{"en": "Test App"}, FormatVersion: 1, SDKVersion: "1.0", Icon: "brand.png"}
 	dir := t.TempDir()
 	dist := filepath.Join(dir, "dist")
 	if err = os.Mkdir(dist, 0700); err != nil {

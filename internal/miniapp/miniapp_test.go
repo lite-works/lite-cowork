@@ -177,7 +177,7 @@ func TestOrderingBundledRuntimeIsOptionalVersionedPair(t *testing.T) {
 
 func TestManifestCapabilityDeclarations(t *testing.T) {
 	m := validManifest("sample-app")
-	m.Permissions = []string{"storage", "request", "ai", "documents", "clipboard", "openExternal"}
+	m.Permissions = []string{"storage", "request", "ai", "base", "documents", "clipboard", "openExternal"}
 	m.AllowedHosts = []string{"api.example.com"}
 	if err := ValidateManifest(m); err != nil {
 		t.Fatalf("valid capabilities rejected: %v", err)

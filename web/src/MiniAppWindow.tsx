@@ -41,7 +41,7 @@ async function invoke(session: string, {app, lang, onDocument}: WindowProps, met
       await api.openBrowser(url.href);
       return;
     }
-    case "ai.generate":
+    case "ai.generate": case "base.generateText":
       if (typeof args.prompt !== "string") throw new Error("Invalid prompt");
       await approve("Send this text to the AI provider? Charges may apply.", "将以下内容发送给 AI 服务商？可能产生费用。", args.prompt);
       return (await api.invoke(session,app.id, method, {prompt: args.prompt})).value;

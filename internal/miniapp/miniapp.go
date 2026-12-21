@@ -73,7 +73,7 @@ type Manifest struct {
 	AllowedHosts  []string          `json:"allowedHosts,omitempty"`
 }
 
-var validPermissions = map[string]bool{"storage": true, "request": true, "ai": true, "documents": true, "clipboard": true, "openExternal": true}
+var validPermissions = map[string]bool{"storage": true, "request": true, "ai": true, "base": true, "documents": true, "clipboard": true, "openExternal": true}
 
 type archiveEntry struct {
 	name string

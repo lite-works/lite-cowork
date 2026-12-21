@@ -8,7 +8,7 @@ A small Windows desktop for opening and editing local files. Open a file directl
 
 ## Use LiteApps
 
-Lite Cowork runs on its own. LiteApps are optional. Once installed, each LiteApp appears in the left sidebar with its own name and icon. Select it to open it, or choose **Manage apps** to open the library. Xiao E Commerce is one such LiteApp.
+Lite Cowork runs on its own. LiteApps are optional. Once installed, each LiteApp appears in the left sidebar with its own name and icon. Select it to open it, or choose **Manage apps** to open the library.
 
 Opening a LiteApp and using its manual controls requires no language model or AI service key. If you want AI to operate a LiteApp, configure an AI service first and grant the necessary tool access. Opening an app does not start an AI task or grant AI access.
 
