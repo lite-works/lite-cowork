@@ -5,14 +5,15 @@ import { api, type MiniApp } from "./liteAppApi";
 import MiniApps from "./MiniApps";
 import { EditorLanguage, initialLanguage } from "./viewers/language";
 import type { ArticleDocument } from "./MiniAppWindow";
+import { readLiteAppLaunchLocation } from "./liteAppLaunch";
 
 // The native host creates a separate WebView. Consume its one-use ticket once,
 // including under React StrictMode, and never put the ticket in navigation history.
 async function initialize() {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  history.replaceState(null, "", location.pathname + location.search);
-  await core.authLocal(hash.get("local") || "");
-  const launch = await api.claim(hash.get("launch") || "");
+  const { ticket, localToken, cleanLocation } = readLiteAppLaunchLocation(location.href);
+  history.replaceState(null, "", cleanLocation);
+  await core.authLocal(localToken);
+  const launch = await api.claim(ticket);
   const current = launch.appId
     ? (await api.miniApps()).apps.find(app => app.id === launch.appId)
     : undefined;
