@@ -65,6 +65,9 @@ func taskRequest(w http.ResponseWriter, r *http.Request) (Task, []sandbox.Attach
 	if mediaType != "multipart/form-data" {
 		var t Task
 		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxTaskInputBytes)).Decode(&t)
+		if err == nil {
+			err = validateTaskEnvelope(t, nil)
+		}
 		return t, nil, err
 	}
 
@@ -145,7 +148,26 @@ func taskRequest(w http.ResponseWriter, r *http.Request) (Task, []sandbox.Attach
 	if len(attachments) == 0 {
 		return Task{}, nil, errors.New("multipart task requires an attachment")
 	}
+	if err = validateTaskEnvelope(t, attachments); err != nil {
+		return Task{}, nil, err
+	}
 	return t, attachments, nil
+}
+
+func validateTaskEnvelope(t Task, attachments []sandbox.Attachment) error {
+	if t.Intent != "" && t.Intent != "ask" && t.Intent != "work" {
+		return errors.New("intent must be ask or work")
+	}
+	if t.Intent == "" && !t.NativeTools.Empty() {
+		return errors.New("native tools require an explicit work intent")
+	}
+	if t.AttachmentDigest != "" {
+		return errors.New("attachment digest is host managed")
+	}
+	if t.Intent == "ask" && (t.WorkspaceWriteback || t.Skill != "" || t.RepeatOf != "" || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) != 0) {
+		return errors.New("ask tasks cannot select a skill, repeat, use tools, write back, or attach files")
+	}
+	return nil
 }
 func (a *App) Handler(ui fs.FS) http.Handler {
 	mux := http.NewServeMux()
@@ -166,12 +188,6 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	q := r.URL.Query()
 	decode := func(v any) error { return json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10)).Decode(v) }
 	ok := func() { respond(w, object{"ok": true}, nil) }
-	if strings.HasPrefix(r.URL.Path, "/api/lite-io") {
-		if !local {
-			return errors.New("Lite IO is available on the local Windows host only")
-		}
-		return a.liteIOHTTP(w, r)
-	}
 	if strings.HasPrefix(r.URL.Path, "/api/native-tools") {
 		if !local {
 			return errors.New("native tools are available on the local Windows host only")

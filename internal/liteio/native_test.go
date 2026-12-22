@@ -27,11 +27,11 @@ func TestNativeManagerRejectsEmptySelection(t *testing.T) {
 	}
 }
 
-// Set LC_NATIVE_PROBE_WINDOWS, LC_NATIVE_PROBE_NODE and LC_NATIVE_PROBE_CLI
-// to exercise the real bundled command layouts without invoking any tool.
+// Set LC_NATIVE_PROBE_WINDOWS to exercise the packaged Windows MCP over stdio.
+// This test never connects to a browser.
 func TestNativeManagerRealPackageHandshake(t *testing.T) {
-	windows, node, cli := os.Getenv("LC_NATIVE_PROBE_WINDOWS"), os.Getenv("LC_NATIVE_PROBE_NODE"), os.Getenv("LC_NATIVE_PROBE_CLI")
-	if windows == "" || node == "" || cli == "" {
+	windows := os.Getenv("LC_NATIVE_PROBE_WINDOWS")
+	if windows == "" {
 		t.Skip("real package paths not supplied")
 	}
 	root := filepath.Join(t.TempDir(), "runtime", "native-tools")
@@ -57,32 +57,19 @@ func TestNativeManagerRealPackageHandshake(t *testing.T) {
 		}
 	}
 	copyFile(windows, filepath.Join(root, "windows-mcp.exe"))
-	copyFile(node, filepath.Join(root, "node.exe"))
-	chromeSource := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(cli))))))
-	chromeDest := filepath.Join(root, "chrome-devtools", "node_modules", "chrome-devtools-mcp")
-	err := filepath.Walk(chromeSource, func(path string, info os.FileInfo, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		rel, e := filepath.Rel(chromeSource, path)
-		if e != nil {
-			return e
-		}
-		dst := filepath.Join(chromeDest, rel)
-		if info.IsDir() {
-			return os.MkdirAll(dst, 0700)
-		}
-		copyFile(path, dst)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	s := NewNativeManager(filepath.Dir(filepath.Dir(root))).Check(context.Background())
-	if !s.WindowsDiscovered || !s.ChromeDiscovered {
+	if !s.WindowsDiscovered || s.ChromeDiscovered {
 		t.Fatalf("real MCP package discovery failed: %+v", s)
 	}
 	if s.Computer || s.Browser {
 		t.Fatalf("discovery was incorrectly treated as operability: %+v", s)
+	}
+	manager := NewNativeManager(filepath.Dir(filepath.Dir(root)))
+	result, err := manager.Call(context.Background(), "desktop", "Wait", map[string]any{"duration": 0})
+	if err != nil {
+		t.Fatalf("safe no-op native tools/call failed: %v", err)
+	}
+	if contentText(result) == "" {
+		t.Fatalf("safe no-op native tools/call returned no result: %#v", result)
 	}
 }

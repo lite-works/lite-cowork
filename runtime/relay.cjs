@@ -40,11 +40,11 @@ input.once('line',line=>{
       ['-p','--verbose','--bare','--output-format','stream-json','--include-partial-messages','--model',model,'--dangerously-skip-permissions','--max-turns','14']:
       ['exec','--json','--ephemeral','--skip-git-repo-check','--dangerously-bypass-approvals-and-sandbox','-m',model,
        '-c','model_provider="lile"','-c','model_providers.lile={name="lile",base_url="'+base+'/v1",env_key="LILE_TOKEN",wire_api="responses",request_max_retries=1,stream_max_retries=1}','-c','model_reasoning_effort="low"','-c','web_search="disabled"','-']
-    // The optional local capability is offered only when its shim is present.
-    // The shim reaches the host over the local relay and holds no permit.
-    if(fs.existsSync('/tmp/lite-mcp.json')&&fs.existsSync('/tmp/lite-mcp.cjs')){
-      if(engine==='claude') args.push('--mcp-config','/tmp/lite-mcp.json')
-      else args.push('-c','mcp_servers.lite_io.command="node"','-c','mcp_servers.lite_io.args=["/tmp/lite-mcp.cjs"]')
+    // Native tools are exposed only for a task whose host broker was injected.
+    // The shim routes requests back through the target-bound approval broker.
+    if(fs.existsSync('/tmp/native-mcp.json')&&fs.existsSync('/tmp/native-mcp.cjs')){
+      if(engine==='claude') args.push('--mcp-config','/tmp/native-mcp.json')
+      else args.push('-c','mcp_servers.native-tools.command="node"','-c','mcp_servers.native-tools.args=["/tmp/native-mcp.cjs"]')
     }
     const child=spawn(engine,args,{env})
     child.stdin.on('error',()=>{})

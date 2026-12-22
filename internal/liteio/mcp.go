@@ -168,6 +168,9 @@ func contentText(result map[string]any) string {
 	return ""
 }
 
+// ContentText returns the text block from an MCP tool result.
+func ContentText(result map[string]any) string { return contentText(result) }
+
 // contentJSON reads the decoded answer of one tool call.
 func contentJSON(result map[string]any) map[string]any {
 	text := contentText(result)
