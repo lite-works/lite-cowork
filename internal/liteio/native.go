@@ -11,14 +11,18 @@ import (
 	"time"
 )
 
-type NativeManager struct{ root string }
+const chromeMCPVersion = "1.17.0"
+
+type NativeManager struct {
+	installRoot string
+	workingDir  string
+}
 
 var ErrLoginRequired = errors.New("the selected page requires login")
 
-const chromeMCPVersion = "1.17.0"
-
 func NewNativeManager(root string) *NativeManager {
-	return &NativeManager{root: filepath.Join(root, "runtime", "native-tools")}
+	workingDir, _ := os.Getwd()
+	return &NativeManager{installRoot: root, workingDir: workingDir}
 }
 
 type NativeTools struct {
@@ -26,35 +30,41 @@ type NativeTools struct {
 	Chrome  []map[string]any `json:"chromeTools,omitempty"`
 }
 type NativeStatus struct {
-	Computer          bool       `json:"computer"`
-	Browser           bool       `json:"browser"`
-	WindowsDiscovered bool       `json:"windowsDiscovered"`
-	ChromeDiscovered  bool       `json:"chromeDiscovered"`
-	ComputerIssue     string     `json:"computerIssue,omitempty"`
-	BrowserIssue      string     `json:"browserIssue,omitempty"`
-	Issue             string     `json:"issue,omitempty"`
-	Pending           []Approval `json:"pending,omitempty"`
+	Components        []Component `json:"components"`
+	Computer          bool        `json:"computer"`
+	Browser           bool        `json:"browser"`
+	WindowsDiscovered bool        `json:"windowsDiscovered"`
+	ChromeDiscovered  bool        `json:"chromeDiscovered"`
+	ComputerIssue     string      `json:"computerIssue,omitempty"`
+	BrowserIssue      string      `json:"browserIssue,omitempty"`
+	Issue             string      `json:"issue,omitempty"`
+	Pending           []Approval  `json:"pending,omitempty"`
 }
 
 func (m *NativeManager) Check(ctx context.Context) NativeStatus {
-	s := NativeStatus{}
-	if _, e := os.Stat(filepath.Join(m.root, "windows-mcp.exe")); e != nil {
+	r := m.inspect()
+	s := NativeStatus{Components: r.Components}
+	windowsComponent, _ := componentByID(r.Components, "windows-mcp")
+	if windowsComponent.Status != "ready" || r.WindowsMCP == "" {
 		s.ComputerIssue = "Windows MCP is unavailable or failed to initialize"
 	} else {
-		rows, e := m.listPath(ctx, filepath.Join(m.root, "windows-mcp.exe"), []string{"serve"})
+		rows, e := m.listPath(ctx, r.WindowsMCP, []string{"serve"})
 		if e != nil {
 			s.ComputerIssue = "Windows MCP failed to initialize"
 		} else {
 			s.WindowsDiscovered = len(rows) > 0
 		}
 	}
-	node := filepath.Join(m.root, "node.exe")
-	js, jsErr := chromeCLI(m.root)
-	if _, e := os.Stat(node); e != nil {
-		s.BrowserIssue = "Bundled Node.js is unavailable"
-	} else if jsErr != nil {
-		s.BrowserIssue = "Chrome DevTools MCP is unavailable"
-	} else if rows, err := m.listPath(ctx, node, []string{js, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"}); err != nil {
+	nodeComponent, _ := componentByID(r.Components, "node")
+	chromeComponent, _ := componentByID(r.Components, "chrome")
+	chromeMCPComponent, _ := componentByID(r.Components, "chrome-mcp")
+	if nodeComponent.Status != "ready" {
+		s.BrowserIssue = "Compatible Node.js is unavailable"
+	} else if chromeComponent.Status != "ready" {
+		s.BrowserIssue = "Chrome 144 or later is unavailable"
+	} else if chromeMCPComponent.Status != "ready" || r.ChromeCLI == "" {
+		s.BrowserIssue = "Chrome DevTools MCP is unavailable or incompatible"
+	} else if rows, err := m.listPath(ctx, r.NodePath, []string{r.ChromeCLI, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"}); err != nil {
 		s.BrowserIssue = "Chrome DevTools MCP failed to initialize"
 	} else {
 		s.ChromeDiscovered = len(rows) > 0
@@ -70,22 +80,26 @@ func (m *NativeManager) List(ctx context.Context, windows, chrome bool) (NativeT
 		return out, errors.New("select at least one native tool")
 	}
 	if windows {
-		rows, e := m.listPath(ctx, filepath.Join(m.root, "windows-mcp.exe"), []string{"serve"})
+		r := m.inspect()
+		component, _ := componentByID(r.Components, "windows-mcp")
+		if component.Status != "ready" || r.WindowsMCP == "" {
+			return out, errors.New("Windows MCP missing or incompatible; no fallback was started")
+		}
+		rows, e := m.listPath(ctx, r.WindowsMCP, []string{"serve"})
 		if e != nil {
 			return out, errors.New("Windows MCP unavailable; no fallback was started")
 		}
 		out.Windows = rows
 	}
 	if chrome {
-		node := filepath.Join(m.root, "node.exe")
-		js, jsErr := chromeCLI(m.root)
-		if _, e := os.Stat(node); e != nil {
-			return out, errors.New("bundled Node.js unavailable; no fallback was started")
+		r := m.inspect()
+		nodeComponent, _ := componentByID(r.Components, "node")
+		chromeComponent, _ := componentByID(r.Components, "chrome")
+		chromeMCPComponent, _ := componentByID(r.Components, "chrome-mcp")
+		if nodeComponent.Status != "ready" || chromeComponent.Status != "ready" || chromeMCPComponent.Status != "ready" || r.NodePath == "" || r.ChromeCLI == "" {
+			return out, errors.New("Chrome native components are missing or incompatible; no fallback was started")
 		}
-		if jsErr != nil {
-			return out, errors.New("Chrome DevTools MCP unavailable; no fallback was started")
-		}
-		rows, e := m.listPath(ctx, node, []string{js, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"})
+		rows, e := m.listPath(ctx, r.NodePath, []string{r.ChromeCLI, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"})
 		if e != nil {
 			return out, errors.New("Chrome DevTools MCP failed; no fallback was started")
 		}
@@ -102,18 +116,21 @@ func (m *NativeManager) Call(ctx context.Context, surface, name string, argument
 	var args []string
 	switch surface {
 	case "desktop":
-		program = filepath.Join(m.root, "windows-mcp.exe")
-		args = []string{"serve"}
+		r := m.inspect()
+		c, _ := componentByID(r.Components, "windows-mcp")
+		if c.Status != "ready" {
+			return nil, errors.New("Windows MCP is missing or incompatible")
+		}
+		program, args = r.WindowsMCP, []string{"serve"}
 	case "browser":
-		program = filepath.Join(m.root, "node.exe")
-		js, jsErr := chromeCLI(m.root)
-		if _, err := os.Stat(program); err != nil {
-			return nil, errors.New("bundled Node.js unavailable; no fallback was started")
+		r := m.inspect()
+		for _, id := range []string{"node", "chrome", "chrome-mcp"} {
+			c, _ := componentByID(r.Components, id)
+			if c.Status != "ready" {
+				return nil, errors.New("Chrome native components are missing or incompatible")
+			}
 		}
-		if jsErr != nil {
-			return nil, errors.New("Chrome DevTools MCP unavailable; no fallback was started")
-		}
-		args = []string{js, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"}
+		program, args = r.NodePath, []string{r.ChromeCLI, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"}
 	default:
 		return nil, errors.New("unknown native tool surface")
 	}
@@ -157,14 +174,14 @@ func (m *NativeManager) browserCall(ctx context.Context, token, name string, arg
 	}
 	origin, _ := target["origin"].(string)
 	selectedURL, _ := target["url"].(string)
-	node := filepath.Join(m.root, "node.exe")
-	js, jsErr := chromeCLI(m.root)
-	if _, err = os.Stat(node); err != nil {
-		return nil, errors.New("bundled Node.js unavailable; no fallback was started")
+	r := m.inspect()
+	for _, id := range []string{"node", "chrome", "chrome-mcp"} {
+		c, _ := componentByID(r.Components, id)
+		if c.Status != "ready" {
+			return nil, errors.New("Chrome native components are missing or incompatible")
+		}
 	}
-	if jsErr != nil {
-		return nil, errors.New("Chrome DevTools MCP unavailable; no fallback was started")
-	}
+	node, js := r.NodePath, r.ChromeCLI
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	client, err := startMCP(callCtx, node, []string{js, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"}, osEnv(nil))
@@ -252,14 +269,14 @@ func (m *NativeManager) Targets(ctx context.Context, surface string) ([]Target, 
 		return nil, errors.New("unknown native tool surface")
 	}
 
-	node := filepath.Join(m.root, "node.exe")
-	js, jsErr := chromeCLI(m.root)
-	if _, err := os.Stat(node); err != nil {
-		return nil, errors.New("bundled Node.js unavailable; no fallback was started")
+	r := m.inspect()
+	for _, id := range []string{"node", "chrome", "chrome-mcp"} {
+		c, _ := componentByID(r.Components, id)
+		if c.Status != "ready" {
+			return nil, errors.New("Chrome native components are missing or incompatible")
+		}
 	}
-	if jsErr != nil {
-		return nil, errors.New("Chrome DevTools MCP unavailable; no fallback was started")
-	}
+	node, js := r.NodePath, r.ChromeCLI
 	callCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	client, err := startMCP(callCtx, node, []string{js, "--autoConnect", "--no-usage-statistics", "--no-performance-crux"}, osEnv(nil))

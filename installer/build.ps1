@@ -70,8 +70,6 @@ function Assert-StagedCores {
 
 try {
     New-Item -ItemType Directory -Force -Path $build,$out | Out-Null
-    & (Join-Path $PSScriptRoot 'package-native-tools.ps1') -OutputDirectory (Join-Path $build 'runtime\native-tools')
-    if ($LASTEXITCODE -ne 0) { throw 'Pinned native tool packaging failed.' }
     if (-not $UseExistingWebDist) {
         Push-Location (Join-Path $repo 'web')
         try {

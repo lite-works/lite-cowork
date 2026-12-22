@@ -73,9 +73,10 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	liteio         *liteio.Manager
-	nativeStatusMu sync.Mutex
-	nativeStatus   liteio.NativeStatus
+	liteio             *liteio.Manager
+	nativeStatusMu     sync.Mutex
+	nativeStatus       liteio.NativeStatus
+	nativeToolsFactory func() nativeToolsManager
 	// OpenManager opens the host Lite App Manager window for a scoped,
 	// single-use launch ticket. It is nil when the desktop host is absent.
 	OpenManager func(ticket string) error

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"lile/internal/liteio"
@@ -9,12 +10,23 @@ import (
 	"path/filepath"
 )
 
+type nativeToolsManager interface {
+	Components() []liteio.Component
+	Check(context.Context) liteio.NativeStatus
+	Targets(context.Context, string) ([]liteio.Target, error)
+	List(context.Context, bool, bool) (liteio.NativeTools, error)
+}
+
 func (a *App) nativeToolsHTTP(w http.ResponseWriter, r *http.Request) error {
-	m := liteio.NewNativeManager(nativeCoreRoot())
+	var m nativeToolsManager = liteio.NewNativeManager(nativeCoreRoot())
+	if a.nativeToolsFactory != nil {
+		m = a.nativeToolsFactory()
+	}
 	if r.Method == http.MethodGet && r.URL.Path == "/api/native-tools" {
 		a.nativeStatusMu.Lock()
 		s := a.nativeStatus
 		a.nativeStatusMu.Unlock()
+		s.Components = m.Components()
 		s.Pending = a.liteio.Status().Pending
 		respond(w, s, nil)
 		return nil

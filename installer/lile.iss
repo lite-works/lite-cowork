@@ -44,7 +44,6 @@ Source: "{#BuildDir}\liteapps\Ordering.liteapp"; DestDir: "{app}\liteapps"; Flag
 Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestName: "Cowork-Preflight.exe"; Flags: dontcopy
 Source: "{#BuildDir}\Lite-Cowork.exe"; DestDir: "{app}"; DestName: "lile.exe"; Flags: ignoreversion
 Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestDir: "{app}"; DestName: "lile-launcher.exe"; Flags: ignoreversion
-Source: "{#BuildDir}\runtime\native-tools\*"; DestDir: "{app}\runtime\native-tools"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
