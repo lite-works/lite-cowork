@@ -1,3 +1,5 @@
+import { Recipes, type Recipe } from "./Recipes";
+import { ScheduledTasks } from "./ScheduledTasks";
 import { VoiceDraft, useVoiceShortcut } from "./VoiceDraft";
 import { Deliveries } from "./Deliveries";
 import { WindowBar } from "./WindowBar";
@@ -75,7 +77,7 @@ const ReplyRenderer = lazy(() =>
 const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
-type Modal = "search" | "settings" | "skills" | "new-document" | null;
+type Modal = "recipes" | "schedules" | "search" | "settings" | "skills" | "new-document" | null;
 type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
@@ -431,6 +433,8 @@ function App() {
   const c = copy[lang];
   const serviceText = (message: string) => message.replace(/openrouter(?:\s*[·/]?\s*@preset\/auto)?|@preset\/auto|badlands/gi, lang === "zh" ? "AI 服务" : "AI service");
   const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? serviceText(message) : serviceText(message);
+  const [recipeSource,setRecipeSource]=useState<Task>();
+  const [scheduledRecipe,setScheduledRecipe]=useState<Recipe>();
   const [modal, setModal] = useState<Modal>(null);
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
@@ -774,7 +778,7 @@ function App() {
   const activeFolder=state?.workspaces.find(w=>w.id===workspace);
   useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
   const submit = async () => {
-    if (!prompt.trim() || !workspace || busy || uploads > 0 || submitting.current) return;
+    if (!prompt.trim() || (!workspace && !asking) || busy || uploads > 0 || submitting.current) return;
     if (previewDirty) {
       setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
       return;
@@ -1300,6 +1304,12 @@ function App() {
           </button>
         </div>
         <Deliveries zh={lang==="zh"} tasks={tasks} folders={state.workspaces} open={activateTask}/>
+        {state.local && <button className="nav-row" onClick={()=>{setRecipeSource(undefined);setModal("recipes")}}>
+          <Sparkles size={16}/>{lang==="zh"?"我的技能":"My skills"}
+        </button>}
+        {state.local && <button className="nav-row" onClick={()=>{setScheduledRecipe(undefined);setModal("schedules")}}>
+          <History size={16}/>{lang==="zh"?"定时任务":"Schedules"}
+        </button>}
         <button className="new-task-button" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
           <MessageSquarePlus size={16} />
           <span>{c.new}</span>
@@ -1587,6 +1597,10 @@ function App() {
                         {current.skill}
                       </span>
                     )}
+                    {state.local && !current.chatOnly && current.intent!=="ask" && current.engine!=="local" && (current.status==="applied" || (current.status==="done"&&!current.changes.length)) &&
+                      <button className="repeat-task-button" onClick={()=>{setRecipeSource(current);setModal("recipes")}}>
+                        <Sparkles size={14}/>{lang==="zh"?"保存为技能":"Save as skill"}
+                      </button>}
                     {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setIntent("work"); keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
@@ -1761,7 +1775,7 @@ function App() {
             ? { display: "none" } : undefined}>
           <div className="dock-extras">
             {current && !isTerminal(current.status) && <ApprovalPrompt task={current.id} io={io} zh={lang === "zh"}/>}
-              {state.local && !nativeDocument && activePanel === "workspace" && (
+              {state.local && !asking && !nativeDocument && activePanel === "workspace" && (
                 <div className="workspace-local">
                   {activeFolder && (
                     <>
@@ -1836,7 +1850,7 @@ function App() {
             </button>
             {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
           </div>
-          <Composer
+          <Composer asking={asking}
             c={c} workspace={workspace} workspaces={state.workspaces}
             onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}
             onSubmit={submit} uploading={uploads > 0} busy={busy} state={state}
@@ -2008,6 +2022,27 @@ function App() {
             (current.status === "done" || current.status === "applied" || current.status === "rejected"))}
         />
       )}
+      {modal==="recipes" && <ModalShell title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
+        <Recipes source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
+          schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
+          useDraft={(folder,text)=>{
+            if(busy || !leaveDocument())return;
+            keepProjectDraft(workspace);
+            setWorkspace(folder);setSelected(null);setActivePanel("workspace");setDrawer(false);
+            setIntent("work");setSkill("");setRepeatOf("");setWriteFolder("");io.select({});
+            setPrompt(text);setAIEngaged(true);setModal(null);setSidebarOpen(false);
+            requestAnimationFrame(()=>input.current?.focus());
+          }}/>
+      </ModalShell>}
+      {modal==="schedules" && <ModalShell title={lang==="zh"?"定时任务":"Schedules"} close={()=>setModal(null)}>
+        <ScheduledTasks recipe={scheduledRecipe} lang={lang} onClose={()=>setModal(null)} folders={state.workspaces} initialWorkspace={workspace}
+          openTask={async id=>{
+            const latest=await loadState();
+            const task=latest?.tasks.find(t=>t.id===id);
+            if(task && activateTask(task)) setModal(null);
+            if(!task) window.alert(lang==="zh"?"找不到这次运行的任务。":"Task unavailable.");
+          }}/>
+      </ModalShell>}
       {modal === "settings" && (
         <ModalShell title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
           <SettingsLayout general={settingsEntry === "general"}>
@@ -2203,7 +2238,7 @@ function App() {
 }
 
 function Composer({
-  c,
+  asking, c,
   workspace,
   workspaces,
   onWorkspace,
@@ -2226,6 +2261,7 @@ function Composer({
   onAddWorkspace,
   access, accessLoaded, onAccess, onStop,
 }: {
+  asking: boolean;
   c: typeof copy.en;
   workspace: string;
   workspaces: AppState["workspaces"];
@@ -2313,7 +2349,7 @@ function Composer({
           data-voice-draft=""
           rows={2}
           title={hint}
-          aria-label={hasWorkspace ? c.placeholder : c.startHere}
+          aria-label={asking ? (zh?"输入问题…":"Ask a question…") : hasWorkspace ? c.placeholder : c.startHere}
           readOnly={busy}
           value={prompt}
           onChange={(e) => {setVoiceHint(false); setPrompt(e.target.value);}}
@@ -2321,11 +2357,11 @@ function Composer({
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
               e.preventDefault();
-              if (!e.repeat && !onStop && !busy && !uploading && hasWorkspace && prompt.trim()) onSubmit();
+              if (!e.repeat && !onStop && !busy && !uploading && (asking || hasWorkspace) && prompt.trim()) onSubmit();
             }
             if (e.key === "Escape") setSuggestions(null);
           }}
-          placeholder={hasWorkspace ? c.placeholder : c.startHere}
+          placeholder={asking ? (zh?"输入问题…":"Ask a question…") : hasWorkspace ? c.placeholder : c.startHere}
         />
         {suggestions && list.length > 0 && (
           <div className="suggestions">
@@ -2357,7 +2393,7 @@ function Composer({
           "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review your draft before sending."}
       </div>}
       <div className="composer-toolbar">
-        <div className="composer-left">
+        <div className="composer-left" style={asking ? {visibility:"hidden",width:0,overflow:"hidden"}:undefined}>
           <div className="add-control" ref={menu}>
             <button type="button" className="attach-button" ref={plus}
               aria-expanded={adding} aria-label={zh ? "附件和项目" : "Attachments and projects"}
@@ -2399,7 +2435,7 @@ function Composer({
               try { await onStop(); } finally { setStopping(false); }
             }}><Square size={16} fill="currentColor" aria-hidden="true" /></button> :
             <button className="send-button" aria-label={c.run} title={hint}
-              disabled={!prompt.trim() || !hasWorkspace || busy || uploading} onClick={onSubmit}>
+              disabled={!prompt.trim() || (!asking && !hasWorkspace) || busy || uploading} onClick={onSubmit}>
               {busy || uploading ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
             </button>}
         </div>

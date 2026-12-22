@@ -17,3 +17,12 @@
 .voice-draft textarea {box-sizing:border-box;width:100%;padding:12px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;font:inherit}
 .voice-draft p {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .voice-draft button {width:auto;margin-right:8px}
+.recipe-panel {overflow:auto;padding:0 24px 24px;min-height:0}
+.recipe-panel,.recipe-panel form,.recipe-panel article {display:grid;gap:14px}
+.recipe-panel article {grid-template-columns:1fr auto auto;align-items:center;padding-block:12px;border-bottom:1px solid var(--line)}
+.recipe-panel article small{grid-column:1;overflow-wrap:anywhere}
+.recipe-panel small{color:var(--muted);line-height:1.6}
+.recipe-panel pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}
+.recipe-panel input:not([type=checkbox]),.recipe-panel textarea {display:block;width:100%;margin-top:6px;box-sizing:border-box;background:var(--bg);color:var(--text);padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.recipe-panel button {width:auto}
+.recipe-panel [role=alert]{color:#c4482f}
