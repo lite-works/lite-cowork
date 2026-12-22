@@ -15,7 +15,7 @@ type Approval = {
   value?: string;
 };
 type Status = {
-  components?: {id:string;name:string;status:string;version?:string;required?:string;reason?:string}[];
+  components?: {id:string;name:string;status:string;version?:string;required?:boolean;reason?:string}[];
   windowsDiscovered?: boolean;
   chromeDiscovered?: boolean;
   computer: boolean;
@@ -126,7 +126,7 @@ function InstallChecklist({rows,zh}:{rows:Status['components'];zh:boolean}) {
  const label=ready?t('已安装','Installed'):r.status==='missing'?t('未找到','Missing'):r.status==='incompatible'?t('版本不兼容','Incompatible'):t('待核实','Check manually');
  return <div className="native-tools-line" key={r.id}>
  <div className="native-tools-row"><strong>{name}</strong><span>{label} {r.version}</span></div>
- {!ready && <><p>{r.required} {r.reason}</p><a href={url} target="_blank" rel="noopener noreferrer">{t('官方下载与安装','Official installation guide')} ↗</a><details><summary>{t('复制网址','Copy URL')}</summary><code style={{userSelect:'all',overflowWrap:'anywhere'}}>{url}</code></details></>}
+ {!ready && <><p>{r.required?t('必需','Required'):t('按需安装','Optional')} · {r.reason || t('请核对安装位置和版本。','Check the installation path and version.')}</p><a href={url} target="_blank" rel="noopener noreferrer">{t('官方下载与安装','Official installation guide')} ↗</a><details><summary>{t('复制网址','Copy URL')}</summary><code style={{userSelect:'all',overflowWrap:'anywhere'}}>{url}</code></details></>}
  </div>;
  })}
  </section>;
