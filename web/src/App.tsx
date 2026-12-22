@@ -1303,6 +1303,19 @@ function App() {
               <Settings2 size={16} />{c.settings}
             </button>
   </>;
+  const isTaskHome = !current && !nativeDocument && activePanel === "workspace";
+  const modePicker = (
+    <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
+      <button disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
+        onClick={()=>{setIntent("ask"); setWriteFolder(""); io.select({}); setSkill(""); setSuggestions(null); input.current?.focus()}}>
+        {lang==="zh"?"问一问":"Ask"}
+      </button>
+      <button disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
+        {lang==="zh"?"帮我干活":"Work"}
+      </button>
+      {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
+    </div>
+  );
   return (
     <EditorLanguage.Provider value={lang}>
     <div className={`app-shell ${collapsed ? "rail-hidden" : ""}`} data-theme={theme}
@@ -1445,7 +1458,7 @@ function App() {
           onClick={() => setSidebarOpen(false)}
         />
       )}
-      <main className={`main-column ${!current && !nativeDocument && activePanel === "workspace" ? "task-home" : ""}`}>
+      <main className={`main-column ${isTaskHome ? "task-home" : ""}`}>
         <VoiceDraft zh={lang==="zh"} folder={activeFolder?.path || activeFolder?.name}
           blocked={!!modal || busy || !!nativeDocument || activePanel!=="workspace"}
           insert={text=>{setPrompt(old=>old ? old+" "+text : text);setAIEngaged(true);setSidebarOpen(false);requestAnimationFrame(()=>input.current?.focus())}}/>
@@ -1807,7 +1820,7 @@ function App() {
                         }}
                       >
                         {lang === "zh" ? "浏览文件 · " : "Files · "}
-                        {activeFolder.path || activeFolder.name}
+                        {activeFolder.name || activeFolder.path}
                       </button>
                       <WorkspaceHistory
                         key={workspace}
@@ -1831,16 +1844,15 @@ function App() {
                       {!asking && accessLoaded &&
                         !repeatOf &&
                         (accessMode === "ask" ? (
-                          <label>
+                          <label title={lang === "zh" ? "本次自动写回新增和修改的文件" : "Write new and edited files back for this task"}>
                             <input
                               type="checkbox"
+                              aria-label={lang === "zh" ? "本次自动写回新增和修改的文件" : "Write new and edited files back for this task"}
                               checked={writeFolder === workspace}
                               disabled={busy || !!running}
                               onChange={(e) => setWriteFolder(e.target.checked ? workspace : "")}
                             />
-                            {lang === "zh"
-                              ? "本次自动写回新增和修改的文件"
-                              : "Write new and edited files back for this task"}
+                            {lang === "zh" ? "本次写回" : "Write back"}
                           </label>
                         ) : (
                           <span>
@@ -1863,17 +1875,9 @@ function App() {
               <button type="button" disabled={busy} onClick={()=>{requireTab(false);void submit(true)}}>{lang==="zh"?"不使用浏览器继续":"Continue without browser"}</button>
             </div>}
             {!asking && !repeatOf && targetPicker}
+            {isTaskHome && modePicker}
           </div>
-          <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
-            <button disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
-              onClick={()=>{setIntent("ask"); setWriteFolder(""); io.select({}); setSkill(""); setSuggestions(null); input.current?.focus()}}>
-              {lang==="zh"?"问一问":"Ask"}
-            </button>
-            <button disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
-              {lang==="zh"?"帮我干活":"Work"}
-            </button>
-            {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
-          </div>
+          {!isTaskHome && modePicker}
           <Composer asking={asking}
             c={c} workspace={workspace} workspaces={state.workspaces}
             onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}

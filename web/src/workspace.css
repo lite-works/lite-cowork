@@ -51,15 +51,6 @@
   }
 }
 
-/* Center the prompt with a short home list. Long lists, projects, documents
-   and conversations retain an independent scroll area and a bottom dock. */
-@media (min-height: 601px) {
-  .app-shell:not(:has(.artifact-drawer)) > .task-home:not(:has(.file-first-recent > button:nth-of-type(4), .project-context)) {
-    & > .workspace-content { flex: 0 1 auto; margin-top: auto; }
-    & > .composer-dock { margin-bottom: auto; }
-    & .home-content { padding-block: 18px 12px; }
-  }
-}
 .home-content .workspace-symbol {
   display: block;
   width: 52px;
@@ -558,12 +549,6 @@
   }
 }
 
-/* Keep the invitation and its mark on a single baseline when space allows. */
-.home-content h1 { display: flex; align-items: center; justify-content: center; gap: 11px; }
-.home-content h1 .workspace-symbol { width: 44px; height: 44px; margin: 0; flex: none; }
-@media (min-height: 601px) {
-  .app-shell:not(:has(.artifact-drawer)) > .task-home:not(:has(.file-first-recent > button:nth-of-type(4), .project-context)) > .composer-dock { max-width: 712px; }
-}
 @media (max-width: 710px) {
   .home-content h1 .workspace-symbol { display: none; }
 }
@@ -578,6 +563,23 @@
   & .modal-head { flex: none; height: 62px; padding-inline: 24px 16px; }
   & .modal-head h2 { font-size: 19px; letter-spacing: -.02em; }
 }
+
+.main-column.task-home > .workspace-content {display:flex; flex:1 1 0; min-height:0; flex-direction:column; overflow:auto}
+.task-home .workspace-content .home-content {margin:auto; width:100%; max-width:960px; padding-block:clamp(10px,3vh,36px)}
+.task-home .home-content h1 {display:flex;align-items:center;justify-content:center;flex-direction:column;gap:16px;font-size:clamp(21px,2vw,28px);font-weight:500;margin:0 0 18px}
+.task-home .home-content h1 .workspace-symbol {display:block;width:48px;height:48px;border-radius:0}
+.task-home .home-content .file-first-actions > button {border-color:transparent;border-radius:10px;background:transparent}
+.task-home .home-content .file-first-actions > button:hover {background:var(--hover)}
+.main-column > .composer-dock {max-width:none;width:min(100%, calc(680px + 23%))}
+.task-home .dock-extras {display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;background:color-mix(in srgb,var(--text) 5%,var(--paper));border-radius:15px 15px 0 0;margin:0 12px -12px;padding:6px 10px 18px;max-height:min(32vh,240px)}
+.task-home .dock-extras > * {min-width:0;max-width:100%}
+.task-home .dock-extras > .task-intent {margin:0 0 0 auto}
+.task-home .dock-extras :is(.workspace-local,.native-tools-targets) {margin:0;font-size:12px;gap:6px}
+.task-home .workspace-local > button {font-size:12px;background:transparent;border-color:transparent;padding:4px 6px}
+.task-home .workspace-local > button:first-child {max-width:min(28cqw,220px)}
+.task-home .dock-card {position:relative;border-radius:22px;background:var(--paper)}
+.main-column .composer-dock .send-button {border-radius:50%;display:grid;place-items:center;padding:0}
+@media(max-height:560px){.task-home .home-content h1 {gap:6px;margin-bottom:6px}.task-home .home-content h1 .workspace-symbol{width:30px;height:30px}.task-home .home-content .file-first-actions{margin-block:4px}}
 .settings-layout {
   display: flex;
   min-height: 0;
