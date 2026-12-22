@@ -442,7 +442,7 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	}
 	if t.RequireSandbox && len(attachments) > 0 {
 		if os.Getenv("LILE_TASK_RUNTIME") == "builtin" {
-			return Task{}, errors.New("This task needs the isolated Docker sandbox to read its attachments. Remove LILE_TASK_RUNTIME=builtin or start Docker Desktop with Linux containers, then retry.")
+			return Task{}, errors.New("Lite Cowork needs an isolated Docker sandbox to read these attachments. Turn off the built-in runtime override and start Docker Desktop with Linux containers, then retry.")
 		}
 	}
 	attachments = append([]sandbox.Attachment(nil), attachments...)

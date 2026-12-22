@@ -9,9 +9,9 @@ access are outside this local-only flow.
 - Windows host running the Lite Cowork server.
 - Go 1.26 or newer for building and running package checks.
 - The host listens only on loopback at the port passed to `pairing.New`.
-- A per-user state directory, such as `%LOCALAPPDATA%\Lile\pairing`, whose
-  Windows ACL permits only the signed-in user and local administrators. The
-  directory stores the CLI bearer and browser-session hashes.
+- A private state directory for each user. Set its Windows ACL to allow only
+  the signed-in user and local administrators. This directory stores the CLI
+  bearer and browser-session hashes.
 
 Construct the manager and wrap the existing handler:
 

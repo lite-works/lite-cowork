@@ -343,7 +343,7 @@ func command() (resultErr error) {
 		return printJSON(doctorReport(dir, *port))
 	case "serve", "run", "stop", "status", "apply", "cancel", "preview", "check", "list", "apps":
 	default:
-		return errors.New("usage: lile serve --open | doctor | check | apps | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop")
+		return fmt.Errorf("Lite Cowork usage: %s serve --open | doctor | check | apps | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop", filepath.Base(os.Args[0]))
 	}
 	if *port < 1 || *port > 65535 {
 		return errors.New("invalid port")

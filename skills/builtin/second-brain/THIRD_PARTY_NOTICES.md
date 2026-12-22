@@ -6,6 +6,6 @@ This skill includes `scripts/okf.py`, copied from the Second Brain project at
 stdlib-only OKF v0.1 Markdown serializer and parser. Copyright © 2026
 second-brain contributors. The MIT license is included in `LICENSE`.
 
-The small workspace CLI in `scripts/brain.py` is specific to lile. It uses
+The small workspace CLI in `scripts/brain.py` is specific to Lite Cowork. It uses
 that serializer to store one Concept per Markdown file in the current
 workspace's `Second Brain/` folder.
