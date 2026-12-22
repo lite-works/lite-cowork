@@ -45,6 +45,8 @@ To repeat a successful task, save a skill, remove private examples and replace c
 
 The Windows MCP and Chrome DevTools integrations depend on local runtimes. Check their status in Settings. Discovery alone does not grant access to any window or tab. If a target is unavailable, leave it unselected or resolve the connection before starting. Restoring a file version cannot undo actions in another application.
 
+[机器自检与按需安装](docs/native-tools.zh-CN.md)
+
 ## Optional Lite Cowork Apps
 
 If the separate **Lite Cowork Apps** suite is installed, the menu can launch it. The suite owns business workflows such as Sales and Ordering, its own launcher, and its own local service on port `17842`. Those workflows and their data are maintained separately from this editor.

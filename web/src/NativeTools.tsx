@@ -15,6 +15,7 @@ type Approval = {
   value?: string;
 };
 type Status = {
+  components?: {id:string;name:string;status:string;version?:string;required?:string;reason?:string}[];
   windowsDiscovered?: boolean;
   chromeDiscovered?: boolean;
   computer: boolean;
@@ -106,6 +107,31 @@ function ChromeGuide({io,zh,expanded}:Props & {expanded?:boolean}) {
   </details>
 }
 
+function InstallChecklist({rows,zh}:{rows:Status['components'];zh:boolean}) {
+ const t=(cn:string,en:string)=>zh?cn:en;
+ const sources:Record<string,[string,string]>={
+ chrome:['Google Chrome','https://www.google.com/chrome/'],
+ node:['Node.js LTS','https://nodejs.org/en/download/'],
+ 'chrome-mcp':['Chrome DevTools MCP','https://www.npmjs.com/package/chrome-devtools-mcp'],
+ 'windows-mcp':['Windows MCP','https://pypi.org/project/windows-mcp/'],
+ docker:['Docker Desktop','https://docs.docker.com/desktop/setup/install/windows-install/']};
+ const n=rows?.filter(r=>r.status!=='ready').length;
+ return <section className="native-tools-card" aria-label={t('机器自检','System check')}>
+ <strong>{t('机器自检','System check')} · {n===undefined?t('等待读取','Waiting'):n?t(`${n} 项待处理`,`${n} to review`):t('已找到所需组件','Components found')}</strong>
+ <p>{t('按需安装，小一不会自动下载。安装后点「检查连接」，Chrome 可能会请求授权。','Install only what you need. Nothing downloads automatically. Check connections after installing. Chrome may ask for access.')}</p>
+ {rows?.map(r=>{
+ if(!Object.prototype.hasOwnProperty.call(sources,r.id))return null;
+ const [name,url]=sources[r.id];
+ const ready=r.status==='ready';
+ const label=ready?t('已安装','Installed'):r.status==='missing'?t('未找到','Missing'):r.status==='incompatible'?t('版本不兼容','Incompatible'):t('待核实','Check manually');
+ return <div className="native-tools-line" key={r.id}>
+ <div className="native-tools-row"><strong>{name}</strong><span>{label} {r.version}</span></div>
+ {!ready && <><p>{r.required} {r.reason}</p><a href={url} target="_blank" rel="noopener noreferrer">{t('官方下载与安装','Official installation guide')} ↗</a><details><summary>{t('复制网址','Copy URL')}</summary><code style={{userSelect:'all',overflowWrap:'anywhere'}}>{url}</code></details></>}
+ </div>;
+ })}
+ </section>;
+}
+
 export function Capabilities({ io, zh }: Props) {
   const { status: s, busy, update, error } = io;
   return (
@@ -156,6 +182,7 @@ export function Capabilities({ io, zh }: Props) {
         );
       })}
       {(error || s?.issue) && <p role="alert">{error || s?.issue}</p>}
+      <InstallChecklist rows={s?.components} zh={zh}/>
       <ChromeGuide io={io} zh={zh}/>
       <p>
         {zh
