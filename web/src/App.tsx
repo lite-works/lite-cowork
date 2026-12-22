@@ -1247,7 +1247,7 @@ function App() {
                 aria-describedby={authError ? "access-hint access-error" : "access-hint"}
                 value={token}
                 onChange={(e) => { setToken(e.target.value); setAuthError(""); }}
-                placeholder="lile_…"
+                placeholder={lang === "zh" ? "输入本地访问令牌" : "Enter local access token"}
               />
             </label>
             {authError && <div id="access-error" role="alert">{localizeError(authError)}</div>}
