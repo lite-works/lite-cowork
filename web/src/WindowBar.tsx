@@ -3,7 +3,7 @@ import { Copy, Minus, Square, X } from "lucide-react";
 import "./windowBar.css";
 
 type Host = EventTarget & {postMessage: (message: string) => void};
-const host = (window as Window & {chrome?: {webview?: Host}}).chrome?.webview;
+export const host = (window as Window & {chrome?: {webview?: Host}}).chrome?.webview;
 
 export function WindowBar({zh, children}: {zh: boolean; children: ReactNode}) {
   const [frame,setFrame] = useState("");

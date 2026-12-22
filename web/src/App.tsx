@@ -1,3 +1,4 @@
+import { VoiceDraft, useVoiceShortcut } from "./VoiceDraft";
 import { Deliveries } from "./Deliveries";
 import { WindowBar } from "./WindowBar";
 import { WorkspaceHistory } from "./WorkspaceHistory";
@@ -354,6 +355,7 @@ const errorMessages = new Map<string, string>([
 ]);
 
 function App() {
+  const voice = useVoiceShortcut();
   const [state, setState] = useState<AppState | null>(null);
   const [nativeDocument, setNativeDocument] = useState<NativeDocument | null>(null);
   const [previewTask, setPreviewTask] = useState<string>();
@@ -1416,6 +1418,9 @@ function App() {
         />
       )}
       <main className={`main-column ${!current && !nativeDocument && activePanel === "workspace" ? "task-home" : ""}`}>
+        <VoiceDraft zh={lang==="zh"} folder={activeFolder?.path || activeFolder?.name}
+          blocked={!!modal || busy || !!nativeDocument || activePanel!=="workspace"}
+          insert={text=>{setPrompt(old=>old ? old+" "+text : text);setAIEngaged(true);setSidebarOpen(false);requestAnimationFrame(()=>input.current?.focus())}}/>
         <WindowBar zh={lang === "zh"}>
           <button
             className="icon-button mobile-only"
@@ -2095,6 +2100,12 @@ function App() {
               {c[`${accessMode}Description`]}
             </p>
           </div>
+          {voice.available && <div className="settings-group">
+            <label><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
+              {lang==="zh"?"全局语音草稿 · Ctrl + Alt + 空格":"Global voice draft · Ctrl + Alt + Space"}</label>
+            <small>{lang==="zh"?"仅按快捷键时启动 Windows 在线听写。":"Starts Windows online dictation only when invoked."}</small>
+            {voice.failed && <p role="alert">{lang==="zh"?"快捷键注册失败，请检查是否被占用。":"Shortcut registration failed. Check for conflicts."}</p>}
+          </div>}
           <Capabilities io={io} zh={lang === "zh"}/>
           </>}
           <div className="settings-group provider-settings-group" data-section="service" tabIndex={-1}>

@@ -14,4 +14,6 @@
 .task-intent small {margin-left:6px;font-size:12px}
 .change-strip .all-results {max-height:180px;overflow:auto}
 .change-strip .all-results button {overflow:hidden;text-overflow:ellipsis}
-
+.voice-draft textarea {box-sizing:border-box;width:100%;padding:12px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;font:inherit}
+.voice-draft p {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.voice-draft button {width:auto;margin-right:8px}
