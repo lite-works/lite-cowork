@@ -680,7 +680,9 @@ function App() {
   const running = state?.tasks.some(task => task.status === "queued" || task.status === "running");
   const io = useNativeTools(!!state?.local && (aiEngaged || !!current || modal === "settings"), !!state?.local && !!running);
   useEffect(() => { io.select({}); }, [selected, workspace, engine, aiEngaged]);
-  const targetPicker = <Targets io={io} zh={lang === "zh"} disabled={busy}/>;
+  const [needTab,requireTab]=useState(false);
+  useEffect(()=>requireTab(false),[prompt,workspace,selected,intent,io.selection.browser]);
+  const targetPicker = <Targets expanded={needTab} io={io} zh={lang === "zh"} disabled={busy}/>;
   useEffect(() => {
     if (!state) return;
     const refresh = () => {
@@ -780,7 +782,7 @@ function App() {
   const [writeFolder,setWriteFolder] = useState("");
   const activeFolder=state?.workspaces.find(w=>w.id===workspace);
   useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
-  const submit = async () => {
+  const submit = async (withoutTab=false) => {
     if (!prompt.trim() || (!workspace && !asking) || busy || uploads > 0 || submitting.current) return;
     if (previewDirty) {
       setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
@@ -791,6 +793,12 @@ function App() {
       requestRecipe((invoke[1]||invoke[2]).trim());
       setRecipeSource(undefined);
       setModal("recipes");
+      return;
+    }
+    const webTask=/(?:打开|登录|登陆|访问|浏览|前往|进入|帮我去).{0,18}(?:网站|网页|后台|平台|网店|邮箱|淘宝|京东|Chrome|https?:\/\/)|(?:open|visit|sign in to|log in to)\s+(?:https?:\/\/|chrome\b)|(?:从|去).{0,16}后台.{0,10}(?:下载|导出|查询)/i.test(prompt);
+    if(webTask && !withoutTab && !asking && state?.local && !repeatOf && !io.selection.browser){
+      requireTab(true);
+      setAIEngaged(true);
       return;
     }
     submitting.current = true;
@@ -1850,6 +1858,10 @@ function App() {
                 </div>
               )}
 
+            {needTab && !asking && !repeatOf && <div className="native-tools native-tools-row" role="status">
+              <strong>{lang==="zh"?"草稿已保留。请先登录网站，选择 Chrome 标签页后再发送。":"Draft saved. Sign in and select a Chrome tab before sending."}</strong>
+              <button type="button" disabled={busy} onClick={()=>{requireTab(false);void submit(true)}}>{lang==="zh"?"不使用浏览器继续":"Continue without browser"}</button>
+            </div>}
             {!asking && !repeatOf && targetPicker}
           </div>
           <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
@@ -1865,7 +1877,7 @@ function App() {
           <Composer asking={asking}
             c={c} workspace={workspace} workspaces={state.workspaces}
             onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}
-            onSubmit={submit} uploading={uploads > 0} busy={busy} state={state}
+            onSubmit={()=>submit()} uploading={uploads > 0} busy={busy} state={state}
             suggestions={suggestions} insertSuggestion={insertSuggestion} files={files}
             input={input} fileInput={fileInput} addFile={addFile} skill={skill}
             setSuggestions={setSuggestions} onAddWorkspace={() => void addWorkspace()}

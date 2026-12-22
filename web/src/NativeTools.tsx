@@ -81,11 +81,11 @@ export function useNativeTools(active: boolean, running: boolean) {
 }
 type Props = { io: ReturnType<typeof useNativeTools>; zh: boolean };
 
-function ChromeGuide({io,zh}:Props) {
+function ChromeGuide({io,zh,expanded}:Props & {expanded?:boolean}) {
   const url="chrome://inspect/#remote-debugging";
   const [copied,feedback]=useState("");
   const t=(cn:string,en:string)=>zh?cn:en;
-  return <details className="chrome-guide">
+  return <details className="chrome-guide" open={expanded || undefined}>
     <summary>{t("连接自己的 Chrome","Connect your Chrome")}</summary>
     <ol>
       <li>{t("在 Chrome 144 或更新版本的地址栏打开下面的地址，开启远程调试。","Open this address in Chrome 144 or later and enable remote debugging.")}
@@ -248,21 +248,21 @@ function TargetPicker({
   );
 }
 
-export function Targets({ io, zh, disabled }: Props & { disabled: boolean }) {
+export function Targets({ io, zh, disabled, expanded }: Props & { disabled: boolean; expanded?:boolean }) {
   const s = io.status;
-  if (io.error || (!s?.computer && !s?.browser)) return s || io.error ? <div className="native-tools native-tools-targets"><ChromeGuide io={io} zh={zh}/></div> : null;
+  if (!s && !io.error && !expanded)return null;
   return (
     <div className="native-tools native-tools-targets">
       <div className="native-tools-row">
-        <strong>{zh ? "操作范围" : "Access"}</strong>
-        {s.computer && (
+        {(s?.computer || s?.browser) && <strong>{zh ? "操作范围" : "Access"}</strong>}
+        {s?.computer && (
           <TargetPicker io={io} zh={zh} surface="desktop" disabled={disabled} />
         )}
-        {s.browser && (
+        {s?.browser && (
           <TargetPicker io={io} zh={zh} surface="browser" disabled={disabled} />
         )}
       </div>
-      {!io.selection.browser && <ChromeGuide io={io} zh={zh}/>}
+      {!io.selection.browser && <ChromeGuide key={String(expanded)} expanded={expanded} io={io} zh={zh}/>}
       {(io.selection.desktop || io.selection.browser) && (
         <p>
           {zh
