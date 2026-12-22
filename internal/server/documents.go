@@ -328,6 +328,16 @@ func suggestedDocumentName(name string) string {
 	return name
 }
 
+// documentSavePath keeps native PDF Save As outputs recognizable to shell
+// handlers even when the picker returns an extensionless name. A mixed-case
+// .PDF is already a valid extension and is preserved.
+func documentSavePath(selected, suggested string) string {
+	if strings.EqualFold(filepath.Ext(suggested), ".pdf") && !strings.EqualFold(filepath.Ext(selected), ".pdf") {
+		return selected + ".pdf"
+	}
+	return selected
+}
+
 func (a *App) documentsHTTP(w http.ResponseWriter, r *http.Request) error {
 	if !pairing.IsLocal(r) {
 		return errors.New("single-file access is available on the Windows host only")
@@ -369,6 +379,7 @@ func (a *App) documentsHTTP(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		selected = documentSavePath(selected, req.Name)
 		parent, err := filepath.EvalSymlinks(filepath.Dir(selected))
 		if err != nil {
 			return err

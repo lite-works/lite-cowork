@@ -104,6 +104,63 @@ func decodeDocumentResponse(t *testing.T, w *httptest.ResponseRecorder) map[stri
 	return response
 }
 
+func TestDocumentSavePathAddsPDFExtensionOnlyWhenMissing(t *testing.T) {
+	tests := []struct{ selected, suggested, want string }{
+		{"signed copy", "source.pdf", "signed copy.pdf"},
+		{"signed.v2", "source.PDF", "signed.v2.pdf"},
+		{"signed.PDF", "source.pdf", "signed.PDF"},
+		{"signed.pdf", "source.pdf", "signed.pdf"},
+		{"signed copy", "source.docx", "signed copy"},
+		{"signed.txt", "source.txt", "signed.txt"},
+	}
+	for _, tt := range tests {
+		if got := documentSavePath(tt.selected, tt.suggested); got != tt.want {
+			t.Errorf("documentSavePath(%q, %q) = %q, want %q", tt.selected, tt.suggested, got, tt.want)
+		}
+	}
+}
+
+func TestDocumentSaveAsAddsPDFExtensionAndKeepsNoOverwrite(t *testing.T) {
+	a, _, _ := testApp(t)
+	dir := t.TempDir()
+	selected := filepath.Join(dir, "signed.v2")
+	a.documentDialog()
+	a.documents.dialog = &fakeDocumentDialog{savePath: selected}
+	data := []byte("%PDF-1.7\nsynthetic signed PDF bytes")
+	req := func() *httptest.ResponseRecorder {
+		return documentRequest(t, a, http.MethodPost, "/api/documents/save-as", map[string]string{
+			"name": "source.PDF", "content": base64.StdEncoding.EncodeToString(data),
+		})
+	}
+	first := req()
+	if first.Code != http.StatusOK {
+		t.Fatalf("save response = %d %s", first.Code, first.Body)
+	}
+	response := decodeDocumentResponse(t, first)
+	wantPath := selected + ".pdf"
+	if response["path"] != wantPath {
+		t.Fatalf("saved path = %v, want %s", response["path"], wantPath)
+	}
+	if _, err := os.Stat(selected); !os.IsNotExist(err) {
+		t.Fatalf("extensionless path unexpectedly exists: %v", err)
+	}
+	got, err := os.ReadFile(wantPath)
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("saved bytes = %q, err %v", got, err)
+	}
+	if err := os.WriteFile(wantPath, []byte("collision original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	second := req()
+	if second.Code < 400 || !strings.Contains(second.Body.String(), "already exists") {
+		t.Fatalf("collision response = %d %s", second.Code, second.Body)
+	}
+	got, err = os.ReadFile(wantPath)
+	if err != nil || string(got) != "collision original" {
+		t.Fatalf("collision target changed: %q, err %v", got, err)
+	}
+}
+
 func TestDocumentDialogCommandUsesVisibleOwnedPickerAndBoundedChild(t *testing.T) {
 	cmd := newDocumentDialogCommand(context.Background(), "$d=New-Object System.Windows.Forms.OpenFileDialog; $d.ShowDialog($owner)")
 	if cmd.SysProcAttr == nil || cmd.SysProcAttr.HideWindow || cmd.SysProcAttr.CreationFlags != windows.CREATE_NO_WINDOW {
@@ -321,7 +378,7 @@ func TestDocumentResponsesExposeCanonicalPath(t *testing.T) {
 		t.Fatalf("save over an existing destination succeeded: %d %s", again.Code, again.Body.String())
 	}
 	if _, ok := decodeDocumentResponse(t, again)["path"]; ok {
-	t.Fatalf("failed save reported a path: %s", again.Body.String())
+		t.Fatalf("failed save reported a path: %s", again.Body.String())
 	}
 	body, err = os.ReadFile(savedPath)
 	if err != nil || string(body) != "saved body" {
