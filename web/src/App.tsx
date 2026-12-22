@@ -1,3 +1,4 @@
+import { Deliveries } from "./Deliveries";
 import { WindowBar } from "./WindowBar";
 import { WorkspaceHistory } from "./WorkspaceHistory";
 import { WorkSamples } from "./WorkPreview";
@@ -765,6 +766,8 @@ function App() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowedEngineKey]);
+  const [intent,setIntent] = useState<"ask"|"work">("work");
+  const asking = intent === "ask";
   const [writeFolder,setWriteFolder] = useState("");
   const activeFolder=state?.workspaces.find(w=>w.id===workspace);
   useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
@@ -787,14 +790,15 @@ function App() {
         }
       }
       const task = await api.createTask({
-        workspaceWriteback: state?.local && accessLoaded && accessMode==="ask" && writeFolder===workspace && !repeatOf || undefined,
-        nativeTools: io.selection.desktop || io.selection.browser ? io.selection : undefined,
+        intent,
+        workspaceWriteback: !asking && state?.local && accessLoaded && accessMode==="ask" && writeFolder===workspace && !repeatOf || undefined,
+        nativeTools: !asking && !repeatOf && (io.selection.desktop || io.selection.browser) ? io.selection : undefined,
         workspace,
         engine,
         prompt: prompt.trim(),
-        skill: skill || undefined,
+        skill: asking ? undefined : skill || undefined,
         parent: current?.workspace === workspace && current.engine === engine && current.status !== "rejected" ? current.id : undefined,
-        repeatOf: repeatOf || undefined,
+        repeatOf: asking ? undefined : repeatOf || undefined,
       });
       setState(previous => previous && ({
         ...previous, tasks: [task, ...previous.tasks.filter(item => item.id !== task.id)],
@@ -838,6 +842,10 @@ function App() {
   };
   const addFile = async (picked?: File) => {
     if (!picked) return;
+    if (asking) {
+      setError(lang === "zh" ? "添加文件前，请切换到「帮我干活」。" : "Switch to Work before attaching a file.");
+      return;
+    }
     const previousFailure = lastUploadError.current;
     setError(message => message === previousFailure ? "" : message);
     if (!workspace) {
@@ -864,6 +872,7 @@ function App() {
   const handleType = (value: string) => {
     setPrompt(value);
     const tail = value.slice(value.lastIndexOf("\n") + 1);
+    if (asking) { setSuggestions(null); return; }
     if (tail.startsWith("/") && state?.skills.length) setSuggestions("skills");
     else if (tail.match(/(^|\s)@[^\s]*$/) && files.length)
       setSuggestions("files");
@@ -1099,6 +1108,7 @@ function App() {
   const activateTask = (task: Task) => {
     if (busy || !leaveDocument()) return false;
     restoreDraft(task.id);
+    setIntent(task.intent==="ask" || task.chatOnly ? "ask" : "work");
     setActivePanel("workspace");
     setSelected(task.id);
     if (workspace !== task.workspace) setProjectOnly(false);
@@ -1287,6 +1297,7 @@ function App() {
             <X size={17} />
           </button>
         </div>
+        <Deliveries zh={lang==="zh"} tasks={tasks} folders={state.workspaces} open={activateTask}/>
         <button className="new-task-button" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
           <MessageSquarePlus size={16} />
           <span>{c.new}</span>
@@ -1503,6 +1514,7 @@ function App() {
                     setSavedDrafts(old => old.filter(item => item !== draft));
                     keepProjectDraft(workspace);
                     setPrompt(draft.prompt);
+                    setIntent("work");
                     setSkill(draft.skill);
                     setRepeatOf(draft.repeatOf);
                     input.current?.focus();
@@ -1570,7 +1582,7 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setIntent("work"); keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
@@ -1681,14 +1693,16 @@ function App() {
                         <FileText size={14} />
                         {current.changes.length} {c.changes}
                       </span>
-                      <div>
-                        {current.changes.slice(0, 3).map((change) => (
+                      <div className="all-results">
+                        {current.changes.map((change) => (
                           <button
                             key={change.path}
-                            onClick={() => showFile(change.path, true)}
+                            title={change.path}
+                            disabled={change.kind==="deleted" || current.status==="rejected"}
+                            onClick={() => showFile(change.path, current.status!=="applied")}
                           >
                             <i className={`change-dot ${change.kind}`} />
-                            {change.path}
+                            {change.kind==="deleted" ? (lang==="zh"?"删除 · ":"Delete · "):""}{change.path}
                           </button>
                         ))}
                       </div>
@@ -1775,7 +1789,7 @@ function App() {
                             .catch((e) => setError(String(e)));
                         }}
                       />
-                      {accessLoaded &&
+                      {!asking && accessLoaded &&
                         !repeatOf &&
                         (accessMode === "ask" ? (
                           <label>
@@ -1805,7 +1819,17 @@ function App() {
                 </div>
               )}
 
-            {targetPicker}
+            {!asking && !repeatOf && targetPicker}
+          </div>
+          <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
+            <button disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
+              onClick={()=>{setIntent("ask"); setWriteFolder(""); io.select({}); setSkill(""); setSuggestions(null); input.current?.focus()}}>
+              {lang==="zh"?"问一问":"Ask"}
+            </button>
+            <button disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
+              {lang==="zh"?"帮我干活":"Work"}
+            </button>
+            {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
           </div>
           <Composer
             c={c} workspace={workspace} workspaces={state.workspaces}

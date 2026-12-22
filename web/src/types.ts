@@ -11,6 +11,8 @@ export type BillingRecord = {
   completionTokens?: number;
 };
 export type Task = {
+  intent?: "ask" | "work";
+  chatOnly?: boolean;
   id: string;
   workspace: string;
   prompt: string;

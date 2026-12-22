@@ -1,0 +1,17 @@
+.delivery-list {width:min(620px,92vw);padding:20px; background:var(--paper);color:var(--text);border:1px solid var(--line);border-radius:16px}
+.delivery-list::backdrop{background:#14192255}
+.delivery-list header,.task-intent {display:flex;align-items:center;gap:8px}
+.delivery-list header {justify-content:space-between}
+.delivery-list input {margin:12px 0;padding:10px 12px;width:100%;border-radius:8px;background:var(--bg);color:inherit;border:1px solid var(--line)}
+.delivery-list section {max-height:55vh;overflow:auto}
+.delivery-list .delivery-item {display:grid;width:100%;padding:14px 10px;gap:6px;text-align:left;color:inherit;background:transparent;border:none;border-bottom:1px solid var(--line)}
+.delivery-item small,.delivery-item span,.task-intent small {color:var(--muted)}
+.delivery-item strong,.delivery-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.delivery-item:hover {background:var(--hover)}
+.task-intent {margin:0 0 6px;gap:4px;flex-wrap:wrap;font-size:12px}
+.task-intent button {border:none;border-radius:8px;background:transparent;padding:6px 10px;color:var(--muted);font:inherit}
+.task-intent button[aria-pressed=true] {background:var(--hover);color:var(--text);font-weight:600}
+.task-intent small {margin-left:6px;font-size:12px}
+.change-strip .all-results {max-height:180px;overflow:auto}
+.change-strip .all-results button {overflow:hidden;text-overflow:ellipsis}
+
