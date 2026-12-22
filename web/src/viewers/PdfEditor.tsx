@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { ChevronLeft, ChevronRight, MousePointer2, RotateCcw, Search, ZoomIn, ZoomOut } from 'lucide-react';
-import { PDFDocument } from 'pdf-lib';
+import { Field, Signature, SignaturePad, placeInk, exportPdf, type Ink, type Widget, type Stamp, type Changes } from './PdfFill';
+import { PenLine } from 'lucide-react';
+import { PDFDocument, degrees } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { useEditorText } from './language';
@@ -9,6 +11,8 @@ import './pdf-editor.css';
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 type PdfEditorProps = {
+  registerFlush: (flush:()=>Promise<Uint8Array>)=>void;
+  onPendingChange: (pending:boolean)=>void;
   bytes: Uint8Array;
   onChange: (updatedBytes: Uint8Array) => void;
 };
@@ -85,7 +89,7 @@ function dataUrlBytes(dataUrl: string) {
   return bytes;
 }
 
-export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
+export function PdfEditor({ bytes, onChange, registerFlush, onPendingChange }: PdfEditorProps) {
   const t = useEditorText();
   const [workingBytes, setWorkingBytes] = useState(() => bytes.slice());
   const workingBytesRef = useRef(workingBytes);
@@ -109,6 +113,18 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<pdfjs.PageViewport>();
+  const [pad, setPad] = useState(false);
+  const [ink, setInk] = useState<Ink>();
+  const [stamps, setStamps] = useState<Stamp[]>([]);
+  const [changes, setChanges] = useState<Changes>(new Map());
+  const [surface, setSurface] = useState<{viewport:pdfjs.PageViewport; fields:Widget[]}>();
+  useEffect(() => {
+    onPendingChange(!!(changes.size || stamps.length));
+    registerFlush(async () => {
+      if (busy || !documentProxy || ink || pad) throw new Error(t('Finish placing your edits first.', '请先完成放置。'));
+      return exportPdf(documentProxy, workingBytes, changes, stamps);
+    });
+  }, [changes, stamps, documentProxy, workingBytes, busy, ink, pad, registerFlush, onPendingChange, t]);
   const busyRef = useRef(false);
 
   useEffect(() => {
@@ -116,6 +132,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     const next = bytes.slice();
     workingBytesRef.current = next;
     setWorkingBytes(next);
+    setChanges(new Map()); setStamps([]); setInk(undefined);
     setPage(1);
     setZoom(1);
     setSearchText('');
@@ -165,6 +182,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
 
   useEffect(() => {
     const proxy = documentProxy;
+    setSurface(undefined);
     const canvas = canvasRef.current;
     if (!proxy || !canvas || !fitWidth || totalPages === 0) return;
     let active = true;
@@ -190,6 +208,8 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
           transform: pixelRatio === 1 ? undefined : [pixelRatio, 0, 0, pixelRatio, 0, 0],
         });
         await renderTask.promise;
+        const fields = (await currentPage.getAnnotations()).filter(f => f.subtype === 'Widget');
+        if (active) setSurface({viewport, fields});
       } catch (cause) {
         if (active && !(cause instanceof Error && cause.name === 'RenderingCancelledException')) {
           setError(cause instanceof Error ? cause.message : '无法显示这一页');
@@ -261,6 +281,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     }
     setError('');
     setStatus('点击页面放置文字');
+    setInk(undefined);
     setPlacementMode(true);
   };
 
@@ -268,6 +289,14 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
     const value = text.trim();
     const viewport = viewportRef.current;
     const canvas = canvasRef.current;
+    if (!surface || !canvas) return;
+    if (ink) {
+      const rect = canvas.getBoundingClientRect();
+      const stamp = placeInk(ink, page, surface.viewport, (event.clientX-rect.left)/rect.width, (event.clientY-rect.top)/rect.height);
+      setStamps(items => [...items, stamp]);
+      setInk(undefined);
+      return;
+    }
     if (!placementMode || !value || !viewport || !canvas || busyRef.current) return;
 
     const bounds = canvas.getBoundingClientRect();
@@ -289,12 +318,13 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       const targetPage = edited.getPage(Math.min(Math.max(page, 1), edited.getPageCount()) - 1);
       const embeddedImage = await edited.embedPng(dataUrlBytes(image.png));
       targetPage.drawImage(embeddedImage, {
+        rotate: degrees(viewport.rotation),
         x: drawX,
         y: drawY,
         width: drawWidth,
         height: drawHeight,
       });
-      const updated = await edited.save();
+      const updated = await edited.save({updateFieldAppearances:false});
       const updatedBytes = new Uint8Array(updated);
       workingBytesRef.current = updatedBytes;
       setWorkingBytes(updatedBytes);
@@ -313,7 +343,7 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [onChange, page, placementMode, text, workingBytes]);
+  }, [ink, surface, onChange, page, placementMode, text, workingBytes]);
 
   const resetPlacement = () => {
     setPlacementMode(false);
@@ -362,16 +392,25 @@ export function PdfEditor({ bytes, onChange }: PdfEditorProps) {
       <button type="button" className={`pdf-editor-add${placementMode ? ' is-armed' : ''}`} data-testid="pdf-editor-add" onClick={placementMode ? resetPlacement : armPlacement} disabled={busy || !totalPages}>
         {placementMode ? <><RotateCcw size={14}/>{t('Cancel', '取消')}</> : <><MousePointer2 size={14}/>{t('Place text', '放置文字')}</>}
       </button>
+      <button className="pdf-editor-add" data-testid="pdf-sign" disabled={!surface || busy}
+        onClick={()=>{setPlacementMode(false); setStatus(''); if(ink) setInk(undefined); else setPad(true)}}>
+        <PenLine size={15}/>{ink ? t('Cancel','取消') : t('Sign','签名')}
+      </button>
+      {pad && <SignaturePad close={()=>setPad(false)} useInk={value=>{setInk(value);setPad(false)}}/>}
     </div>
 
-    <div className="pdf-editor-status" aria-live="polite" role="status">{busy ? t('Updating PDF…', '正在更新 PDF…') : status ? localizedPdfStatus(status, t) : ''}</div>
+    <div className="pdf-editor-status" aria-live="polite" role="status">{busy ? t('Updating PDF…', '正在更新 PDF…') : ink ? t('Click the page to place your signature.', '点击页面放置签名。') : status ? localizedPdfStatus(status, t) : stamps.length ? t('Drag to move. Drag the blue corner to resize.', '拖动签名移动，拖动蓝色角点调整大小。') : t('Fill highlighted fields or place text on the page.', '填写高亮表单或在页面放置文字。')}</div>
 
     </>}
     <div className="pdf-editor-stage" ref={hostRef}>
       {error ? <div className="pdf-editor-error" role="alert">{knownPdfError(error, t)}</div>
         : !documentProxy || !fitWidth ? <div className="pdf-editor-loading">{t('Opening PDF…', '正在打开 PDF…')}</div>
-        : <div className={`pdf-editor-page-frame${placementMode ? ' is-placement-mode' : ''}`}>
+        : <div className={`pdf-editor-page-frame${ink || placementMode ? ' is-placement-mode' : ''}`}>
           <canvas ref={canvasRef} data-testid="pdf-editor-page" aria-label={t(`PDF page ${page}${placementMode ? ', click to add text' : ''}`, `PDF 第 ${page} 页${placementMode ? '，点击此处添加文字' : ''}`)} onClick={placeText}/>
+          {surface?.fields.map(field => <Field key={field.id} field={field} viewport={surface.viewport}
+            value={changes.get(field.fieldName)} change={value=>setChanges(prev=>new Map(prev).set(field.fieldName,value))}/>)}
+          {surface && stamps.filter(s=>s.page===page).map(s=><Signature key={s.id} stamp={s}
+            update={next=>setStamps(prev=>next ? prev.map(item=>item.id===s.id ? next : item) : prev.filter(item=>item.id!==s.id))}/>)}
           {placementMode && <div className="pdf-editor-cursor-hint" aria-hidden="true">{t(`Click to place “${text.trim()}”`, `点击页面放置「${text.trim()}」`)}</div>}
         </div>}
     </div>

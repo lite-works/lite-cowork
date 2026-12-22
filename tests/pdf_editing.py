@@ -3,13 +3,13 @@
 
 Uses only a generated PDF, a temporary local workspace, and an isolated browser
 profile. Requires a freshly built Lile executable, Playwright, Chromium/Edge and
-the fixture dependencies used by tests/fixtures/generate_previews.py.
+ReportLab, pypdf and the dependencies of tests/editing.py.
 
 Example: python tests/pdf_editing.py --exe build/lile-ui.exe --output-dir %TEMP%/lile-pdf-qa
 """
 from __future__ import annotations
 
-from ui_helpers import close_file_viewer
+from reportlab.pdfgen.canvas import Canvas
 
 import argparse
 import hashlib
@@ -24,9 +24,19 @@ from pypdf import PdfReader
 from playwright.sync_api import expect, sync_playwright
 
 from desktop import ROOT, api_json, reserve_port, wait_server
-from editing import (cancel_copy_dialog, canvas_data_url, confirm_copy_dialog,
-                    ensure_english, launch_browser, make_fixtures, open_copy_dialog,
-                    open_file, save_copy)
+from editing import canvas_data_url, ensure_english, launch_browser, open_file, save_copy
+
+
+def make_form(source: Path) -> None:
+    pdf = Canvas(str(source), pagesize=(612, 792))
+    pdf.drawString(50, 740, "First page")
+    pdf.showPage()
+    pdf.drawString(50, 740, "Second page")
+    pdf.acroForm.textfield(name="Name", x=50, y=560, width=220, height=28)
+    pdf.acroForm.checkbox(name="Consent", x=50, y=510)
+    pdf.acroForm.choice(name="City", options=["Paris", "London"], value="Paris", x=50, y=460)
+    pdf.showPage()
+    pdf.save()
 
 
 def sha256(value: bytes) -> str:
@@ -44,8 +54,8 @@ def run(exe: Path, output: Path) -> dict[str, object]:
         temp = Path(temporary)
         workspace = temp / "workspace"
         workspace.mkdir()
-        make_fixtures(workspace)
         source = workspace / "sample.pdf"
+        make_form(source)
         source_hash = sha256(source.read_bytes())
         port = reserve_port()
         base_url = f"http://127.0.0.1:{port}"
@@ -73,6 +83,8 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     browser, browser_name = launch_browser(playwright)
                     context = browser.new_context(viewport={"width": 1440, "height": 1000}, device_scale_factor=1)
                     context.add_init_script("if (window.top === window) { localStorage.setItem('lile-lang', 'en'); localStorage.setItem('lile-theme', 'light'); }")
+                    context.route("**/*", lambda route: route.continue_()
+                                  if route.request.url.startswith(base_url + "/") else route.abort())
                     page = context.new_page()
                     errors: list[str] = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -121,12 +133,44 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     canvas.click(position={"x": 110, "y": 130})
                     editor.get_by_role("status").filter(has_text=marker).wait_for(timeout=10_000)
                     editor.get_by_role("status").filter(has_text="Page 2").wait_for(timeout=10_000)
-                    open_copy_dialog(page, "sample-edited.pdf")
-                    # Escape cancels the dialog, creates no file and returns the focus.
-                    cancel_copy_dialog(page)
-                    assert not (workspace / "sample-edited.pdf").exists(), "cancelling the copy dialog created a file"
-                    open_copy_dialog(page, "sample-edited.pdf")
-                    confirm_copy_dialog(page, "sample-edited.pdf")
+                    page.get_by_label("Name", exact=True).fill("Taylor Lee")
+                    page.get_by_label("Consent").check()
+                    page.get_by_label("City").select_option("London")
+                    page.screenshot(path=str(output / "fields.png"))
+                    editor.get_by_test_id("pdf-sign").click()
+                    pad = page.locator(".pdf-pad canvas").bounding_box()
+                    assert pad
+                    use_signature = page.get_by_test_id("pdf-use-signature")
+                    expect(use_signature).to_be_disabled()
+                    page.mouse.click(pad["x"]+30, pad["y"]+30)
+                    page.get_by_role("button", name="Clear", exact=True).click()
+                    expect(use_signature).to_be_disabled()
+                    page.screenshot(path=str(output / "cleared.png"))
+                    page.mouse.move(pad["x"]+20, pad["y"]+90)
+                    page.mouse.down()
+                    for x, y in [(65, 25), (50, 108), (120, 60), (175, 85)]:
+                        page.mouse.move(pad["x"]+x, pad["y"]+y, steps=6)
+                    page.mouse.up()
+                    page.screenshot(path=str(output / "drawing.png"))
+                    page.get_by_test_id("pdf-use-signature").click()
+                    canvas.click(position={"x": 320, "y": 180})
+                    expect(page.locator(".pdf-signature")).to_be_visible()
+                    stamp = page.locator(".pdf-signature")
+                    initial = stamp.bounding_box()
+                    assert initial
+                    for handle, dx, dy in [(stamp, 85, 85), (stamp.locator(".pdf-resize"), -35, -15)]:
+                        box = handle.bounding_box()
+                        assert box
+                        x, y = box["x"] + box["width"]/2, box["y"] + box["height"]/2
+                        page.mouse.move(x, y)
+                        page.mouse.down()
+                        page.mouse.move(x+dx, y+dy, steps=8)
+                        page.mouse.up()
+                    final = stamp.bounding_box()
+                    assert final and final["x"] > initial["x"]+70 and final["width"] < initial["width"]-25
+                    page.screenshot(path=str(output / "placed.png"))
+                    page.get_by_test_id("copy-name").fill("sample-edited.pdf")
+                    save_copy(page, "sample-edited.pdf")
                     copied = workspace / "sample-edited.pdf"
                     deadline = time.monotonic() + 12
                     while not copied.is_file() and time.monotonic() < deadline:
@@ -139,11 +183,13 @@ def run(exe: Path, output: Path) -> dict[str, object]:
                     before = [image_count(p) for p in original_reader.pages]
                     after = [image_count(p) for p in edited_reader.pages]
                     assert after[0] == before[0], f"annotation changed page 1 image resources: {before} -> {after}"
-                    assert after[1] >= before[1] + 1, f"page 2 did not gain annotation image XObject: {before} -> {after}"
+                    assert after[1] >= before[1] + 2, f"page 2 did not gain annotation image XObject: {before} -> {after}"
                     assert sha256(source.read_bytes()) == source_hash, "original PDF changed"
 
-                    close_file_viewer(page)
-                    open_file(page, "sample-edited.pdf")
+                    fields = edited_reader.get_fields()
+                    assert fields["Name"]["/V"] == "Taylor Lee", fields
+                    assert fields["Consent"]["/V"] == "/Yes", fields
+                    assert fields["City"]["/V"] == "London", fields
                     page.locator(".pdf-toolbar").get_by_text("1 / 2", exact=True).wait_for(timeout=10_000)
                     page.get_by_role("button", name="Next page", exact=True).click()
                     reopened = page.locator(".pdf-page canvas")

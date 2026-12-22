@@ -327,3 +327,34 @@
     padding: 10px 6px;
   }
 }
+
+.pdf-editor-stage { justify-content: safe center; }
+.pdf-editor-page-frame, .pdf-editor-page-frame canvas { max-width: none; }
+.pdf-field {
+  position: absolute; margin: 0; box-sizing: border-box; resize: none;
+  background: #edf5ff; color: #132544; border: 1px solid #92b5e6;
+  border-radius: 2px; padding: 0 2px; line-height: normal; accent-color: #2563eb;
+}
+.pdf-field:focus { background: white; outline: 2px solid #2563eb; }
+.is-placement-mode .pdf-field, .is-placement-mode .pdf-signature { pointer-events: none; }
+.pdf-pad {
+  width: min(540px, 88vw); padding: 20px; border: 1px solid var(--line);
+  border-radius: 16px; color: var(--text); background: var(--paper); font-size: 15px;
+}
+.pdf-pad::backdrop { background: #101d354d; }
+.pdf-pad p { font-size: 12px; color: var(--muted); }
+.pdf-pad canvas {
+  display: block; width: 100%; touch-action: none; cursor: crosshair;
+  background: linear-gradient(white 74%, #d4dfed 74%, #d4dfed 75%, white 75%);
+  border-radius: 8px; outline: 1px solid #b7c6db;
+}
+.pdf-pad footer { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+.pdf-pad footer button:first-child { margin-right: auto; }
+.pdf-pad footer button { font-size: 13px; }
+.pdf-signature { position:absolute; outline:1px dashed #2563eb; cursor:move; touch-action:none; }
+.pdf-signature img { width:100%; height:100%; pointer-events:none; }
+.pdf-signature button, .pdf-resize {
+  position:absolute; display:grid; place-items:center; border-radius:50%;
+  width:18px; height:18px; padding:0; color:white; background:#2563eb; right:-8px; top:-8px;
+}
+.pdf-resize { top:auto; bottom:-7px; width:14px; height:14px; cursor:nwse-resize; }
