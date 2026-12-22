@@ -27,6 +27,32 @@ func TestNativeManagerRejectsEmptySelection(t *testing.T) {
 	}
 }
 
+func TestNativeComponentStatusesAndTrustedSearch(t *testing.T) {
+	if got, _ := componentVersionState("143.0.0", chromeMinimumVersion, "too old"); got != "incompatible" {
+		t.Fatalf("old component status = %s", got)
+	}
+	if got, _ := componentVersionState("", chromeMinimumVersion, "too old"); got != "unknown" {
+		t.Fatalf("missing version status = %s", got)
+	}
+	if got, _ := nodeVersionState("20.18.1"); got != "incompatible" {
+		t.Fatalf("unsupported Node status = %s", got)
+	}
+	if got, _ := nodeVersionState("22.12.0"); got != "ready" {
+		t.Fatalf("supported Node status = %s", got)
+	}
+	workspace := t.TempDir()
+	app := t.TempDir()
+	fake := filepath.Join(workspace, executableName("chrome"))
+	if err := os.WriteFile(fake, []byte("not an executable"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", workspace)
+	m := &NativeManager{installRoot: app, workingDir: workspace}
+	if got := m.findExecutable(executableName("chrome"), nil); got != "" {
+		t.Fatalf("workspace lookalike was trusted: %s", got)
+	}
+}
+
 // Set LC_NATIVE_PROBE_WINDOWS to exercise the packaged Windows MCP over stdio.
 // This test never connects to a browser.
 func TestNativeManagerRealPackageHandshake(t *testing.T) {
