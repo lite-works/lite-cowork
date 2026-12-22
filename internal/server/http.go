@@ -172,6 +172,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		return a.liteIOHTTP(w, r)
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/native-tools") {
+		if !local {
+			return errors.New("native tools are available on the local Windows host only")
+		}
+		return a.nativeToolsHTTP(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/checkpoints") {
+		if !local {
+			return errors.New("checkpoints are available on the local host only")
+		}
+		return a.checkpointsHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/liteapp/") {
 		return a.runtimeHTTP(w, r)
 	}
@@ -364,7 +376,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 		}
-		res, err := a.startWithAttachment(t, attachments)
+		res, err := a.startWithAttachmentLocal(t, attachments, local)
 		respond(w, res, err)
 	case "GET /api/files", "GET /api/file", "POST /api/upload":
 		root, err := a.root(q.Get("workspace"))

@@ -32,22 +32,23 @@ type Project struct {
 	Path string `json:"path,omitempty"`
 }
 type Task struct {
-	ChatOnly       bool               `json:"chatOnly,omitempty"`
-	RequireSandbox bool               `json:"requireSandbox,omitempty"`
-	LiteIO         *liteio.Selection  `json:"liteIO,omitempty"`
-	RepeatOf       string             `json:"repeatOf,omitempty"`
-	ID             string             `json:"id"`
-	Workspace      string             `json:"workspace"`
-	Engine         string             `json:"engine"`
-	Prompt         string             `json:"prompt"`
-	Parent         string             `json:"parent,omitempty"`
-	Skill          string             `json:"skill,omitempty"`
-	Created        time.Time          `json:"created"`
-	Status         string             `json:"status"`
-	Error          string             `json:"error,omitempty"`
-	Changes        []workspace.Change `json:"changes"`
-	Report         json.RawMessage    `json:"report,omitempty"`
-	Billing        []provider.Billing `json:"billing,omitempty"`
+	ChatOnly           bool               `json:"chatOnly,omitempty"`
+	RequireSandbox     bool               `json:"requireSandbox,omitempty"`
+	LiteIO             *liteio.Selection  `json:"liteIO,omitempty"`
+	WorkspaceWriteback bool               `json:"workspaceWriteback,omitempty"`
+	RepeatOf           string             `json:"repeatOf,omitempty"`
+	ID                 string             `json:"id"`
+	Workspace          string             `json:"workspace"`
+	Engine             string             `json:"engine"`
+	Prompt             string             `json:"prompt"`
+	Parent             string             `json:"parent,omitempty"`
+	Skill              string             `json:"skill,omitempty"`
+	Created            time.Time          `json:"created"`
+	Status             string             `json:"status"`
+	Error              string             `json:"error,omitempty"`
+	Changes            []workspace.Change `json:"changes"`
+	Report             json.RawMessage    `json:"report,omitempty"`
+	Billing            []provider.Billing `json:"billing,omitempty"`
 }
 type Event struct {
 	Seq  int64  `json:"seq"`
@@ -55,7 +56,9 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	liteio *liteio.Manager
+	liteio         *liteio.Manager
+	nativeStatusMu sync.Mutex
+	nativeStatus   liteio.NativeStatus
 	// OpenManager opens the host Lite App Manager window for a scoped,
 	// single-use launch ticket. It is nil when the desktop host is absent.
 	OpenManager func(ticket string) error
@@ -425,6 +428,10 @@ func (a *App) start(t Task) (Task, error) {
 }
 
 func (a *App) startWithAttachment(t Task, attachments []sandbox.Attachment) (Task, error) {
+	return a.startWithAttachmentLocal(t, attachments, false)
+}
+
+func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment, local bool) (Task, error) {
 	if a.stopping.Load() {
 		return Task{}, errors.New("host is stopping")
 	}
@@ -450,6 +457,9 @@ func (a *App) startWithAttachment(t Task, attachments []sandbox.Attachment) (Tas
 	if t.Report != nil {
 		return Task{}, errors.New("report metadata is host managed")
 	}
+	if t.WorkspaceWriteback && (!local || a.mode() != accessAsk || t.RepeatOf != "") {
+		return Task{}, errors.New("workspace writeback requires a local non-repeat task in ask mode")
+	}
 	if t.ID == "" {
 		t.ID = uuid.NewString()
 	}
@@ -458,7 +468,7 @@ func (a *App) startWithAttachment(t Task, attachments []sandbox.Attachment) (Tas
 		return Task{}, errors.New("invalid request id")
 	}
 	if old, e := a.task(t.ID); e == nil {
-		if old.Workspace != t.Workspace || old.Engine != t.Engine || old.Prompt != t.Prompt || old.Skill != t.Skill || old.Parent != t.Parent || old.RepeatOf != t.RepeatOf || !sameLiteIO(old.LiteIO, t.LiteIO) {
+		if old.Workspace != t.Workspace || old.Engine != t.Engine || old.Prompt != t.Prompt || old.Skill != t.Skill || old.Parent != t.Parent || old.RepeatOf != t.RepeatOf || old.WorkspaceWriteback != t.WorkspaceWriteback || !sameLiteIO(old.LiteIO, t.LiteIO) {
 			return Task{}, errors.New("task id already used")
 		}
 		return old, nil
@@ -572,10 +582,10 @@ func (a *App) execute(ctx context.Context, t Task, root, mode string, cfg provid
 		t.Error = err.Error()
 	default:
 		t.Status = "done"
-		if t.RepeatOf == "" && autoApply(mode, a.mode(), t.Changes) {
+		if t.RepeatOf == "" && autoApply(mode, a.mode(), t.Changes, t.WorkspaceWriteback) {
 			var applyErr error
 			if a.beginAutoApply(ctx) {
-				applyErr = workspace.Apply(root, a.folder(t.ID, "base"), a.folder(t.ID, "stage"), t.Changes)
+				applyErr = applyTaskWrite(a, t, root)
 				a.files.Unlock()
 			} else {
 				applyErr = context.Canceled
@@ -716,6 +726,10 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 	return err
 }
 func (a *App) action(id, action string) (Task, error) {
+	if action == "apply" {
+		a.files.Lock()
+		defer a.files.Unlock()
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.stopping.Load() {
@@ -741,9 +755,7 @@ func (a *App) action(id, action string) (Task, error) {
 		if err != nil {
 			return t, err
 		}
-		a.files.Lock()
-		defer a.files.Unlock()
-		if err = workspace.Apply(root, a.folder(id, "base"), a.folder(id, "stage"), t.Changes); err != nil {
+		if err = applyTaskWrite(a, t, root); err != nil {
 			return t, err
 		}
 		t.Status = "applied"
@@ -767,12 +779,13 @@ func (a *App) action(id, action string) (Task, error) {
 }
 
 // Never elevate a job already running when the user changes the mode.
-func autoApply(initial, current string, changes []workspace.Change) bool {
-	if len(changes) == 0 || initial != current || (current != "auto" && current != "full") {
+func autoApply(initial, current string, changes []workspace.Change, workspaceWriteback ...bool) bool {
+	writeback := len(workspaceWriteback) > 0 && workspaceWriteback[0]
+	if len(changes) == 0 || initial != current || (current != "auto" && current != "full" && !(current == accessAsk && writeback)) {
 		return false
 	}
 	for _, c := range changes {
-		if current == "auto" && c.Kind == "deleted" {
+		if (current == "auto" || current == accessAsk) && c.Kind == "deleted" {
 			return false
 		}
 	}
