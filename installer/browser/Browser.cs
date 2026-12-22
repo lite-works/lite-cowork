@@ -134,6 +134,9 @@ namespace LileBrowser
         private int voiceSeq;
         private string voiceDocId;
         private DateTime lastVoiceSent = DateTime.MinValue;
+        private bool updatingWindowRegion;
+        private int appliedRegionWidth = -1, appliedRegionHeight = -1, appliedRegionRadius = -1;
+        private bool appliedRegionSquare;
         private bool voiceHotkeysEnabled;
         private bool voiceSpaceEnabled;
         private bool voiceVEnabled;
@@ -167,6 +170,8 @@ namespace LileBrowser
 
         public MainForm(bool isApp, string initialAddress, bool allowLoopbackForTest = false)
         {
+            AutoScaleMode = AutoScaleMode.Dpi;
+            AutoScaleDimensions = new System.Drawing.SizeF(96f, 96f);
             appMode = isApp;
             chineseUi = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -199,6 +204,8 @@ namespace LileBrowser
             Height = 760;
             StartPosition = FormStartPosition.CenterScreen;
             MinimumSize = new System.Drawing.Size(640, 420);
+            SizeChanged += delegate { UpdateWindowCorners(); };
+            DpiChanged += delegate { UpdateWindowCorners(); };
 
             back.Text = "←"; back.Width = 38; back.Enabled = false; back.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.GoBack(); };
             forward.Text = "→"; forward.Width = 38; forward.Enabled = false; forward.Click += delegate { BrowserTab v = CurrentView(); if (v != null && v.View.CoreWebView2 != null) v.View.CoreWebView2.GoForward(); };
@@ -766,6 +773,12 @@ namespace LileBrowser
 
         protected override void WndProc(ref Message message)
         {
+            if (message.Msg == 0x0047 || message.Msg == 0x02E0 || message.Msg == 0x0005)
+            {
+                base.WndProc(ref message);
+                UpdateWindowCorners();
+                return;
+            }
             if (message.Msg == 0x0312 && (message.WParam.ToInt32() == VoiceHotkeySpaceId || message.WParam.ToInt32() == VoiceHotkeyVId))
             {
                 BrowserTab tab = CurrentView();
@@ -801,6 +814,49 @@ namespace LileBrowser
             }
             base.WndProc(ref message);
         }
+
+        private void UpdateWindowCorners()
+        {
+            if (!IsHandleCreated || IsDisposed || updatingWindowRegion) return;
+            bool square = WindowState == FormWindowState.Maximized || IsSnappedToWorkArea();
+            int radius = square ? 0 : Math.Max(1, (int)Math.Round(10 * DeviceDpi / 96.0));
+            if (Width <= 0 || Height <= 0 || (appliedRegionWidth == Width && appliedRegionHeight == Height && appliedRegionRadius == radius && appliedRegionSquare == square)) return;
+            updatingWindowRegion = true;
+            try
+            {
+                if (square) SetWindowRgn(Handle, IntPtr.Zero, true);
+                else
+                {
+                    IntPtr region = CreateRoundRectRgn(0, 0, Width + 1, Height + 1, radius * 2, radius * 2);
+                    if (region != IntPtr.Zero && SetWindowRgn(Handle, region, true) == 0) { DeleteObject(region); return; }
+                }
+                appliedRegionWidth = Width; appliedRegionHeight = Height; appliedRegionRadius = radius; appliedRegionSquare = square;
+            }
+            finally { updatingWindowRegion = false; }
+        }
+
+        private bool IsSnappedToWorkArea()
+        {
+            System.Drawing.Rectangle bounds = Bounds;
+            foreach (Screen screen in Screen.AllScreens)
+            {
+                System.Drawing.Rectangle work = screen.WorkingArea;
+                int tolerance = Math.Max(2, (int)Math.Round(2 * DeviceDpi / 96.0));
+                bool left = Math.Abs(bounds.Left - work.Left) <= tolerance;
+                bool right = Math.Abs(bounds.Right - work.Right) <= tolerance;
+                bool top = Math.Abs(bounds.Top - work.Top) <= tolerance;
+                bool bottom = Math.Abs(bounds.Bottom - work.Bottom) <= tolerance;
+                bool fullWidth = Math.Abs(bounds.Width - work.Width) <= tolerance;
+                bool fullHeight = Math.Abs(bounds.Height - work.Height) <= tolerance;
+                if ((left || right) && top && bottom && !fullWidth) return true;
+                if ((top || bottom) && left && right && !fullHeight) return true;
+            }
+            return false;
+        }
+
+        [DllImport("gdi32.dll", SetLastError = true)] private static extern IntPtr CreateRoundRectRgn(int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
+        [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr value);
+        [DllImport("user32.dll", SetLastError = true)] private static extern int SetWindowRgn(IntPtr hwnd, IntPtr region, bool redraw);
 
         private void EnableVoiceHotkeys(BrowserTab tab)
         {
