@@ -2,8 +2,8 @@ import {useEffect,useState} from "react";
 import {request} from "./api";
 import type {Task,Workspace} from "./types";
 export type Recipe={id:string;taskId:string;version:number;workspace:string;name:string;prompt:string;enabled:boolean;params?:Record<string,string>};
-export function Recipes({source,folders,zh,useDraft,schedule}:{
-  source?:Task;folders:Workspace[];zh:boolean;
+export function Recipes({requested,workspace,source,folders,zh,useDraft,schedule}:{
+  requested:string;workspace:string;source?:Task;folders:Workspace[];zh:boolean;
   useDraft:(workspace:string,prompt:string)=>void;schedule:(item:Recipe)=>void;
 }){
   const t=(cn:string,en:string)=>zh?cn:en;
@@ -30,7 +30,19 @@ export function Recipes({source,folders,zh,useDraft,schedule}:{
   const [busy,wait]=useState(false);
   const [reviewed,review]=useState(false);
   const update=()=>request<{recipes:Recipe[]}>("/api/recipes").then(data=>setRows(data.recipes??[]));
-  useEffect(()=>{void update().catch(e=>fail(String(e)))},[]);
+  useEffect(()=>{
+    let live=true;
+    void request<{recipes:Recipe[]}>("/api/recipes").then(data=>{
+      if(!live)return;
+      const list=data.recipes??[];
+      setRows(list);
+      if(!requested)return;
+      const matches=list.filter(r=>r.enabled && r.workspace===workspace && r.name.toLowerCase()===requested.toLowerCase());
+      if(matches.length===1)select(matches[0]);
+      else fail(t("当前工作区没有唯一匹配的可用技能，请从列表中选择。","No unique enabled skill in this workspace. Choose one below."));
+    }).catch(e=>{if(live)fail(String(e))});
+    return ()=>{live=false};
+  },[requested,workspace]);
   const keys=Array.from(new Set(Array.from((selected?.prompt??"").matchAll(/\{\{([^{}]+)\}\}/g),m=>m[1])));
   const result=selected?.prompt.replace(/\{\{([^{}]+)\}\}/g,(_,key)=>(typeof params[key]==="string" && params[key].trim())||"")??"";
   async function post(path:string,data:object){
@@ -42,6 +54,7 @@ export function Recipes({source,folders,zh,useDraft,schedule}:{
     }catch(e){fail(String(e))}finally{wait(false)}
   }
   return <div className="recipe-panel">
+    {!editing && !selected && <small>{t("在工作模式输入「运行技能」加技能名称，即可先预览再使用。","In Work mode, type “Run skill” followed by its name to preview it.")}</small>}
     {error && <p role="alert">{error}</p>}
     {editing && taskId ? <form onSubmit={e=>{e.preventDefault();if(reviewed)void post("/api/recipes",{taskId,name:name.trim(),prompt:prompt.trim()})}}>
       {revision && <small>{t("以此版本为基础另存新版本，已绑定的定时任务保持原版本。","Save a new version. Existing schedules stay pinned.")} · v{revision.version}</small>}
@@ -71,7 +84,7 @@ export function Recipes({source,folders,zh,useDraft,schedule}:{
         return <article key={r.id+"-"+r.version}>
           <strong>{r.name} · v{r.version}</strong>
           <small>{folder?.name??t("工作区不可用","Workspace unavailable")}</small>
-          <button className="secondary-button" disabled={busy||!r.enabled||!folder} onClick={()=>{select(r);history([]);fill(Object.create(null))}}>{t("预览与使用","Preview and use")}</button>
+          <button className="secondary-button" disabled={busy||!r.enabled||!folder} onClick={()=>{fail("");select(r);history([]);fill(Object.create(null))}}>{t("预览与使用","Preview and use")}</button>
           <button className="secondary-button" disabled={busy} onClick={()=>void post("/api/recipes/"+encodeURIComponent(r.id)+"/toggle",{})}>{r.enabled?t("停用","Disable"):t("启用","Enable")}</button>
         </article>
       })}

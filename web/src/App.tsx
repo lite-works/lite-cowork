@@ -433,6 +433,7 @@ function App() {
   const c = copy[lang];
   const serviceText = (message: string) => message.replace(/openrouter(?:\s*[·/]?\s*@preset\/auto)?|@preset\/auto|badlands/gi, lang === "zh" ? "AI 服务" : "AI service");
   const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? serviceText(message) : serviceText(message);
+  const [requestedRecipe,requestRecipe]=useState("");
   const [recipeSource,setRecipeSource]=useState<Task>();
   const [scheduledRecipe,setScheduledRecipe]=useState<Recipe>();
   const [modal, setModal] = useState<Modal>(null);
@@ -783,6 +784,13 @@ function App() {
     if (!prompt.trim() || (!workspace && !asking) || busy || uploads > 0 || submitting.current) return;
     if (previewDirty) {
       setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
+      return;
+    }
+    const invoke=prompt.trim().match(/^(?:请)?(?:运行|使用|调用)(?:我的)?技能[：:\s]*(.+?)$|^run (?:my )?skill\s+(.+)$/i);
+    if(!asking && state?.local && !repeatOf && invoke){
+      requestRecipe((invoke[1]||invoke[2]).trim());
+      setRecipeSource(undefined);
+      setModal("recipes");
       return;
     }
     submitting.current = true;
@@ -1306,7 +1314,7 @@ function App() {
           </button>
         </div>
         <Deliveries zh={lang==="zh"} tasks={tasks} folders={state.workspaces} open={activateTask}/>
-        {state.local && <button className="nav-row" onClick={()=>{setRecipeSource(undefined);setModal("recipes")}}>
+        {state.local && <button className="nav-row" onClick={()=>{requestRecipe("");setRecipeSource(undefined);setModal("recipes")}}>
           <Sparkles size={16}/>{lang==="zh"?"我的技能":"My skills"}
         </button>}
         {state.local && <button className="nav-row" onClick={()=>{setScheduledRecipe(undefined);setModal("schedules")}}>
@@ -1601,7 +1609,7 @@ function App() {
                       </span>
                     )}
                     {state.local && !current.chatOnly && current.intent!=="ask" && current.engine!=="local" && (current.status==="applied" || (current.status==="done"&&!current.changes.length)) &&
-                      <button className="repeat-task-button" onClick={()=>{setRecipeSource(current);setModal("recipes")}}>
+                      <button className="repeat-task-button" onClick={()=>{requestRecipe("");setRecipeSource(current);setModal("recipes")}}>
                         <Sparkles size={14}/>{lang==="zh"?"保存为技能":"Save as skill"}
                       </button>}
                     {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setIntent("work"); keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
@@ -2027,7 +2035,7 @@ function App() {
         />
       )}
       {modal==="recipes" && <ModalShell title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
-        <Recipes source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
+        <Recipes requested={requestedRecipe} workspace={workspace} source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
           schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
           useDraft={(folder,text)=>{
             if(busy || !leaveDocument())return;
