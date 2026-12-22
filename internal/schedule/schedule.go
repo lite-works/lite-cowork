@@ -36,23 +36,28 @@ type FlowStep struct {
 
 // Schedule is one persistent local task definition.
 type Schedule struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Kind      string         `json:"kind"`
-	Prompt    string         `json:"prompt,omitempty"`
-	AppID     string         `json:"appId,omitempty"`
-	Action    string         `json:"action,omitempty"`
-	Config    map[string]any `json:"config,omitempty"`
-	Cadence   string         `json:"cadence"`
-	Time      string         `json:"time"`
-	Weekday   int            `json:"weekday,omitempty"`
-	Enabled   bool           `json:"enabled"`
-	Created   time.Time      `json:"created"`
-	NextRun   *time.Time     `json:"nextRun,omitempty"`
-	LastRun   *time.Time     `json:"lastRun,omitempty"`
-	LastError string         `json:"lastError,omitempty"`
-	Flow      []FlowStep     `json:"flow,omitempty"`
-	Result    string         `json:"result,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind"`
+	Prompt        string            `json:"prompt,omitempty"`
+	Workspace     string            `json:"workspace,omitempty"`
+	RecipeID      string            `json:"recipeId,omitempty"`
+	RecipeVersion int               `json:"recipeVersion,omitempty"`
+	Params        map[string]string `json:"params,omitempty"`
+	TimeZone      string            `json:"timeZone,omitempty"`
+	AppID         string            `json:"appId,omitempty"`
+	Action        string            `json:"action,omitempty"`
+	Config        map[string]any    `json:"config,omitempty"`
+	Cadence       string            `json:"cadence"`
+	Time          string            `json:"time"`
+	Weekday       int               `json:"weekday,omitempty"`
+	Enabled       bool              `json:"enabled"`
+	Created       time.Time         `json:"created"`
+	NextRun       *time.Time        `json:"nextRun,omitempty"`
+	LastRun       *time.Time        `json:"lastRun,omitempty"`
+	LastError     string            `json:"lastError,omitempty"`
+	Flow          []FlowStep        `json:"flow,omitempty"`
+	Result        string            `json:"result,omitempty"`
 }
 
 // Run is one recorded execution of a schedule.
@@ -69,16 +74,21 @@ type Run struct {
 
 // New is the validated definition of a schedule that a caller asks to create.
 type New struct {
-	Name    string
-	Kind    string
-	Prompt  string
-	AppID   string
-	Action  string
-	Config  map[string]any
-	Cadence string
-	Time    string
-	Weekday int
-	Enabled bool
+	Name          string
+	Kind          string
+	Prompt        string
+	Workspace     string
+	RecipeID      string
+	RecipeVersion int
+	Params        map[string]string
+	TimeZone      string
+	AppID         string
+	Action        string
+	Config        map[string]any
+	Cadence       string
+	Time          string
+	Weekday       int
+	Enabled       bool
 }
 
 // ErrInvalid marks a definition that the scheduler cannot store.
@@ -98,8 +108,11 @@ func (n New) Validate() (New, error) {
 	if n.Kind != KindPrompt && n.Kind != KindApp {
 		return n, errors.New("a schedule runs either a prompt or an app action")
 	}
-	if n.Kind == KindPrompt && n.Prompt == "" {
+	if n.Kind == KindPrompt && n.Prompt == "" && n.RecipeID == "" {
 		return n, errors.New("a prompt schedule needs a prompt")
+	}
+	if n.RecipeID != "" && (n.Kind != KindPrompt || n.Workspace == "" || n.RecipeVersion < 1) {
+		return n, errors.New("a recipe schedule needs a prompt kind, workspace and recipe version")
 	}
 	if n.Kind == KindApp && n.AppID == "" {
 		return n, errors.New("an app schedule needs an app")

@@ -206,6 +206,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 	if r.URL.Path == "/api/schedules" || strings.HasPrefix(r.URL.Path, "/api/schedules/") {
 		return a.schedulesHTTP(w, r)
 	}
+	if r.URL.Path == "/api/recipes" || strings.HasPrefix(r.URL.Path, "/api/recipes/") {
+		if !local {
+			return errors.New("recipes are available on the local host only")
+		}
+		return a.recipesHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/documents/") {
 		if !local {
 			return errors.New("open files on the Windows host only")
