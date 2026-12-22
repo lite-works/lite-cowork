@@ -44,16 +44,22 @@ export function VoiceDraft({zh,folder,blocked,insert}:{
     const receive=(event:Event)=>{
       if((event as MessageEvent).data!=="lc:dictate" || blocked || !dialog.current || document.querySelector("dialog[open]"))return;
       dialog.current.showModal();
-      field.current?.focus();
-      if(field.current && document.activeElement===field.current && document.hasFocus()) host?.postMessage("lc:focused");
+      const deadline=performance.now()+1000;
+      function focusDraft(){
+        if(!dialog.current?.open || !field.current)return;
+        field.current.focus();
+        if(document.activeElement===field.current && document.hasFocus())host?.postMessage("lc:focused");
+        else if(performance.now()<deadline)requestAnimationFrame(focusDraft);
+      }
+      requestAnimationFrame(focusDraft);
     };
     host.addEventListener("message",receive);
     return ()=>host?.removeEventListener("message",receive);
   },[blocked]);
-  return <dialog className="delivery-list voice-draft" ref={dialog} onClose={()=>setDraft("")}>
+  return <dialog data-voice-composer="hotkey" className="delivery-list voice-draft" ref={dialog} onClose={()=>setDraft("")}>
     <strong>{zh?"语音草稿":"Voice draft"}</strong>
     <p>{folder || (zh?"未选择工作区":"No workspace selected")}</p>
-    <textarea ref={field} rows={5} value={draft} onChange={e=>setDraft(e.target.value)}
+    <textarea data-voice-draft="" ref={field} rows={5} value={draft} onChange={e=>setDraft(e.target.value)}
       aria-label={zh?"听写内容":"Dictation"} placeholder={zh?"请说话，或直接输入文字":"Speak or type here"}/>
     <p>{zh?"Windows 使用在线语音识别。核对后添加到输入框，发送前仍可修改。":"Windows uses online speech recognition. Check the text before adding it to your draft."}</p>
     <button className="secondary-button" onClick={()=>dialog.current?.close()}>{zh?"取消":"Cancel"}</button>
