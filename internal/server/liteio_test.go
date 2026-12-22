@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestOrdinaryTaskDoesNotRegisterLiteIO(t *testing.T) {
+func TestOrdinaryTaskDoesNotRegisterNativeTools(t *testing.T) {
 	a, _, h := testApp(t)
 	project, err := a.add(t.TempDir())
 	if err != nil {
@@ -19,7 +19,7 @@ func TestOrdinaryTaskDoesNotRegisterLiteIO(t *testing.T) {
 	storeProvider(t, a, openRouterConfig(t, "synthetic-secret"))
 	result := make(chan bool, 1)
 	a.runTask = func(run sandbox.Task, ctx context.Context) error {
-		result <- run.LiteIO == nil && !strings.Contains(run.Prompt, "lite_io_observe")
+		result <- run.NativeTools == nil && !strings.Contains(run.Prompt, "lite_io_observe")
 		return nil
 	}
 	w := request(t, h, http.MethodPost, "/api/tasks", map[string]any{

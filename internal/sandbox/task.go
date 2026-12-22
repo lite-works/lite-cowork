@@ -119,9 +119,7 @@ func tail(b []byte) string {
 	return strings.TrimSpace(string(b))
 }
 
-// LiteIOBroker is the host side of the optional local capability. It answers
-// the three narrow requests of the task and holds every permit.
-type LiteIOBroker interface {
+type NativeToolsBroker interface {
 	Handle(path string, body []byte) (int, []byte)
 }
 
@@ -132,9 +130,7 @@ type Task struct {
 	Emit                                           func(string, string)
 	Attachments                                    []Attachment
 
-	// LiteIO is the broker of the optional local capability. It is nil when
-	// the task may not read a window or a tab.
-	LiteIO LiteIOBroker
+	NativeTools NativeToolsBroker
 }
 
 // settings resolves the destination, the credential and the model of a task.
@@ -247,10 +243,8 @@ func (t Task) writeInputArchive(dst io.Writer) (result error) {
 			return put(target, b, 0755)
 		})
 	}
-	if err == nil && t.LiteIO != nil {
-		// The shim and its registration travel with the task. Without them the
-		// engines never see the optional local tools.
-		err = errors.Join(put("tmp/lite-mcp.cjs", assets.Shim, 0644), put("tmp/lite-mcp.json", assets.MCPConfig, 0644))
+	if err == nil && t.NativeTools != nil {
+		err = errors.Join(put("tmp/native-mcp.cjs", assets.Shim, 0644), put("tmp/native-mcp.json", assets.MCPConfig, 0644))
 	}
 	if err == nil && len(t.Attachments) > 0 {
 		err = tw.WriteHeader(&tar.Header{Name: "opt/lite-attachment/", Mode: 0555, Uid: 0, Gid: 0, Typeflag: tar.TypeDir})
@@ -320,7 +314,7 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 		}
 		switch {
 		case frame.ID > 0:
-			if t.liteIOFrame(frame, send) {
+			if t.nativeToolsFrame(frame, send) {
 				continue
 			}
 			r := frame.Request
@@ -361,18 +355,15 @@ func (t Task) stream(ctx context.Context, id string, p *gateway.Proxy) error {
 	return nil
 }
 
-// liteIOFrame routes one frame of the local capability. It reports whether
-// the frame belonged to the capability. Only the three narrow requests of the
-// task are reachable, so a task can never approve an action.
-func (t Task) liteIOFrame(frame struct {
+func (t Task) nativeToolsFrame(frame struct {
 	gateway.Request
 	Out, Err string
 }, send func(gateway.Response) error) bool {
-	if t.LiteIO == nil || !strings.HasPrefix(frame.Path, "/lite-io/") {
+	if t.NativeTools == nil || (frame.Path != "/native-tools/list" && frame.Path != "/native-tools/call") {
 		return false
 	}
 	go func() {
-		code, body := t.LiteIO.Handle(frame.Path, frame.Data)
+		code, body := t.NativeTools.Handle(frame.Path, frame.Data)
 		_ = send(gateway.Response{ID: frame.ID, Code: code, Content: "application/json", Chunk: body, End: true})
 	}()
 	return true
