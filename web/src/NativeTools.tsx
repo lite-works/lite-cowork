@@ -81,6 +81,31 @@ export function useNativeTools(active: boolean, running: boolean) {
 }
 type Props = { io: ReturnType<typeof useNativeTools>; zh: boolean };
 
+function ChromeGuide({io,zh}:Props) {
+  const url="chrome://inspect/#remote-debugging";
+  const [copied,feedback]=useState("");
+  const t=(cn:string,en:string)=>zh?cn:en;
+  return <details className="chrome-guide">
+    <summary>{t("连接自己的 Chrome","Connect your Chrome")}</summary>
+    <ol>
+      <li>{t("在 Chrome 144 或更新版本的地址栏打开下面的地址，开启远程调试。","Open this address in Chrome 144 or later and enable remote debugging.")}
+        <div className="native-tools-row"><code>{url}</code>
+          <button type="button" onClick={async()=>{
+            try{await navigator.clipboard.writeText(url);feedback(t("已复制","Copied"))}
+            catch{feedback(t("请手动复制地址","Select and copy the address"))}
+          }}>{t("复制地址","Copy address")}</button><small role="status">{copied}</small>
+        </div>
+      </li>
+      <li>{t("在同一个 Chrome 里打开要用的网站，登录你希望小一使用的账号。请在网站上完成验证，不要把密码、验证码或 Cookie 发给小一。","Open the sites you want to use in that Chrome profile. Sign in and complete verification there. Keep passwords, codes and cookies out of chat.")}</li>
+      <li>{t("回到小一检查连接。Chrome 询问时核对请求并允许连接，然后选择要处理的标签页。","Check the connection here. Review Chrome’s permission prompt, allow the connection and select the tab for this task.")}</li>
+    </ol>
+    <p>{t("调试连接可能访问浏览器中的其他页面。建议使用专用工作资料，完成后可在同一地址关闭调试。","Debugging can expose other tabs. Consider a dedicated work profile and turn debugging off when finished.")}</p>
+    <button type="button" className="native-tools-primary" disabled={io.busy} onClick={()=>void io.update("check")}>{t("检查连接","Check connection")}</button>
+    {io.error && <p role="alert">{io.error}</p>}
+    {io.status?.browserIssue && <p>{io.status.browserIssue}</p>}
+  </details>
+}
+
 export function Capabilities({ io, zh }: Props) {
   const { status: s, busy, update, error } = io;
   return (
@@ -131,6 +156,7 @@ export function Capabilities({ io, zh }: Props) {
         );
       })}
       {(error || s?.issue) && <p role="alert">{error || s?.issue}</p>}
+      <ChromeGuide io={io} zh={zh}/>
       <p>
         {zh
           ? "在任务中选择允许读取的窗口或标签页。写入前，小一会请你确认。"
@@ -224,7 +250,7 @@ function TargetPicker({
 
 export function Targets({ io, zh, disabled }: Props & { disabled: boolean }) {
   const s = io.status;
-  if (io.error || (!s?.computer && !s?.browser)) return null;
+  if (io.error || (!s?.computer && !s?.browser)) return s || io.error ? <div className="native-tools native-tools-targets"><ChromeGuide io={io} zh={zh}/></div> : null;
   return (
     <div className="native-tools native-tools-targets">
       <div className="native-tools-row">
@@ -236,6 +262,7 @@ export function Targets({ io, zh, disabled }: Props & { disabled: boolean }) {
           <TargetPicker io={io} zh={zh} surface="browser" disabled={disabled} />
         )}
       </div>
+      {!io.selection.browser && <ChromeGuide io={io} zh={zh}/>}
       {(io.selection.desktop || io.selection.browser) && (
         <p>
           {zh
@@ -250,6 +277,16 @@ export function Targets({ io, zh, disabled }: Props & { disabled: boolean }) {
 export function ApprovalPrompt({ io, zh, task }: Props & { task: string }) {
   const item = io.status?.pending?.find((p) => p.task === task);
   if (!item) return null;
+  if(item.surface==="browser" && item.action==="login") return <section className="native-tools native-tools-card native-tools-approval" role="status" key={item.id}>
+    <strong>{zh?"任务已暂停，请在 Chrome 登录":"Task paused. Sign in using Chrome"}</strong>
+    <bdi>{item.context}</bdi>
+    <p>{zh?"请在原标签页完成登录和验证，再返回这里。不要把密码或验证码发给小一。继续时会先重新检查页面。":"Complete sign-in and verification in the original tab. Keep passwords and codes out of chat. The page will be checked again before work resumes."}</p>
+    {io.error && <p role="alert">{io.error}</p>}
+    <div className="native-tools-row">
+      <button disabled={io.busy} onClick={()=>void io.update("deny",{id:item.id})}>{zh?"取消":"Cancel"}</button>
+      <button className="native-tools-primary" disabled={io.busy} onClick={()=>void io.update("approve",{id:item.id})}>{zh?"已登录，重新检查":"Signed in, check again"}</button>
+    </div>
+  </section>;
   return (
     <section
       className="native-tools native-tools-card native-tools-approval"

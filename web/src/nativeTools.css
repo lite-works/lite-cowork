@@ -21,3 +21,12 @@
 .native-tools-approval dl { display:grid; grid-template-columns: max-content minmax(0,1fr); gap: 6px 12px; margin: 0; }
 .native-tools-approval dt { color: var(--muted); }
 .native-tools-approval dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px var(--mono); }
+
+.chrome-guide { min-width: 0; max-height: 33vh; overflow: auto; line-height: 1.6; }
+.chrome-guide summary { cursor: pointer; color: var(--muted); width: fit-content; }
+.chrome-guide[open] { padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
+.chrome-guide[open] summary { font-weight: 600; color: var(--text); }
+.chrome-guide ol { padding-inline-start: 1.5em; margin: 8px 0; }
+.chrome-guide li + li, .chrome-guide button { margin-top: 6px; }
+.chrome-guide code { user-select: all; overflow-wrap: anywhere; }
+.chrome-guide .native-tools-row small { margin: 0; }
