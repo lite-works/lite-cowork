@@ -1,3 +1,4 @@
+import { WorkspaceHistory } from "./WorkspaceHistory";
 import { WorkSamples } from "./WorkPreview";
 import { ApprovalPrompt, Capabilities, Targets, useNativeTools } from "./NativeTools";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
@@ -700,15 +701,10 @@ function App() {
       return;
     }
     let active = true;
-    api
-      .files(
-        workspace,
-        current && ["done", "applied", "rejected"].includes(current.status)
-          ? current.id
-          : undefined,
-      )
-      .then((r) => active && setFiles(r.files || []))
-      .catch(() => active && setFiles([]));
+    setFiles([]);
+    api.files(workspace)
+      .then(r=>{if(active)setFiles(r.files||[])})
+      .catch(e=>{if(active)setError(String(e))});
     return () => {
       active = false;
     };
@@ -768,6 +764,9 @@ function App() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowedEngineKey]);
+  const [writeFolder,setWriteFolder] = useState("");
+  const activeFolder=state?.workspaces.find(w=>w.id===workspace);
+  useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
   const submit = async () => {
     if (!prompt.trim() || !workspace || busy || uploads > 0 || submitting.current) return;
     if (previewDirty) {
@@ -787,6 +786,7 @@ function App() {
         }
       }
       const task = await api.createTask({
+        workspaceWriteback: state?.local && accessLoaded && accessMode==="ask" && writeFolder===workspace && !repeatOf || undefined,
         nativeTools: io.selection.desktop || io.selection.browser ? io.selection : undefined,
         workspace,
         engine,
@@ -798,6 +798,7 @@ function App() {
       setState(previous => previous && ({
         ...previous, tasks: [task, ...previous.tasks.filter(item => item.id !== task.id)],
       }));
+      setWriteFolder("");
       drafts.current.delete(draftKey);
       setPrompt("");
       setSkill("");
@@ -1321,7 +1322,7 @@ function App() {
                 onClick={() => {
                   if (busy || !leaveDocument()) return;
                   restoreDraft("project:" + w.id);
-                  setDrawer(false);
+                  setDrawer(true); setFileQuery(""); setAIEngaged(true);
                   setProjectOnly(true);
                   setWorkspace(w.id);
                   setActivePanel("workspace");
@@ -1513,10 +1514,31 @@ function App() {
                   <button key={t.id} onClick={() => activateTask(t)}>{taskLabel(t)}</button>)}
               </div>}
               <div className="file-first-actions">
+                  {state.local && (
+                    <button
+                      className="primary-button"
+                      data-testid="open-workspace"
+                      disabled={busy || !!uploads}
+                      onClick={async () => {
+                        if (await addWorkspace(true)) {
+                          setProjectOnly(true);
+                          setProjectsOpen(true);
+                          setSidebarOpen(false);
+                          setAIEngaged(true);
+                          setFileQuery("");
+                          setDrawer(true);
+                        }
+                      }}
+                    >
+                      <FolderOpen size={17} />
+                      {lang === "zh" ? "打开工作文件夹" : "Open work folder"}
+                    </button>
+                  )}
+
                 <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
               </div>
-              {lang === "zh" && state?.local && <WorkSamples/>}
+              {lang === "zh" && state?.local && !projectOnly && <WorkSamples/>}
               {recentFiles.length > 0 && (
                 <div className="file-first-recent" data-testid="recent-files">
                   <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
@@ -1719,6 +1741,69 @@ function App() {
             ? { display: "none" } : undefined}>
           <div className="dock-extras">
             {current && !isTerminal(current.status) && <ApprovalPrompt task={current.id} io={io} zh={lang === "zh"}/>}
+              {state.local && !nativeDocument && activePanel === "workspace" && (
+                <div className="workspace-local">
+                  {activeFolder && (
+                    <>
+                      <button
+                        title={activeFolder.path || activeFolder.name}
+                        disabled={busy}
+                        onClick={() => {
+                          setFileQuery("");
+                          setDrawer(true);
+                        }}
+                      >
+                        {lang === "zh" ? "浏览文件 · " : "Files · "}
+                        {activeFolder.path || activeFolder.name}
+                      </button>
+                      <WorkspaceHistory
+                        key={workspace}
+                        workspace={workspace}
+                        name={activeFolder.path || activeFolder.name}
+                        zh={lang === "zh"}
+                        blocked={busy || !!running || previewDirty || nativeDirty || !!uploads}
+                        onRestore={() => {
+                          setFile("");
+                          setWorkspaceFile(false);
+                          setPreviewTask(undefined);
+                          setFileQuery("");
+                          setDrawer(false);
+                          void api
+                            .files(workspace)
+                            .then((data) => setFiles(data.files || []))
+                            .catch((e) => setError(String(e)));
+                        }}
+                      />
+                      {accessLoaded &&
+                        !repeatOf &&
+                        (accessMode === "ask" ? (
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={writeFolder === workspace}
+                              disabled={busy || !!running}
+                              onChange={(e) => setWriteFolder(e.target.checked ? workspace : "")}
+                            />
+                            {lang === "zh"
+                              ? "本次自动写回新增和修改的文件"
+                              : "Write new and edited files back for this task"}
+                          </label>
+                        ) : (
+                          <span>
+                            {accessMode === "full"
+                              ? lang === "zh"
+                                ? "全自动写回，含删除"
+                                : "Auto-write including deletions"
+                              : lang === "zh"
+                                ? "自动写回新增和修改"
+                                : "Auto-write new and edited files"}
+                          </span>
+                        ))}
+                    </>
+                  )}
+                </div>
+              )}
+
             {targetPicker}
           </div>
           <Composer
@@ -1800,14 +1885,14 @@ function App() {
           {drawerChanges.length ? (
             <>
               <div className="drawer-section-label">
-                {c.changes.toUpperCase()}
+                {lang==="zh"?"任务改动 · 只读快照":"TASK CHANGES · READ-ONLY"}
               </div>
               {drawerChanges.map((x) => (
                 <button
                   key={x.path}
                   title={x.path}
-                  aria-current={file === x.path ? "true" : undefined}
-                  className={`file-row ${file === x.path ? "active" : ""}`}
+                  aria-current={!workspaceFile && file === x.path ? "true" : undefined}
+                  className={`file-row ${!workspaceFile && file === x.path ? "active" : ""}`}
                   onClick={() => showFile(x.path, true)}
                 >
                   <FileText size={15} />
@@ -1817,20 +1902,14 @@ function App() {
               ))}
             </>
           ) : null}
-          <div className="drawer-section-label">{c.files.toUpperCase()}</div>
+          <div className="drawer-section-label">{lang==="zh"?"工作文件夹 · 当前文件":"WORK FOLDER · CURRENT FILES"}</div>
           {drawerFiles.map((path) => (
             <button
               key={path}
               title={path}
-              aria-current={file === path ? "true" : undefined}
-              className={`file-row ${file === path ? "active" : ""}`}
-              onClick={() =>
-                showFile(
-                  path,
-                  !!current &&
-                    (current.status === "done" || current.status === "applied" || current.status === "rejected"),
-                )
-              }
+              aria-current={workspaceFile && file === path ? "true" : undefined}
+              className={`file-row ${workspaceFile && file === path ? "active" : ""}`}
+              onClick={() => showFile(path, false)}
             >
               <FileText size={15} />
               <span>{path}</span>

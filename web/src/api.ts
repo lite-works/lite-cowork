@@ -73,6 +73,7 @@ export const api = {
       body: JSON.stringify({ token }),
     }),
   createTask: (input: {
+    workspaceWriteback?: boolean;
     nativeTools?: import("./NativeTools").Selection;
     requireSandbox?: boolean;
     workspace: string;
