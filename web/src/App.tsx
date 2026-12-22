@@ -1,3 +1,4 @@
+import { WindowBar } from "./WindowBar";
 import { WorkspaceHistory } from "./WorkspaceHistory";
 import { WorkSamples } from "./WorkPreview";
 import { ApprovalPrompt, Capabilities, Targets, useNativeTools } from "./NativeTools";
@@ -1404,7 +1405,7 @@ function App() {
         />
       )}
       <main className={`main-column ${!current && !nativeDocument && activePanel === "workspace" ? "task-home" : ""}`}>
-        <header className="topbar">
+        <WindowBar zh={lang === "zh"}>
           <button
             className="icon-button mobile-only"
             data-testid="menu" aria-expanded={sidebarOpen}
@@ -1443,7 +1444,7 @@ function App() {
             </button>
             </>}
           </div>
-        </header>
+        </WindowBar>
         {(error || refreshFailure) && (
           <div className="toast-stack">
             {refreshFailure && (
