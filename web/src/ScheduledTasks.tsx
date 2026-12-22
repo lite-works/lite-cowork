@@ -1,4 +1,4 @@
-import { api } from "./api";
+import { api, request as call } from "./api";
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Clock3, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import type { Lang } from "./viewers/language";
@@ -6,6 +6,7 @@ import "./scheduled-tasks.css";
 
 type Schedule = {
   workspace?: string;
+  recipeVersion?: number;
   id: string;
   name: string;
   kind: "prompt" | "app";
@@ -24,15 +25,6 @@ type Schedule = {
   result?: string;
 };
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
-  if (!response.ok) throw new Error((await response.text()) || `${response.status} ${response.statusText}`);
-  return response.json() as Promise<T>;
-}
 
 const text = {
   en: { title: "Scheduled tasks", subtitle: "Run prompts or LiteApps on a schedule.", add: "New schedule", name: "Name", nameDefault: "Scheduled task", task: "Prompt", app: "LiteApp", newsEditor: "News Editor", modePrompt: "Prompt task", modeApp: "App automation", action: "Action", when: "Schedule", once: "Once", daily: "Every day", weekly: "Every week", time: "Time", weekday: "Day", days: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], save: "Save schedule", cancel: "Cancel", loading: "Loading schedules…", empty: "No scheduled tasks yet.", run: "Run now", pause: "Pause", resume: "Resume", delete: "Delete", flow: "News flow", example: "Daily News", region: "Region", stories: "Stories", drafts: "Drafts ready for review", error: "Could not load schedules.", status: { pending: "Pending", running: "Running", done: "Complete", error: "Failed" } },
@@ -177,7 +169,7 @@ export function ScheduledTasks({ recipe, lang, onClose, folders, initialWorkspac
     {loading ? <div className="scheduled-empty"><RefreshCw size={18}/>{t.loading}</div> : rows.length === 0 ? <div className="scheduled-empty"><Clock3 size={20}/>{t.empty}</div> : <div className="schedule-list">{rows.map(row => {
       const cadenceLabel = row.cadence === "weekly" ? `${t.weekly} · ${t.days[row.weekday ?? 0]}` : row.cadence === "daily" ? t.daily : t.once;
       const nextRunLabel = row.nextRun ? new Date(row.nextRun).toLocaleString(lang === "zh" ? "zh-CN" : "en-US") : "";
-      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}</h2>{row.workspace && <small>{folders.find(f=>f.id===row.workspace)?.name || row.workspace}</small>}<p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{newsMessage(row.lastError, lang)}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3>{!row.flow?.length && !row.lastRun && <p>{lang === "zh" ? "运行结束后将在此显示结果" : "Results appear here when the run finishes."}</p>}<ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{newsMessage(step.label, lang)}</li>)}</ol>{row.result && !row.lastError && <button type="button" className="secondary-button" onClick={() => void api.openApps("news").catch(e => setError(e.message))}>{lang === "zh" ? "打开新闻编辑器" : "Open News Editor"}</button>}{row.result && <p className="news-detail">{newsMessage(row.result, lang)}</p>}</section>}<RunHistory openTask={openTask} id={row.id} lang={lang}/></article>;
+      return <article className="schedule-card" key={row.id}><header><div><h2>{row.name}{row.recipeVersion ? ` · v${row.recipeVersion}` : ""}</h2>{row.workspace && <small>{folders.find(f=>f.id===row.workspace)?.name || row.workspace}</small>}<p>{row.enabled ? `${cadenceLabel} · ${row.time}` : (lang === "zh" ? "已暂停" : "Paused")}{nextRunLabel ? ` · ${nextRunLabel}` : ""}</p></div><div className="schedule-actions"><button type="button" aria-label={t.run} title={t.run} disabled={busy} onClick={() => void mutate(row.id, "run")}><Play size={15}/></button><button type="button" aria-label={row.enabled ? t.pause : t.resume} title={row.enabled ? t.pause : t.resume} disabled={busy} onClick={() => void mutate(row.id, "toggle")}><Clock3 size={15}/></button><button type="button" aria-label={t.delete} title={t.delete} disabled={busy} onClick={() => void mutate(row.id, "delete")}><Trash2 size={15}/></button></div></header>{row.lastError && <p className="scheduled-error">{newsMessage(row.lastError, lang)}</p>}{row.kind === "app" && row.appId === "news" && <section className="news-flow"><h3>{t.flow}</h3>{!row.flow?.length && !row.lastRun && <p>{lang === "zh" ? "运行结束后将在此显示结果" : "Results appear here when the run finishes."}</p>}<ol role="list">{(row.flow ?? []).map((step, i) => <li key={`${step.label}-${i}`} className={`flow-${step.status}`}><span aria-hidden="true">{step.status === "done" ? "✓" : step.status === "error" ? "!" : "·"}</span><span className="flow-status">{t.status[step.status]}: </span>{newsMessage(step.label, lang)}</li>)}</ol>{row.result && !row.lastError && <button type="button" className="secondary-button" onClick={() => void api.openApps("news").catch(e => setError(e.message))}>{lang === "zh" ? "打开新闻编辑器" : "Open News Editor"}</button>}{row.result && <p className="news-detail">{newsMessage(row.result, lang)}</p>}</section>}<RunHistory openTask={openTask} id={row.id} lang={lang}/></article>;
     })}</div>}
   </main>;
 }

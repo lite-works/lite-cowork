@@ -35,9 +35,15 @@ The service and its protocol decide which agent engine can be used. Anthropic se
 
 For OpenRouter the address is fixed and the model defaults to `@preset/auto`, the preset named `auto` in your workspace. That path needs a preset configured in the workspace; if there is none, enter a specific model instead. To use OpenRouter's own general-purpose router, enter `openrouter/auto`. Any other model id works as well. A custom base URL always needs an explicit model.
 
-## Optional Lite IO
+## Working with local files
 
-Lite IO is an optional local capability. When it is installed and enabled, a task may read one window or one Chrome tab you selected and may request one action at a time. Every action needs your approval in the app, and one approval covers exactly one action. The capability is off until you install a reviewed local package and turn a surface on, and it never contacts a remote service. See [Lite IO](docs/lite-io.md) for the install rules, the host routes and the safety limits.
+Choose **Ask** for a conversation without file or desktop access. Choose **Work** and select the folder you want to change. Review the proposed changes before applying them. In **Deliveries**, search for the original instructions, file name or date. Open the task and use **Versions** to narrow the folder history to that task.
+
+To repeat a successful task, save a skill, remove private examples and replace changing values with parameters such as `{{month}}`. Preview the completed instructions before inserting them into a draft or scheduling a run. Check the folder and version when setting a schedule.
+
+## Desktop and browser access
+
+The Windows MCP and Chrome DevTools integrations depend on local runtimes. Check their status in Settings. Discovery alone does not grant access to any window or tab. If a target is unavailable, leave it unselected or resolve the connection before starting. Restoring a file version cannot undo actions in another application.
 
 ## Optional Lite Cowork Apps
 
