@@ -93,11 +93,12 @@ function RunHistory({id, lang,openTask}: {id:string; lang: Lang;openTask:(id:str
   </details>;
 }
 
-export function ScheduledTasks({ recipe, lang, onClose, folders, initialWorkspace, openTask }: { lang: Lang; onClose: () => void; folders:import("./types").Workspace[];recipe?:import("./Recipes").Recipe;initialWorkspace:string;openTask:(id:string)=>void }) {
+export function ScheduledTasks({ recipe:initialRecipe, lang, onClose, folders, initialWorkspace, openTask }: { lang: Lang; onClose: () => void; folders:import("./types").Workspace[];recipe?:import("./Recipes").Recipe;initialWorkspace:string;openTask:(id:string)=>void }) {
   const t = text[lang];
   const [rows, setRows] = useState<Schedule[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [recipe,setRecipe] = useState(initialRecipe);
   const [editing, setEditing] = useState(!!recipe);
   const [kind, setKind] = useState<"prompt" | "app">("prompt");
   const [workspace,setWorkspace] = useState(recipe?.workspace||initialWorkspace);
@@ -130,7 +131,7 @@ export function ScheduledTasks({ recipe, lang, onClose, folders, initialWorkspac
     event.preventDefault(); setBusy(true); setError("");
     try {
       await call("/api/schedules", { method: "POST", body: JSON.stringify({ name: name || (kind === "app" ? t.example : t.nameDefault), kind, recipeId:recipe?.id, recipeVersion:recipe?.version, params:recipe?.params, workspace:kind==="prompt"?workspace:undefined, prompt: kind === "prompt" ? prompt : undefined, appId: kind === "app" ? appId : undefined, action: kind === "app" ? action : undefined, config: kind === "app" ? { region, count: Number(count), language } : undefined, cadence, time, weekday: cadence === "weekly" ? weekday : undefined, enabled: true }) });
-      setEditing(false); setName(""); setPrompt(""); await refresh();
+      setEditing(false); setRecipe(undefined); setName(""); setPrompt(""); await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : t.error); } finally { setBusy(false); }
   };
   const mutate = async (id: string, actionName: "run" | "toggle" | "delete") => {
@@ -144,9 +145,11 @@ export function ScheduledTasks({ recipe, lang, onClose, folders, initialWorkspac
   };
 
   return <main className="scheduled-page" data-testid="scheduled-tasks-page">
-    <header className="scheduled-head"><button className="top-action" onClick={onClose} aria-label={lang === "zh" ? "返回" : "Back"}><ArrowLeft size={18}/></button><div><h1>{t.title}</h1><p>{t.subtitle}</p></div><button className="primary-button" data-testid="schedule-new" onClick={() => setEditing(true)}><Plus size={16}/>{t.add}</button></header>
+    <header className="scheduled-head"><button className="top-action" onClick={onClose} aria-label={lang === "zh" ? "返回" : "Back"}><ArrowLeft size={18}/></button><div><h1>{t.title}</h1><p>{t.subtitle}</p></div><button className="primary-button" data-testid="schedule-new" disabled={editing || busy} onClick={() => {setRecipe(undefined);setName("");setPrompt("");setEditing(true)}}><Plus size={16}/>{t.add}</button></header>
     {error && <div className="scheduled-error" role="alert">{error}</div>}
     {editing && <form className="schedule-form" onSubmit={create}>
+      {recipe && <strong>{recipe.name} · v{recipe.version}</strong>}
+      <small>{lang==="zh"?"本机时间":"Local time"} · {Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
       <div hidden={!!recipe} className={recipe?"":"schedule-tabs"}><button type="button" className={kind === "prompt" ? "active" : ""} aria-pressed={kind === "prompt"} onClick={() => setKind("prompt")}>{t.modePrompt}</button><button type="button" className={kind === "app" ? "active" : ""} aria-pressed={kind === "app"} onClick={() => setKind("app")}>{t.modeApp}</button></div>
       {kind==="prompt" && <label>{lang==="zh"?"工作区":"Workspace"}<select disabled={!!recipe} required value={workspace} onChange={e=>setWorkspace(e.target.value)}>
         <option value="">{lang==="zh"?"请选择工作区":"Choose a workspace"}</option>
