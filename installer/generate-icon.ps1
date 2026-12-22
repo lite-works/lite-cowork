@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string] $SourcePng = (Join-Path $PSScriptRoot 'lite-cowork-icon-source.png'),
+    [string] $SourcePng = (Join-Path $PSScriptRoot 'lite-cowork-icon-transparent.png'),
     [string] $IconPath = (Join-Path $PSScriptRoot 'lile.ico'),
     [string] $WebPngPath = (Join-Path $PSScriptRoot '..\web\public\lite-cowork-icon.png'),
     [string] $PreviewPath
@@ -58,17 +58,6 @@ function New-SquarePngBytes([Drawing.Bitmap] $Artwork, [int] $Size) {
     $highGraphics.CompositingQuality = [Drawing.Drawing2D.CompositingQuality]::HighQuality
     $highGraphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
     $highGraphics.PixelOffsetMode = [Drawing.Drawing2D.PixelOffsetMode]::Half
-    $radius = [float]($renderSize * 0.21)
-    $diameter = 2 * $radius
-    $tilePath = [Drawing.Drawing2D.GraphicsPath]::new()
-    $tilePath.AddArc(0.0, 0.0, $diameter, $diameter, 180.0, 90.0)
-    $tilePath.AddArc(($renderSize - $diameter), 0.0, $diameter, $diameter, 270.0, 90.0)
-    $tilePath.AddArc(($renderSize - $diameter), ($renderSize - $diameter), $diameter, $diameter, 0.0, 90.0)
-    $tilePath.AddArc(0.0, ($renderSize - $diameter), $diameter, $diameter, 90.0, 90.0)
-    $tilePath.CloseFigure()
-    $tileBrush = [Drawing.SolidBrush]::new([Drawing.Color]::White)
-    $highGraphics.FillPath($tileBrush, $tilePath)
-    $highGraphics.SetClip($tilePath)
     $highGraphics.DrawImage($Artwork, [Drawing.Rectangle]::new(0, 0, $renderSize, $renderSize), 0, 0, $Artwork.Width, $Artwork.Height, [Drawing.GraphicsUnit]::Pixel)
     $highGraphics.ResetClip()
 
@@ -83,7 +72,7 @@ function New-SquarePngBytes([Drawing.Bitmap] $Artwork, [int] $Size) {
     $stream = [IO.MemoryStream]::new()
     $bitmap.Save($stream, [Drawing.Imaging.ImageFormat]::Png)
     $bytes = $stream.ToArray()
-    $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose(); $highGraphics.Dispose(); $highResolution.Dispose(); $tileBrush.Dispose(); $tilePath.Dispose()
+    $stream.Dispose(); $graphics.Dispose(); $bitmap.Dispose(); $highGraphics.Dispose(); $highResolution.Dispose()
     return ,$bytes
 }
 
@@ -143,15 +132,9 @@ $sourceBytes = [IO.File]::ReadAllBytes($sourceFullPath)
 $sourceHash = (Get-FileHash -LiteralPath $sourceFullPath -Algorithm SHA256).Hash
 $sourceImage = [Drawing.Bitmap]::FromFile($sourceFullPath)
 if ($sourceImage.Width -ne $sourceImage.Height) { throw "Source PNG must be square; got $($sourceImage.Width)x$($sourceImage.Height)." }
-$bounds = Get-SourceArtworkBounds $sourceImage
-$margin = [int][Math]::Ceiling([Math]::Max($bounds.Width, $bounds.Height) * 0.06)
-$cropSize = [Math]::Min($sourceImage.Width, [Math]::Max($bounds.Width, $bounds.Height) + 2 * $margin)
-$centerX = ($bounds.Left + $bounds.Right) / 2.0; $centerY = ($bounds.Top + $bounds.Bottom) / 2.0
-$cropLeft = [int][Math]::Floor($centerX - $cropSize / 2.0); $cropTop = [int][Math]::Floor($centerY - $cropSize / 2.0)
-$cropLeft = [Math]::Max(0, [Math]::Min($sourceImage.Width - $cropSize, $cropLeft))
-$cropTop = [Math]::Max(0, [Math]::Min($sourceImage.Height - $cropSize, $cropTop))
-$crop = $sourceImage.Clone([Drawing.Rectangle]::new($cropLeft, $cropTop, $cropSize, $cropSize), [Drawing.Imaging.PixelFormat]::Format32bppArgb)
-$cropRectangle = [Drawing.Rectangle]::new($cropLeft, $cropTop, $cropSize, $cropSize)
+$cropSize = $sourceImage.Width
+$cropLeft = 0; $cropTop = 0
+$crop = $sourceImage.Clone([Drawing.Rectangle]::new(0, 0, $cropSize, $cropSize), [Drawing.Imaging.PixelFormat]::Format32bppArgb)
 $sizes = @(16, 20, 24, 32, 36, 40, 48, 64, 96, 128, 256)
 $frames = @($sizes | ForEach-Object { [pscustomobject]@{ Size=[int]$_; Data=(New-SquarePngBytes $crop ([int]$_)) } })
 $newIcoBytes = New-IcoBytes $frames
@@ -209,3 +192,4 @@ Write-Output "SOURCE_SHA256=$sourceHash"
 Write-Output "CROP=$($cropLeft),$($cropTop),$($cropSize)x$($cropSize); PADDING=$($margin)px"
 Write-Output "ICO=$([IO.Path]::GetFullPath($IconPath)); FRAMES=$sizesString"
 Write-Output "WEB_PNG=$([IO.Path]::GetFullPath($WebPngPath)); SIZE=512x512"
+

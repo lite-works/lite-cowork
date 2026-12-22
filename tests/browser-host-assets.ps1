@@ -9,7 +9,7 @@ Add-Type -AssemblyName System.Drawing
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $browser = (Resolve-Path -LiteralPath $BrowserPath).Path
 $iconPath = Join-Path $root 'installer\lile.ico'
-$sourcePngPath = Join-Path $root 'installer\lite-cowork-icon-source.png'
+$sourcePngPath = Join-Path $root 'installer\lite-cowork-icon-transparent.png'
 $webPngPath = Join-Path $root 'web\public\lite-cowork-icon.png'
 $sourcePath = Join-Path $root 'installer\browser\Browser.cs'
 $expectedSizes = @(16, 20, 24, 32, 36, 40, 48, 64, 96, 128, 256)
@@ -28,48 +28,29 @@ function Read-IconSizes([byte[]] $Bytes) {
         if ([BitConverter]::ToString($frameBytes, 0, 8) -ne '89-50-4E-47-0D-0A-1A-0A') { throw "ICO frame $($width)x$($height) is not PNG-backed." }
         $frameStream = [IO.MemoryStream]::new([byte[]]$frameBytes); $frameImage = [Drawing.Image]::FromStream($frameStream)
         if ($frameImage.Width -ne $width -or $frameImage.Height -ne $height) { throw "ICO frame directory size mismatch at $($width)x$($height)." }
-        Assert-RoundedTile ([Drawing.Bitmap]$frameImage) "ICO $($width)x$($height)"
+        Assert-TransparentArtwork ([Drawing.Bitmap]$frameImage) "ICO $($width)x$($height)"
         $frameImage.Dispose(); $frameStream.Dispose()
         $sizes += $width
     }
     return ,$sizes
 }
 
-function Assert-RoundedTile([Drawing.Bitmap] $Image, [string] $Label) {
-    $right = ($Image.Width - 1)
-    $bottom = ($Image.Height - 1)
-    foreach ($point in @(@(0, 0), @($right, 0), @(0, $bottom), @($right, $bottom))) {
-        if ($Image.GetPixel($point[0], $point[1]).A -ne 0) { throw "$Label has a non-transparent rounded corner." }
+function Assert-TransparentArtwork([Drawing.Bitmap] $Image, [string] $Label) {
+    foreach ($point in @(@(0,0), @([int]($Image.Width*0.10), [int]($Image.Height*0.10)), @([int]($Image.Width*0.90), [int]($Image.Height*0.10)))) {
+        if ($Image.GetPixel($point[0], $point[1]).A -ne 0) { throw "$Label has opaque background at $($point -join ',')." }
     }
-    $centerX = [int]($Image.Width / 2)
-    $centerY = [int]($Image.Height / 2)
-    $centerAlpha = $Image.GetPixel($centerX, $centerY).A
-    $topEdgeAlpha = $Image.GetPixel($centerX, 0).A
-    if ($centerAlpha -ne 255) { throw "$Label tile center is not opaque (alpha $centerAlpha)." }
-    if ($topEdgeAlpha -lt 232) { throw "$Label top-center edge is not near-opaque (alpha $topEdgeAlpha)." }
-    if ($Image.Width -ge 64) {
-        $limit = [Math]::Min($Image.Width - 1, [int][Math]::Ceiling($Image.Width * 0.24))
-        $hasAntialiasedEdge = $false
-        for ($y = 0; $y -le $limit -and -not $hasAntialiasedEdge; $y++) {
-            for ($x = 0; $x -le $limit; $x++) {
-                $alpha = $Image.GetPixel($x, $y).A
-                if ($alpha -gt 0 -and $alpha -lt 255) { $hasAntialiasedEdge = $true; break }
-            }
-        }
-        if (-not $hasAntialiasedEdge) { throw "$Label rounded edge has no antialiasing." }
-    }
+    if ($Image.Width -ge 48 -and $Image.GetPixel([int]($Image.Width/2), [int]($Image.Height/2)).A -lt 100) { throw "$Label has no visible center artwork." }
 }
-
 if (-not (Test-Path -LiteralPath $iconPath -PathType Leaf)) { throw 'Source ICO is missing.' }
 $iconSizes = Read-IconSizes ([IO.File]::ReadAllBytes($iconPath))
 if ((Compare-Object $expectedSizes $iconSizes).Count -ne 0) { throw "Unexpected ICO frames: $($iconSizes -join ', ')" }
 if (-not (Test-Path -LiteralPath $sourcePngPath -PathType Leaf)) { throw 'Canonical two-swift PNG source is missing.' }
 $sourceHash = (Get-FileHash -LiteralPath $sourcePngPath -Algorithm SHA256).Hash
-if ($sourceHash -ne '9C419B9F21649CE25A1A9739F3E3F1CF911BED336ECAB93327E84ACD51A0B7C1') { throw "Canonical source PNG changed: $sourceHash" }
+if ($sourceHash -ne 'BF40D18350ED671BF24856936812231D083C66BBDB4036F7C557A077D9EAC340') { throw "Canonical source PNG changed: $sourceHash" }
 if (-not (Test-Path -LiteralPath $webPngPath -PathType Leaf)) { throw 'Generated web/PWA icon is missing.' }
 $webImage = [Drawing.Image]::FromFile($webPngPath)
 if ($webImage.Width -ne 512 -or $webImage.Height -ne 512) { throw "Generated web icon must be 512x512, got $($webImage.Width)x$($webImage.Height)." }
-Assert-RoundedTile ([Drawing.Bitmap]$webImage) '512px web icon'
+Assert-TransparentArtwork ([Drawing.Bitmap]$webImage) '512px web icon'
 $webImage.Dispose()
 if (Test-Path -LiteralPath (Join-Path $root 'web\public\favicon.svg')) { throw 'The old cat favicon.svg remains in shipped assets.' }
 $index = Get-Content -LiteralPath (Join-Path $root 'web\index.html') -Raw
@@ -80,7 +61,9 @@ $launcherBuild = Get-Content -LiteralPath (Join-Path $root 'installer\build.ps1'
 $browserBuild = Get-Content -LiteralPath (Join-Path $root 'installer\browser\build.ps1') -Raw
 if ($index -notmatch '<link rel="icon" type="image/png" href="/lite-cowork-icon\.png"') { throw 'HTML favicon is not wired to the swift PNG.' }
 if ($vite -notmatch "includeAssets: \['lite-cowork-icon\.png'\]" -or $vite -notmatch "src: '/lite-cowork-icon\.png'.*type: 'image/png'") { throw 'PWA manifest does not include the swift PNG icon.' }
-if ([regex]::Matches($app, '/lite-cowork-icon\.png').Count -ne 4) { throw 'Workspace brand marks do not all use the swift PNG.' }
+if ([regex]::Matches($app, '/lite-cowork-icon\.png').Count -ne 5) { throw 'Expected five App brand marks to use the transparent PNG.' }
+$miniApps = Get-Content -LiteralPath (Join-Path $root 'web\src\MiniApps.tsx') -Raw
+if ($miniApps -notmatch '/lite-cowork-icon\.png') { throw 'Mini Apps brand mark does not use the transparent PNG.' }
 if ($setup -notmatch 'SetupIconFile=\{#RepoRoot\}\\installer\\lile\.ico' -or $launcherBuild -notmatch '-ico \(Join-Path \$PSScriptRoot ''lile\.ico''\)') { throw 'Inno Setup or launcher build is not wired to the generated swift ICO.' }
 if ($browserBuild -notmatch '"/win32icon:\$icon"' -or $browserBuild -notmatch '"/resource:\$icon,LileBrowser\.lile\.ico"') { throw 'WebView2 host window/taskbar icon is not wired to the generated swift ICO.' }
 
@@ -151,3 +134,8 @@ try {
 finally { $resource.Dispose() }
 
 Write-Output 'PASS: source PNG hash, 512px web/PWA icon, workspace references, launcher/Setup/browser ICO wiring and old-favicon removal; compiled PE manifest, DPI path, security checks and all 11 decoded ICO frames including 24/36/48px selection.'
+
+
+
+
+
