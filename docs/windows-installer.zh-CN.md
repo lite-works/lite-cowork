@@ -1,13 +1,13 @@
 # Lite Cowork 普通 Windows 安装包制作与验收
 
-适用于 Windows x64 普通公开版。按主线 `dde572a` 的脚本整理。安装时只需要发给用户一个 **Lite-Cowork-Setup.exe**，目标是整个 EXE 小于 **500,000,000 字节**。校验文件随版本归档，用户无需打开它。不要把源码目录、开发工具、密钥或用户数据打进安装包。
+Lite Cowork 主程序和自动化依赖分开安装、独立更新。日常升级只需下载主程序安装包。首次使用桌面或浏览器自动化时，可运行依赖安装包。
 
 ## 先看清楚哪些东西需要随包走
 
 | 环节 | 需要什么 |
 | --- | --- |
 | 构建电脑 | Windows 10/11 x64、PowerShell 7.4+、Go 1.26.3 或更高的 1.26 系列、Node.js 22.12+、npm、Git、已登录的 GitHub CLI（查询 PR 和发布记录）、可联网下载依赖。浏览器宿主编译还要有 Windows .NET Framework 的 C# 编译器。 |
-| 安装包 | 内嵌前端的 Go 主程序、启动器、浏览器宿主及 DLL、微软 WebView2 x64 完整离线安装程序、中英文快速入门和示例。 |
+| 安装包 | 内嵌前端的 Go 主程序、启动器、浏览器宿主及 DLL、微软 WebView2 x64 完整离线安装程序、中英文快速入门和示例。WebView2 用于显示应用界面。网页任务由 Chrome 执行。 |
 | 用户电脑 | Windows x64，系统具备 .NET Framework 4.6.2 或更高版本。安装器检查此组件，缺失时需先补齐。WebView2 缺失时由包内程序安装。 |
 | 本地编辑和基础 AI | 本地编辑可断网。普通文字对话和报告问答无需用户安装 Docker、Go、Python、Node.js 或开发工具。云端 AI 仍要配置可达的服务、模型和自己的密钥。 |
 | 其他功能 | 执行隔离脚本仍需 Docker。0.4.5 候选版已支持无 Docker 发送多附件和通过 /read、/edit 指定文本文件。普通包不包含私有业务应用。只有明确制作私有版时才传 `-LiteAppsDir` 并校验签名包。 |
@@ -48,7 +48,7 @@ if ($LASTEXITCODE -ne 0) { throw '构建失败，不得使用目录中遗留的 
 
 版本号以发布计划为准。不要依赖脚本的旧默认版本。普通发布不传 `-UseExistingWebDist`，这样脚本会执行 `npm ci` 和 `npm run build`。只有已在同一份最终源码上刚完成前端构建并核对成功，才能跳过这一步。
 
-[构建脚本](../installer/build.ps1) 会准备 Inno Setup 7.1.1、编译 WebView2 宿主、准备运行时、生成图标、构建主程序与启动器，最后调用 [Inno Setup 配方](../installer/lile.iss)。本机已有对应版本的编译器时可传 `-CompilerRoot` 指向包含 `ISCC.exe` 的目录。
+[构建脚本](../installer/build.ps1) 会准备 Inno Setup 7.1.1、编译 WebView2 宿主、准备运行时、生成图标、构建主程序与启动器，最后调用 [Inno Setup 配方](../installer/lile.iss)。本机已有对应版本的编译器时可传 `-CompilerRoot` 指向包含 `ISCC.exe` 的目录。WebView2 用于显示应用界面。网页任务由 Chrome 执行。
 
 **最容易踩的坑是 WebView2。** SDK、加载器 DLL 和约 2 MB 的在线引导程序都不能代替完整运行时。在线引导程序和离线包可能有相同的发布者和原始文件名。当前主线下载微软 x64 完整包（LinkId 2124701），在 `build/browser-deps/` 缓存，检查文件大小至少 100 MiB、原始文件名和微软签名，再放进安装包。缓存校验失败时，只移走报错指明的缓存文件后重新构建。每次记录运行时 SHA-256，微软更新下载内容后重新验收。
 
