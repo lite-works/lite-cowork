@@ -1,4 +1,5 @@
-import { ApprovalPrompt, Capabilities, Targets, useLiteIO } from "./LiteIO";
+import { WorkSamples } from "./WorkPreview";
+import { ApprovalPrompt, Capabilities, Targets, useNativeTools } from "./NativeTools";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
 import {
   lazy,
@@ -664,7 +665,7 @@ function App() {
     void bootstrap();
   }, [loadState, syncProviderConfig]);
   const running = state?.tasks.some(task => task.status === "queued" || task.status === "running");
-  const io = useLiteIO(!!state?.local && (aiEngaged || !!current || modal === "settings"), !!state?.local && !!running);
+  const io = useNativeTools(!!state?.local && (aiEngaged || !!current || modal === "settings"), !!state?.local && !!running);
   useEffect(() => { io.select({}); }, [selected, workspace, engine, aiEngaged]);
   const targetPicker = <Targets io={io} zh={lang === "zh"} disabled={busy}/>;
   useEffect(() => {
@@ -786,7 +787,7 @@ function App() {
         }
       }
       const task = await api.createTask({
-        liteIO: io.selection.desktop || io.selection.browser ? io.selection : undefined,
+        nativeTools: io.selection.desktop || io.selection.browser ? io.selection : undefined,
         workspace,
         engine,
         prompt: prompt.trim(),
@@ -1515,6 +1516,7 @@ function App() {
                 <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
               </div>
+              {lang === "zh" && state?.local && <WorkSamples/>}
               {recentFiles.length > 0 && (
                 <div className="file-first-recent" data-testid="recent-files">
                   <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>

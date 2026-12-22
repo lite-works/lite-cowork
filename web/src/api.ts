@@ -73,7 +73,7 @@ export const api = {
       body: JSON.stringify({ token }),
     }),
   createTask: (input: {
-    liteIO?: import("./LiteIO").Selection;
+    nativeTools?: import("./NativeTools").Selection;
     requireSandbox?: boolean;
     workspace: string;
     engine: "claude" | "codex";
