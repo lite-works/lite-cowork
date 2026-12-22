@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {request} from "./api";
 import type {Task,Workspace} from "./types";
-export type Recipe={id:string;version:number;workspace:string;name:string;prompt:string;enabled:boolean};
+export type Recipe={id:string;version:number;workspace:string;name:string;prompt:string;enabled:boolean;params?:Record<string,string>};
 export function Recipes({source,folders,zh,useDraft,schedule}:{
   source?:Task;folders:Workspace[];zh:boolean;
   useDraft:(workspace:string,prompt:string)=>void;schedule:(item:Recipe)=>void;
@@ -45,7 +45,7 @@ export function Recipes({source,folders,zh,useDraft,schedule}:{
       <pre>{result}</pre>
       <small>{t("工作区","Workspace")} · {folders.find(f=>f.id===selected.workspace)?.name}</small>
       <button className="primary-button" disabled={keys.some(k=>typeof params[k]!=="string" || !params[k].trim())} onClick={()=>useDraft(selected.workspace,result)}>{t("放入任务草稿","Insert into work draft")}</button>
-      <button className="secondary-button" disabled={keys.some(k=>typeof params[k]!=="string" || !params[k].trim())} onClick={()=>schedule({...selected,prompt:result})}>{t("设置定时任务","Schedule")}</button>
+      <button className="secondary-button" disabled={keys.some(k=>typeof params[k]!=="string" || !params[k].trim())} onClick={()=>schedule({...selected,prompt:result,params})}>{t("设置定时任务","Schedule")}</button>
     </> : <>
       {!rows.length&&!error&&<p>{t("在已完成的工作中点「保存为技能」，核对步骤后就可以重复使用。","Choose Save as skill on a completed task to review and reuse its steps.")}</p>}
       {rows.map(r=>{

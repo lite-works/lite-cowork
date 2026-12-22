@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { host } from "./WindowBar";
 
 export function useVoiceShortcut() {
+  const [shortcut,setShortcut]=useState(()=>localStorage.getItem("lc-voice-key")==="v"?"v":"space");
+  const register=shortcut==="v"?"lc:voice-on-v":"lc:voice-on";
   const [enabled,setEnabled]=useState(false);
   const [available,setAvailable]=useState(false);
   const [failed,setFailed]=useState(false);
@@ -11,9 +13,9 @@ export function useVoiceShortcut() {
       const value=(event as MessageEvent).data;
       if(value==="lc:normal" || value==="lc:maximized") {
         setAvailable(true);
-        if(localStorage.getItem("lc-voice")==="on" && !enabled) host?.postMessage("lc:voice-on");
+        if(localStorage.getItem("lc-voice")==="on" && !enabled) host?.postMessage(register);
       }
-      if(value==="lc:off") setAvailable(false);
+      if(value==="lc:off") { setAvailable(false);setEnabled(false); }
       if(value==="lc:voice-enabled"||value==="lc:voice-disabled"||value==="lc:voice-error"){
         setFailed(value==="lc:voice-error");
         setEnabled(value==="lc:voice-enabled");
@@ -22,8 +24,13 @@ export function useVoiceShortcut() {
     };
     host.addEventListener("message",listener);
     return ()=>host?.removeEventListener("message",listener);
-  },[enabled]);
-  return {available,failed,enabled,toggle:()=>host?.postMessage(enabled?"lc:voice-off":"lc:voice-on")};
+  },[enabled,register]);
+  return {available,failed,enabled,shortcut,choose:(key:string)=>{
+    if(enabled)return;
+    localStorage.setItem("lc-voice-key",key);
+    setShortcut(key);
+    setFailed(false);
+  },toggle:()=>host?.postMessage(enabled?"lc:voice-off":register)};
 }
 
 export function VoiceDraft({zh,folder,blocked,insert}:{

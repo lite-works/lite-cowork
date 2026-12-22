@@ -409,7 +409,7 @@ function App() {
   const [projectOnly, setProjectOnly] = useState(false);
   const memoryFromSettings = useRef(false);
   const submitting = useRef(false);
-  type Draft = {prompt:string; skill:string; repeatOf:string};
+  type Draft = {intent:'ask'|'work'; prompt:string; skill:string; repeatOf:string};
   const drafts = useRef(new Map<string, Draft>());
   const [savedDrafts, setSavedDrafts] = useState<Array<Draft & {workspace:string}>>([]);
   const keepProjectDraft = (id: string) => {
@@ -449,6 +449,8 @@ function App() {
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
     localStorage.getItem("lile-engine") === "codex" ? "codex" : "claude",
   );
+  const [intent,setIntent] = useState<"ask"|"work">("work");
+  const asking = intent === "ask";
   const [skill, setSkill] = useState("");
   const [uploads, setUploads] = useState(0);
   const lastUploadError = useRef("");
@@ -523,14 +525,15 @@ function App() {
   const restoreDraft = (key: string) => {
     const draft = drafts.current.get(key);
     setPrompt(draft?.prompt || "");
+    setIntent(draft?.intent ?? "work");
     setSkill(draft?.skill || "");
     setRepeatOf(draft?.repeatOf || "");
     setSuggestions(null);
   };
   useLayoutEffect(() => {
-    if (prompt) drafts.current.set(draftKey, {prompt, skill, repeatOf});
+    if (prompt) drafts.current.set(draftKey, {prompt, skill, repeatOf,intent});
     else drafts.current.delete(draftKey);
-  }, [draftKey, prompt, skill, repeatOf]);
+  }, [draftKey, prompt, skill, repeatOf,intent]);
   useLayoutEffect(() => {
     const node = threadScroll.current;
     if (!node || !selected) return;
@@ -682,9 +685,10 @@ function App() {
     const refresh = () => {
       if (!document.hidden) void loadState(aiEngaged || modal === "settings");
     };
-    // The selected task has an event stream. Poll only while work is active,
-    // to catch background tasks and missed terminal events.
-    const id = running ? window.setInterval(refresh, 5000) : undefined;
+    // A schedule may start while the foreground session is idle.
+    const id = window.setInterval(running ? refresh : () => {
+      if (!document.hidden) void loadState(false);
+    }, running ? 5000 : 30000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(id);
@@ -704,7 +708,7 @@ function App() {
     };
   }, [state?.local]);
   useEffect(() => {
-    if (!workspace) {
+    if (asking || !workspace) {
       setFiles([]);
       return;
     }
@@ -716,7 +720,7 @@ function App() {
     return () => {
       active = false;
     };
-  }, [workspace, current?.id, current?.status]);
+  }, [asking, workspace, current?.id, current?.status]);
   useEffect(() => {
     if (!selected || !current) return;
     const source = new EventSource(
@@ -772,8 +776,6 @@ function App() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowedEngineKey]);
-  const [intent,setIntent] = useState<"ask"|"work">("work");
-  const asking = intent === "ask";
   const [writeFolder,setWriteFolder] = useState("");
   const activeFolder=state?.workspaces.find(w=>w.id===workspace);
   useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
@@ -1114,7 +1116,7 @@ function App() {
   const activateTask = (task: Task) => {
     if (busy || !leaveDocument()) return false;
     restoreDraft(task.id);
-    setIntent(task.intent==="ask" || task.chatOnly ? "ask" : "work");
+    setIntent(drafts.current.get(task.id)?.intent ?? (task.intent==="ask" || task.chatOnly ? "ask" : "work"));
     setActivePanel("workspace");
     setSelected(task.id);
     if (workspace !== task.workspace) setProjectOnly(false);
@@ -1530,6 +1532,7 @@ function App() {
                     keepProjectDraft(workspace);
                     setPrompt(draft.prompt);
                     setIntent("work");
+                    setIntent(draft.intent);
                     setSkill(draft.skill);
                     setRepeatOf(draft.repeatOf);
                     input.current?.focus();
@@ -1792,6 +1795,7 @@ function App() {
                       </button>
                       <WorkspaceHistory
                         key={workspace}
+                        taskId={current?.id}
                         workspace={workspace}
                         name={activeFolder.path || activeFolder.name}
                         zh={lang === "zh"}
@@ -2027,7 +2031,8 @@ function App() {
           schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
           useDraft={(folder,text)=>{
             if(busy || !leaveDocument())return;
-            keepProjectDraft(workspace);
+            if(!selected) keepProjectDraft(workspace);
+            if(selected || folder!==workspace) keepProjectDraft(folder);
             setWorkspace(folder);setSelected(null);setActivePanel("workspace");setDrawer(false);
             setIntent("work");setSkill("");setRepeatOf("");setWriteFolder("");io.select({});
             setPrompt(text);setAIEngaged(true);setModal(null);setSidebarOpen(false);
@@ -2137,7 +2142,13 @@ function App() {
           </div>
           {voice.available && <div className="settings-group">
             <label><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
-              {lang==="zh"?"全局语音草稿 · Ctrl + Alt + 空格":"Global voice draft · Ctrl + Alt + Space"}</label>
+              {lang==="zh"?"全局语音草稿":"Global voice draft"}</label>
+            <label>{lang==="zh"?"快捷键（关闭后可更改）":"Shortcut (disable to change)"}
+              <select disabled={voice.enabled} value={voice.shortcut} onChange={e=>voice.choose(e.target.value)}>
+                <option value="space">Ctrl + Alt + {lang==="zh"?"空格":"Space"}</option>
+                <option value="v">Ctrl + Alt + V</option>
+              </select>
+            </label>
             <small>{lang==="zh"?"仅按快捷键时启动 Windows 在线听写。":"Starts Windows online dictation only when invoked."}</small>
             {voice.failed && <p role="alert">{lang==="zh"?"快捷键注册失败，请检查是否被占用。":"Shortcut registration failed. Check for conflicts."}</p>}
           </div>}

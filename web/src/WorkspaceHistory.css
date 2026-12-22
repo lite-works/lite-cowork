@@ -52,7 +52,7 @@
   justify-content: space-between;
   font-size: 17px;
 }
-.workspace-history input {
+.workspace-history input[type="search"] {
   width: 100%;
   padding: 11px;
   border: 1px solid var(--line);

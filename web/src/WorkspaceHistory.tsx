@@ -13,16 +13,19 @@ type Version = {
 export function WorkspaceHistory({
   workspace,
   name,
+  taskId,
   zh,
   blocked,
   onRestore,
 }: {
   workspace: string;
   name: string;
+  taskId?: string;
   zh: boolean;
   blocked: boolean;
   onRestore: () => void;
 }) {
+  const [onlyTask, filterTask] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const [list, setList] = useState<Version[]>([]),
     [query, search] = useState(""),
@@ -39,6 +42,7 @@ export function WorkspaceHistory({
   }
   async function open() {
     dialog.current?.showModal();
+    filterTask(false);
     search("");
     notify("");
     select(undefined);
@@ -82,7 +86,7 @@ export function WorkspaceHistory({
       setBusy(false);
     }
   }
-  const shown = list.filter((v) =>
+  const shown = list.filter((v) => (!onlyTask || v.task === taskId) &&
     [v.prompt, v.task, v.created, ...v.paths]
       .join(" ")
       .toLowerCase()
@@ -115,6 +119,7 @@ export function WorkspaceHistory({
         <p>
           <bdi>{name}</bdi>
         </p>
+        {taskId && <label><input type="checkbox" checked={onlyTask} disabled={busy} onChange={e=>{filterTask(e.target.checked); select(undefined)}}/> {t('只看当前任务的版本','Only versions from this task')}</label>}
         <input
           type="search"
           value={query}
@@ -133,7 +138,7 @@ export function WorkspaceHistory({
           <p>{t("处理中…", "Working…")}</p>
         ) : !shown.length && !notice ? (
           <p>
-            {query
+            {query || onlyTask
               ? t("没有匹配的版本", "No matches")
               : t(
                   "这个文件夹还没有版本记录",

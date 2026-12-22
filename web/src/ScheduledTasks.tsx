@@ -137,7 +137,7 @@ export function ScheduledTasks({ recipe, lang, onClose, folders, initialWorkspac
   const create = async (event: React.FormEvent) => {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      await call("/api/schedules", { method: "POST", body: JSON.stringify({ name: name || (kind === "app" ? t.example : t.nameDefault), kind, recipeId:recipe?.id, recipeVersion:recipe?.version, workspace:kind==="prompt"?workspace:undefined, prompt: kind === "prompt" ? prompt : undefined, appId: kind === "app" ? appId : undefined, action: kind === "app" ? action : undefined, config: kind === "app" ? { region, count: Number(count), language } : undefined, cadence, time, weekday: cadence === "weekly" ? weekday : undefined, enabled: true }) });
+      await call("/api/schedules", { method: "POST", body: JSON.stringify({ name: name || (kind === "app" ? t.example : t.nameDefault), kind, recipeId:recipe?.id, recipeVersion:recipe?.version, params:recipe?.params, workspace:kind==="prompt"?workspace:undefined, prompt: kind === "prompt" ? prompt : undefined, appId: kind === "app" ? appId : undefined, action: kind === "app" ? action : undefined, config: kind === "app" ? { region, count: Number(count), language } : undefined, cadence, time, weekday: cadence === "weekly" ? weekday : undefined, enabled: true }) });
       setEditing(false); setName(""); setPrompt(""); await refresh();
     } catch (e) { setError(e instanceof Error ? e.message : t.error); } finally { setBusy(false); }
   };
