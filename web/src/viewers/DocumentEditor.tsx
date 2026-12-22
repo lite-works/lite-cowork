@@ -187,7 +187,7 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
-      const finalValue = kind === 'xlsx' || kind === 'docx' || kind === 'pptx'
+      const finalValue = kind === 'pdf' || kind === 'xlsx' || kind === 'docx' || kind === 'pptx'
         ? await (officeFlushRef.current?.() ?? Promise.resolve(asBytes(value)))
         : savedBytes(value, source);
       const headers: Record<string, string> = {
@@ -225,7 +225,7 @@ export function DocumentEditor({
     setSaving(true);
     setError('');
     try {
-      const finalValue = editing && (kind === 'xlsx' || kind === 'docx' || kind === 'pptx')
+      const finalValue = editing && (kind === 'pdf' || kind === 'xlsx' || kind === 'docx' || kind === 'pptx')
         ? await (officeFlushRef.current?.() ?? Promise.resolve(asBytes(value)))
         : editing ? savedBytes(value, source) : source;
       if (saveAs) {
@@ -254,7 +254,7 @@ export function DocumentEditor({
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        void (saveAs ? saveCopy() : saveInPlace());
+        void (saveAs || kind === 'pdf' ? saveCopy() : saveInPlace());
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -264,7 +264,7 @@ export function DocumentEditor({
   const editorContent = () => {
     const update = (next: EditorValue) => setValue(next);
     if (textKind(kind)) return <WritingEditor documentId={documentId} value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
-    if (kind === 'pdf') return <PdfEditor bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
+    if (kind === 'pdf') return <PdfEditor registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
     return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} saving={saving} onChange={bytes => update(bytes)} registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} documentId={documentId}/>;
   };
 
@@ -281,7 +281,7 @@ export function DocumentEditor({
         <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
       </div> : <div className="document-editor-actions">
         {dirty && <span className="document-editor-unsaved" data-testid="dirty-indicator" role="status" aria-live="polite">{t('Unsaved', '未保存')}</span>}
-        {!saveAs && <button data-testid="save-in-place" className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>}
+        {!saveAs && kind !== 'pdf' && <button data-testid="save-in-place"  className="document-button document-primary" type="button" disabled={saving || !dirty || !accessReady} onClick={() => void saveInPlace()}><Check size={13}/>{saving ? t('Saving…', '保存中…') : t('Save', '保存')}</button>}
         <button data-testid="save-copy" className="document-button" type="button" disabled={saving} onClick={() => void saveCopy()}><Save size={13}/>{saving ? t('Saving…', '保存中…') : saveAs ? t('Save As…', '另存为…') : t('Save a copy', '另存副本')}</button>
         <button data-testid="discard-edit" className="document-button document-muted" type="button" disabled={saving} onClick={() => dirty ? setDiscarding(true) : onDiscard()}><X size={13}/>{t('Discard', '放弃')}</button>
       </div>}
