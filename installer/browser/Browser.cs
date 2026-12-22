@@ -123,6 +123,8 @@ namespace LileBrowser
         private readonly string appData;
         private readonly string externalData;
         private readonly bool appMode;
+        private bool pageCaptionReady;
+        private bool restoringFrame;
         private bool chineseUi;
         private readonly bool allowLoopbackForSmoke;
         private readonly bool voiceDryRun;
@@ -132,6 +134,12 @@ namespace LileBrowser
         private int voiceSeq;
         private string voiceDocId;
         private DateTime lastVoiceSent = DateTime.MinValue;
+        private bool voiceHotkeysEnabled;
+        private bool voiceSpaceEnabled;
+        private bool voiceVEnabled;
+        private DateTime voiceHotkeyGrantUntil = DateTime.MinValue;
+        private const int VoiceHotkeySpaceId = 0x4C31;
+        private const int VoiceHotkeyVId = 0x4C32;
         private readonly TabControl tabs = new TabControl();
         private readonly FlowLayoutPanel toolbar = new FlowLayoutPanel {
             Dock = DockStyle.Top, Height = 38, Padding = new Padding(5, 4, 5, 2), WrapContents = false
@@ -206,11 +214,18 @@ namespace LileBrowser
             status.Height = 20;
             status.Padding = new Padding(6, 2, 0, 0);
             status.Text = "Ready";
+            SizeChanged += delegate
+            {
+                BrowserTab current = CurrentView();
+                if (pageCaptionReady && current != null && current.View.CoreWebView2 != null)
+                    try { current.View.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "lc:maximized" : "lc:normal"); }
+                    catch (InvalidOperationException) { }
+            };
             Controls.Add(tabs);
             Controls.Add(status);
             Controls.Add(toolbar);
             UpdateWorkspaceChrome(null);
-            FormClosing += delegate { foreach (BrowserTab item in views.ToArray()) item.View.Dispose(); };
+            FormClosing += delegate { DisableVoiceHotkeys(); foreach (BrowserTab item in views.ToArray()) item.View.Dispose(); };
         }
 
         public async Task StartAsync(string initialAddress)
@@ -273,7 +288,29 @@ namespace LileBrowser
             }
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.AreDefaultScriptDialogsEnabled = true;
-            core.Settings.IsWebMessageEnabled = false;
+            core.Settings.IsWebMessageEnabled = tab.Kind == ViewKind.App;
+            if (tab.Kind == ViewKind.App)
+            {
+                core.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    Uri messageSource;
+                    if (tab != CurrentView() || views.Count != 1 || tab.View.Source == null
+                        || !TryHttpUri(e.Source, out messageSource) || !SameOrigin(messageSource, appOrigin)) return;
+                    string command;
+                    try { command = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
+                    if (command == "lc:ready")
+                    {
+                        SetCaptionReady(true);
+                        PostCaptionState(tab);
+                        return;
+                    }
+                    if (command == "lc:voice-on") { EnableVoiceHotkeys(tab); return; }
+                    if (command == "lc:voice-on-v") { EnableVoiceHotkeyV(tab); return; }
+                    if (command == "lc:voice-off") { DisableVoiceHotkeys(); NotifyHost(tab, "lc:voice-disabled"); return; }
+                    if (command == "lc:focused") { HandleVoiceHotkeyFocus(tab); return; }
+                    HandleCaptionMessage(tab, command);
+                };
+            }
             core.Settings.IsStatusBarEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = tab.Kind == ViewKind.External;
             core.Settings.IsZoomControlEnabled = true;
@@ -315,13 +352,14 @@ namespace LileBrowser
                 bool valid = TryHttpUri(e.Uri, out targetUri);
                 if (tab.Kind == ViewKind.App)
                 {
+                    SetCaptionReady(false);
                     // A new document invalidates any pending voice click grant.
                     voiceDocId = null;
                     voiceSeq = 0;
                     if ((valid && SameOrigin(targetUri, appOrigin)) || IsSameAppBlob(e.Uri)) return;
                     e.Cancel = true;
                     if (valid && e.IsUserInitiated && !IsAppOrigin(targetUri))
-                        OpenExternalTab(e.Uri);
+                        OpenSystemBrowser(targetUri);
                     else
                         SetStatus("Blocked navigation away from the local app.");
                     return;
@@ -340,7 +378,9 @@ namespace LileBrowser
                 if (!TryHttpUri(e.Uri, out targetUri))
                     SetStatus("Blocked a pop-up that did not use an HTTP(S) address.");
                 else if (tab.Kind == ViewKind.App && IsAppOrigin(targetUri))
-                    OpenAppTab(e.Uri);
+                    tab.View.CoreWebView2.Navigate(targetUri.AbsoluteUri);
+                else if (tab.Kind == ViewKind.App)
+                    OpenSystemBrowser(targetUri);
                 else if ((IsAppOrigin(targetUri) || IsLoopback(targetUri.Host)) && !allowLoopbackForSmoke)
                     SetStatus("Blocked a pop-up to the local app or a loopback address.");
                 else
@@ -351,6 +391,8 @@ namespace LileBrowser
             core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)
             {
                 if (!tab.FirstNavigation.Task.IsCompleted) tab.FirstNavigation.TrySetResult(e.IsSuccess);
+                if (e.IsSuccess && tab.Kind == ViewKind.App && tab == CurrentView() && views.Count == 1 && tab.View.Source != null && SameOrigin(tab.View.Source, appOrigin))
+                    try { tab.View.CoreWebView2.PostWebMessageAsString("lc:probe"); } catch (InvalidOperationException) { }
                 UpdateToolbar();
             };
             core.DocumentTitleChanged += async delegate
@@ -397,6 +439,47 @@ namespace LileBrowser
                 await InitializeTab(tab, target);
             }
             catch (Exception ex) { ShowStartupError(ex); }
+        }
+
+        private void OpenSystemBrowser(Uri target)
+        {
+            Uri validated;
+            if (target == null || !TryHttpUri(target.AbsoluteUri, out validated) || IsAppOrigin(validated))
+            {
+                SetStatus("Only public HTTP(S) links can be opened in Chrome.");
+                return;
+            }
+            target = validated;
+            string dryRunPath = Environment.GetEnvironmentVariable("LILE_BROWSER_EXTERNAL_DRYRUN_FILE");
+            if (!string.IsNullOrWhiteSpace(dryRunPath))
+            {
+                try { File.AppendAllText(Path.GetFullPath(dryRunPath), target.AbsoluteUri + Environment.NewLine, Encoding.UTF8); }
+                catch (Exception ex) { SetStatus("Could not record external link test: " + ex.Message); return; }
+                return;
+            }
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            string[] candidates = new string[] {
+                Path.Combine(local, "Google", "Chrome", "Application", "chrome.exe"),
+                Path.Combine(programFiles, "Google", "Chrome", "Application", "chrome.exe"),
+                Path.Combine(programFilesX86, "Google", "Chrome", "Application", "chrome.exe")
+            };
+            string chrome = candidates.FirstOrDefault(File.Exists);
+            if (chrome == null)
+            {
+                SetStatus("Google Chrome is not installed. External links were not opened.");
+                return;
+            }
+            try
+            {
+                ProcessStartInfo start = new ProcessStartInfo();
+                start.FileName = chrome;
+                start.Arguments = "\"" + target.AbsoluteUri.Replace("\"", "") + "\"";
+                start.UseShellExecute = false;
+                Process.Start(start);
+            }
+            catch (Exception ex) { SetStatus("Could not open this link in Chrome: " + ex.Message); }
         }
 
         private async void OpenAppTab(string target)
@@ -603,16 +686,193 @@ namespace LileBrowser
             tabs.Appearance = singleWorkspace ? TabAppearance.FlatButtons : TabAppearance.Normal;
             tabs.SizeMode = singleWorkspace ? TabSizeMode.Fixed : TabSizeMode.Normal;
             tabs.ItemSize = singleWorkspace ? new System.Drawing.Size(1, 1) : System.Drawing.Size.Empty;
+            if (!singleWorkspace) SetCaptionReady(false);
+            else if (!pageCaptionReady && selected != null && selected.View.CoreWebView2 != null && selected.View.Source != null && SameOrigin(selected.View.Source, appOrigin))
+                try { selected.View.CoreWebView2.PostWebMessageAsString("lc:probe"); } catch (InvalidOperationException) { }
         }
+
+        private bool IsTrustedCaptionPage(BrowserTab tab, string source)
+        {
+            Uri uri;
+            return appMode && tab != null && tab == CurrentView() && tab.Kind == ViewKind.App && views.Count == 1
+                && pageCaptionReady && TryHttpUri(source, out uri) && SameOrigin(uri, appOrigin);
+        }
+
+        private void SetCaptionReady(bool ready)
+        {
+            if (!appMode || restoringFrame) return;
+            bool allowed = ready && views.Count == 1 && CurrentView() != null && CurrentView().Kind == ViewKind.App;
+            if (pageCaptionReady == allowed) return;
+            if (!allowed) DisableVoiceHotkeys();
+            BrowserTab oldTab = views.FirstOrDefault(v => v.Kind == ViewKind.App);
+            if (!allowed && pageCaptionReady && oldTab != null && oldTab.View.CoreWebView2 != null)
+                try { oldTab.View.CoreWebView2.PostWebMessageAsString("lc:off"); } catch (InvalidOperationException) { }
+            pageCaptionReady = allowed;
+            restoringFrame = true;
+            try
+            {
+                FormBorderStyle = allowed ? FormBorderStyle.None : FormBorderStyle.Sizable;
+                if (allowed)
+                {
+                    int style = GetWindowLong(Handle, -16);
+                    style = (style & ~0x00C00000) | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000;
+                    SetWindowLong(Handle, -16, style);
+                    SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0027);
+                }
+            }
+            finally { restoringFrame = false; }
+        }
+
+        private void PostCaptionState(BrowserTab tab)
+        {
+            if (tab == null || tab.View.CoreWebView2 == null || tab != CurrentView() || tab.Kind != ViewKind.App) return;
+            if (!IsTrustedCaptionPage(tab, tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)) return;
+            try { tab.View.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "lc:maximized" : "lc:normal"); }
+            catch (InvalidOperationException) { }
+        }
+
+        private void HandleCaptionMessage(BrowserTab tab, string command)
+        {
+            if (command == "lc:leave") { SetCaptionReady(false); return; }
+            if (!IsTrustedCaptionPage(tab, tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)) return;
+            if (command == "lc:minimize") WindowState = FormWindowState.Minimized;
+            else if (command == "lc:maximize") WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+            else if (command == "lc:close") Close();
+            else if (command == "lc:drag")
+            {
+                ReleaseCapture();
+                int x = Cursor.Position.X, y = Cursor.Position.Y;
+                IntPtr position = new IntPtr(((y & 0xffff) << 16) | (x & 0xffff));
+                SendMessage(Handle, 0x00A1, new IntPtr(2), position);
+            }
+            else if (command == "lc:menu")
+            {
+                IntPtr menu = GetSystemMenu(Handle, false);
+                if (menu != IntPtr.Zero)
+                {
+                    int selected = TrackPopupMenu(menu, 0x0100 | 0x0002, Cursor.Position.X, Cursor.Position.Y, 0, Handle, IntPtr.Zero);
+                    if (selected != 0) SendMessage(Handle, 0x0112, new IntPtr(selected), IntPtr.Zero);
+                }
+            }
+        }
+
+        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam);
+        [DllImport("user32.dll")] private static extern IntPtr GetSystemMenu(IntPtr hwnd, bool revert);
+        [DllImport("user32.dll")] private static extern int TrackPopupMenu(IntPtr menu, uint flags, int x, int y, int reserved, IntPtr hwnd, IntPtr rect);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x0312 && (message.WParam.ToInt32() == VoiceHotkeySpaceId || message.WParam.ToInt32() == VoiceHotkeyVId))
+            {
+                BrowserTab tab = CurrentView();
+                if (voiceHotkeysEnabled && IsTrustedCaptionPage(tab, tab == null || tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri))
+                {
+                    voiceHotkeyGrantUntil = DateTime.UtcNow.AddSeconds(3);
+                    NotifyHost(tab, "lc:dictate");
+                }
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == 0x0083 && pageCaptionReady)
+            {
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            if (message.Msg == 0x0084 && pageCaptionReady && WindowState != FormWindowState.Maximized)
+            {
+                int edge = Math.Max(6, (int)Math.Round(8 * DeviceDpi / 96.0));
+                int x = unchecked((short)((long)message.LParam & 0xffff));
+                int y = unchecked((short)(((long)message.LParam >> 16) & 0xffff));
+                System.Drawing.Rectangle r = Bounds;
+                bool left = x < r.Left + edge, right = x >= r.Right - edge;
+                bool top = y < r.Top + edge, bottom = y >= r.Bottom - edge;
+                if (top && left) { message.Result = new IntPtr(13); return; }
+                if (top && right) { message.Result = new IntPtr(14); return; }
+                if (bottom && left) { message.Result = new IntPtr(16); return; }
+                if (bottom && right) { message.Result = new IntPtr(17); return; }
+                if (left) { message.Result = new IntPtr(10); return; }
+                if (right) { message.Result = new IntPtr(11); return; }
+                if (top) { message.Result = new IntPtr(12); return; }
+                if (bottom) { message.Result = new IntPtr(15); return; }
+            }
+            base.WndProc(ref message);
+        }
+
+        private void EnableVoiceHotkeys(BrowserTab tab)
+        {
+            if (!IsTrustedCaptionPage(tab, tab == null || tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)) return;
+            DisableVoiceHotkeys();
+            voiceSpaceEnabled = RegisterHotKey(Handle, VoiceHotkeySpaceId, 0x0002 | 0x0001, 0x20);
+            voiceHotkeysEnabled = voiceSpaceEnabled;
+            NotifyHost(tab, voiceHotkeysEnabled ? "lc:voice-enabled" : "lc:voice-error");
+        }
+
+        private void EnableVoiceHotkeyV(BrowserTab tab)
+        {
+            if (!IsTrustedCaptionPage(tab, tab == null || tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)) return;
+            DisableVoiceHotkeys();
+            voiceVEnabled = RegisterHotKey(Handle, VoiceHotkeyVId, 0x0002 | 0x0001, 0x56);
+            voiceHotkeysEnabled = voiceVEnabled;
+            NotifyHost(tab, voiceHotkeysEnabled ? "lc:voice-enabled" : "lc:voice-error");
+        }
+
+        private void DisableVoiceHotkeys()
+        {
+            if (IsHandleCreated)
+            {
+                UnregisterHotKey(Handle, VoiceHotkeySpaceId);
+                UnregisterHotKey(Handle, VoiceHotkeyVId);
+            }
+            voiceHotkeysEnabled = false;
+            voiceSpaceEnabled = false;
+            voiceVEnabled = false;
+            voiceHotkeyGrantUntil = DateTime.MinValue;
+        }
+
+        private async void HandleVoiceHotkeyFocus(BrowserTab tab)
+        {
+            if (!voiceHotkeysEnabled || DateTime.UtcNow > voiceHotkeyGrantUntil || tab != CurrentView()
+                || !IsTrustedCaptionPage(tab, tab == null || tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)
+                || !IsForeground() || !IsExactAppPage(tab) || !tab.View.ContainsFocus) return;
+            voiceHotkeyGrantUntil = DateTime.MinValue;
+            string focused;
+            try { focused = await tab.View.CoreWebView2.ExecuteScriptAsync("(function(){var a=document.activeElement;return !!(a&&a.tagName==='TEXTAREA'&&a.matches('textarea[data-voice-draft]')&&a.closest('[data-voice-composer=\\\"hotkey\\\"]')&&document.hasFocus())})()"); }
+            catch (InvalidOperationException) { return; }
+            catch (System.Runtime.InteropServices.COMException) { return; }
+            if (!string.Equals(focused, "true", StringComparison.OrdinalIgnoreCase)) return;
+            DateTime releaseDeadline = DateTime.UtcNow.AddSeconds(1.2);
+            while (VoiceKeys.AnyModifierHeld() && DateTime.UtcNow < releaseDeadline) await Task.Delay(35);
+            if (VoiceKeys.AnyModifierHeld() || !voiceHotkeysEnabled
+                || tab != CurrentView() || !IsForeground() || !IsExactAppPage(tab) || !tab.View.ContainsFocus
+                || (DateTime.UtcNow - lastVoiceSent).TotalSeconds < 1.5) return;
+            lastVoiceSent = DateTime.UtcNow;
+            bool sent = SendVoiceShortcut("hotkey", (int)(DateTime.UtcNow.Ticks & 0x7fffffff));
+            NotifyVoiceResult(tab, sent ? (voiceDryRun ? "dry-run" : "submitted") : "failed", sent ? "" : "key-send-failed");
+        }
+
+        private static void NotifyHost(BrowserTab tab, string message)
+        {
+            if (tab == null || tab.View.IsDisposed || tab.View.CoreWebView2 == null) return;
+            try { tab.View.CoreWebView2.PostWebMessageAsString(message); }
+            catch (InvalidOperationException) { }
+        }
+
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr hwnd, int id, uint modifiers, uint key);
+        [DllImport("user32.dll", SetLastError = true)] private static extern bool UnregisterHotKey(IntPtr hwnd, int id);
 
         private void OpenBrowserTab()
         {
+            if (appMode) return;
             OpenExternalTab("https://www.example.com/");
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
-            if (keyData == (Keys.Control | Keys.T))
+            if (!appMode && keyData == (Keys.Control | Keys.T))
             {
                 OpenBrowserTab();
                 return true;
@@ -1002,9 +1262,9 @@ namespace LileBrowser
                 Application.Run(testForm);
                 return testForm.SmokeExitCode;
             }
-            if (args.Length != 2 || (args[0] != "--app" && args[0] != "--browse"))
+            if (args.Length != 2 || args[0] != "--app")
             {
-                MessageBox.Show("Usage: lile-browser.exe --app <URL> | --browse <URL>", "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("Usage: lile-browser.exe --app <local Lite Cowork URL>", "Lite Cowork", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return 2;
             }
             Uri initial;
@@ -1015,7 +1275,7 @@ namespace LileBrowser
             }
             try
             {
-                MainForm form = new MainForm(args[0] == "--app", initial.AbsoluteUri);
+                MainForm form = new MainForm(true, initial.AbsoluteUri);
                 form.Shown += async delegate
                 {
                     try { await form.StartAsync(initial.AbsoluteUri); }
