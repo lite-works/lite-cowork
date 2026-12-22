@@ -49,6 +49,9 @@ func (a *App) nativeToolsHTTP(w http.ResponseWriter, r *http.Request) error {
 	}
 	if req.Action == "check" {
 		s := m.Check(r.Context())
+		s = verifyNativeTargets(s, func(surface string) ([]liteio.Target, error) {
+			return m.Targets(r.Context(), surface)
+		})
 		a.nativeStatusMu.Lock()
 		a.nativeStatus = s
 		a.nativeStatusMu.Unlock()
@@ -75,6 +78,36 @@ func (a *App) nativeToolsHTTP(w http.ResponseWriter, r *http.Request) error {
 	}
 	respond(w, v, nil)
 	return nil
+}
+
+type nativeTargetLister func(surface string) ([]liteio.Target, error)
+
+// A tools/list handshake only proves that the MCP process responded. Mark a
+// surface ready only when its explicitly requested target enumeration also
+// succeeds and returns at least one usable target.
+func verifyNativeTargets(s liteio.NativeStatus, list nativeTargetLister) liteio.NativeStatus {
+	if s.WindowsDiscovered {
+		targets, err := list("desktop")
+		if err == nil && len(targets) > 0 {
+			s.Computer = true
+		} else {
+			s.ComputerIssue = "Windows MCP responded, but no usable desktop target is available"
+		}
+	}
+	if s.ChromeDiscovered {
+		targets, err := list("browser")
+		if err == nil && len(targets) > 0 {
+			s.Browser = true
+		} else {
+			s.BrowserIssue = "Chrome DevTools MCP responded, but no authorized Chrome tab is available"
+		}
+	}
+	if !s.Computer && !s.Browser {
+		s.Issue = "No native tool surface has a usable target"
+	} else {
+		s.Issue = ""
+	}
+	return s
 }
 
 func nativeCoreRoot() string {

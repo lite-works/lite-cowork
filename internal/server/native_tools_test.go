@@ -2,9 +2,34 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
+	"lile/internal/liteio"
 	"net/http"
 	"testing"
 )
+
+func TestNativeCheckRequiresUsableTargetsPerSurface(t *testing.T) {
+	base := liteio.NativeStatus{WindowsDiscovered: true, ChromeDiscovered: true}
+	checked := verifyNativeTargets(base, func(surface string) ([]liteio.Target, error) {
+		switch surface {
+		case "desktop":
+			return []liteio.Target{{ID: "w"}}, nil
+		case "browser":
+			return nil, errors.New("no authorized tabs")
+		default:
+			t.Fatalf("unexpected surface %q", surface)
+			return nil, nil
+		}
+	})
+	if !checked.Computer || checked.Browser || checked.ComputerIssue != "" || checked.BrowserIssue == "" {
+		t.Fatalf("per-surface availability was not validated: %+v", checked)
+	}
+
+	checked = verifyNativeTargets(base, func(string) ([]liteio.Target, error) { return nil, nil })
+	if checked.Computer || checked.Browser || checked.Issue == "" || checked.ComputerIssue == "" || checked.BrowserIssue == "" {
+		t.Fatalf("empty enumeration was marked ready: %+v", checked)
+	}
+}
 
 func TestNativeToolsGetUsesCachedStatusAndPostCheckUpdatesIt(t *testing.T) {
 	a, _, h := testApp(t)
