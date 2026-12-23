@@ -132,29 +132,28 @@ try {
     foreach ($name in @('lile-browser.exe','Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','LICENSE.txt','NOTICE.txt')) {
         if (-not (Test-Path (Join-Path $browserStage $name))) { throw "Browser build output is missing $name." }
     }
-    # Cache the full x64 Evergreen standalone runtime for offline installs.
-    # Both the bootstrapper and the standalone installer are Microsoft-signed
-    # EdgeUpdateSetup files, so reject a bootstrapper-sized payload as well.
-    $runtimeName = 'MicrosoftEdgeWebView2RuntimeInstallerX64.exe'
+    # Cache Microsoft's small Evergreen bootstrapper. The user consents in
+    # setup before it downloads and installs the current WebView2 Runtime.
+    $runtimeName = 'MicrosoftEdgeWebView2Setup.exe'
     $runtimeCache = Join-Path $build "browser-deps/$runtimeName"
     if (-not (Test-Path -LiteralPath $runtimeCache -PathType Leaf)) {
         $partial = "$runtimeCache.partial"
-        Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124701' -OutFile $partial
+        Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $partial
         Move-Item -LiteralPath $partial -Destination $runtimeCache
     }
     $runtimeFile = Get-Item -LiteralPath $runtimeCache
     $signature = Get-AuthenticodeSignature -LiteralPath $runtimeCache
-    if ($runtimeFile.Length -lt 100MB -or $runtimeFile.VersionInfo.OriginalFilename -ne 'MicrosoftEdgeUpdateSetup.exe' -or
+    if ($runtimeFile.Length -lt 1MB -or $runtimeFile.Length -gt 20MB -or $runtimeFile.VersionInfo.OriginalFilename -ne 'MicrosoftEdgeUpdateSetup.exe' -or
         $signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '^CN=Microsoft Corporation,') {
-        throw "Invalid offline Microsoft WebView2 Runtime installer. Remove the cached file at $runtimeCache and rebuild."
+        throw "Invalid Microsoft WebView2 Evergreen bootstrapper. Remove the cached file at $runtimeCache and rebuild."
     }
     $runtimeHash = (Get-FileHash -LiteralPath $runtimeCache -Algorithm SHA256).Hash
     $runtimeStage = Join-Path $build $runtimeName
     Copy-Item -LiteralPath $runtimeCache -Destination $runtimeStage -Force
     if ((Get-FileHash -LiteralPath $runtimeStage -Algorithm SHA256).Hash -ne $runtimeHash) {
-        throw 'Staged offline WebView2 installer differs from the verified cache.'
+        throw 'Staged WebView2 bootstrapper differs from the verified cache.'
     }
-    Write-Host "Offline WebView2 x64 SHA256 $runtimeHash"
+    Write-Host "Microsoft WebView2 Evergreen bootstrapper SHA256 $runtimeHash"
 
     Push-Location $repo
     try {

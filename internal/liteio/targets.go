@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +20,19 @@ import (
 type Target struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// TargetInfo validates and decodes one opaque, user-selected local target.
+func TargetInfo(token string) (Target, error) {
+	value, err := decodeTarget(token)
+	if err != nil {
+		return Target{}, err
+	}
+	label, _ := value["label"].(string)
+	if label == "" {
+		return Target{}, errors.New("selected native target has no label")
+	}
+	return Target{ID: token, Label: oneLine(label)}, nil
 }
 
 // The window list comes from the local window manager. Only visible windows
@@ -310,19 +324,12 @@ func validOrigin(origin string) bool {
 }
 
 // originOf returns the origin of one page address.
-func originOf(url string) string {
-	scheme, rest, ok := strings.Cut(url, "://")
-	if !ok || (scheme != "http" && scheme != "https") {
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Opaque != "" {
 		return ""
 	}
-	host := rest
-	if cut := strings.IndexAny(host, "/?#"); cut >= 0 {
-		host = host[:cut]
-	}
-	if host == "" {
-		return ""
-	}
-	return scheme + "://" + host
+	return u.Scheme + "://" + u.Host
 }
 
 // oneLine keeps a label on one line and short.

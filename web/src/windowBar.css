@@ -1,0 +1,19 @@
+.app-shell .topbar.lc-frame {
+  padding-right:0; min-height:46px; height:46px; gap:8px;
+  user-select:none; align-items:center;
+}
+.lc-frame .breadcrumbs {min-width:0; flex:1; overflow:hidden;white-space:nowrap}
+.lc-frame .breadcrumbs span {overflow:hidden;text-overflow:ellipsis}
+.lc-frame .top-actions {flex-shrink:0}
+.lc-frame .top-actions button {min-height:32px}
+.lc-caption {align-self:stretch;display:flex;flex:none;margin-left:4px}
+.lc-caption button {display:grid;place-items:center;background:transparent;color:var(--text);
+  border:0;border-radius:0;width:46px;padding:0}
+.lc-caption button:hover {background:color-mix(in srgb,currentColor 9%,transparent)}
+.lc-caption button:last-child:hover {color:white;background:#c42b1c}
+.lc-caption button:focus-visible {outline:2px solid var(--accent);outline-offset:-3px}
+@media(max-width:960px){
+  .lc-frame .top-actions button span {display:none}
+  .lc-frame .top-actions button {padding:4px; width:32px; justify-content:center}
+  .lc-caption button {width:38px}
+}

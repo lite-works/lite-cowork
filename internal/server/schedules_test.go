@@ -4,11 +4,30 @@ import (
 	"encoding/json"
 	"lile/internal/schedule"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
 	"time"
 )
+
+func addScheduleWorkspace(t *testing.T, h http.Handler) string {
+	t.Helper()
+	root := filepath.Join(t.TempDir(), "schedule-workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	w := request(t, h, http.MethodPost, "/api/workspaces", map[string]string{"path": root})
+	if w.Code != http.StatusOK {
+		t.Fatalf("add workspace: %d %s", w.Code, w.Body)
+	}
+	var project Project
+	if err := json.Unmarshal(w.Body.Bytes(), &project); err != nil || project.ID == "" {
+		t.Fatalf("decode workspace %s: %v", w.Body, err)
+	}
+	return project.ID
+}
 
 type schedulePayload struct {
 	ID      string         `json:"id"`
@@ -96,10 +115,40 @@ func TestSchedulesAPIRejectsInvalidDefinitions(t *testing.T) {
 	}
 }
 
+func TestSchedulePromptRequiresWorkspaceAndRejectsSecrets(t *testing.T) {
+	_, _, h := testApp(t)
+	root := filepath.Join(t.TempDir(), "schedule-workspace")
+	if err := os.Mkdir(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodPost, "/api/workspaces", map[string]string{"path": root}); w.Code != http.StatusOK {
+		t.Fatalf("workspace setup: %d %s", w.Code, w.Body)
+	}
+	base := map[string]any{"name": "task", "kind": "prompt", "prompt": "summarize files", "cadence": "daily", "time": "08:00", "enabled": true}
+	if w := request(t, h, http.MethodPost, "/api/schedules", base); w.Code != http.StatusBadRequest {
+		t.Fatalf("missing workspace status=%d body=%s", w.Code, w.Body)
+	}
+	base["workspace"] = "no-such-workspace"
+	if w := request(t, h, http.MethodPost, "/api/schedules", base); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad workspace status=%d body=%s", w.Code, w.Body)
+	}
+	base["workspace"] = "any"
+	base["prompt"] = "Authorization: Bearer abcdefghijklmnop"
+	if w := request(t, h, http.MethodPost, "/api/schedules", base); w.Code != http.StatusBadRequest {
+		t.Fatalf("secret prompt status=%d body=%s", w.Code, w.Body)
+	}
+	base["prompt"] = "summarize {{token}}"
+	base["params"] = map[string]string{"token": "ghp_123456789012345678901234567890123456"}
+	if w := request(t, h, http.MethodPost, "/api/schedules", base); w.Code != http.StatusBadRequest {
+		t.Fatalf("secret param status=%d body=%s", w.Code, w.Body)
+	}
+}
+
 func TestSchedulesAPITogglesAndDeletes(t *testing.T) {
 	_, _, h := testApp(t)
+	workspace := addScheduleWorkspace(t, h)
 	w := request(t, h, http.MethodPost, "/api/schedules", map[string]any{
-		"name": "Weekly report", "kind": "prompt", "prompt": "write the report", "cadence": "weekly", "time": "09:00", "enabled": true,
+		"name": "Weekly report", "kind": "prompt", "prompt": "write the report", "workspace": workspace, "cadence": "weekly", "time": "09:00", "enabled": true,
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("create status = %d: %s", w.Code, w.Body)
@@ -170,8 +219,9 @@ func TestSchedulesPersistAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	workspace := addScheduleWorkspace(t, a.Handler(fstest.MapFS{}))
 	w := request(t, a.Handler(fstest.MapFS{}), http.MethodPost, "/api/schedules", map[string]any{
-		"name": "Kept", "kind": "prompt", "prompt": "p", "cadence": "daily", "time": "08:00", "enabled": true,
+		"name": "Kept", "kind": "prompt", "prompt": "p", "workspace": workspace, "cadence": "daily", "time": "08:00", "enabled": true,
 	})
 	if w.Code != http.StatusOK {
 		t.Fatalf("create status = %d: %s", w.Code, w.Body)

@@ -1,5 +1,5 @@
 // Package pairing implements local bootstrap and persistent browser sessions
-// for the Lile single-user Windows host.
+// for the Lite Cowork single-user Windows host.
 package pairing
 
 import (
@@ -114,7 +114,7 @@ func (m *Manager) Bootstrap() string {
 }
 
 // IsLocal reports whether the peer and Host are directly loopback. Forwarded
-// requests are never considered local, even if a local proxy connects to Lile.
+// requests are never considered local, even if a local proxy connects to Lite Cowork.
 func IsLocal(r *http.Request) bool {
 	if r == nil || hasForwardingHeaders(r) {
 		return false

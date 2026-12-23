@@ -1,11 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"io"
 	"net/http"
 	"strings"
@@ -121,8 +123,28 @@ func (a *App) writeHTTP(w http.ResponseWriter, r *http.Request) error {
 	if _, err := hex.DecodeString(original); err != nil {
 		return errors.New("X-Original-SHA256 must contain the current file's SHA-256")
 	}
+	a.files.Lock()
+	defer a.files.Unlock()
+	taskID := strings.TrimSpace(r.Header.Get("X-Task-ID"))
+	if taskID == "" {
+		taskID = uuid.NewString()
+	}
+	before, err := captureWriteCheckpoint(a, workspaceID, root, taskID, r.Header.Get("X-Instruction"), "before", path)
+	if err != nil {
+		return fmt.Errorf("write checkpoint failed: %w", err)
+	}
 	if err := workspace.Replace(root, path, data, strings.ToLower(original)); err != nil {
 		return fmt.Errorf("save rejected: %w", err)
+	}
+	readback, err := workspace.Read(root, path)
+	if err != nil || !bytes.Equal(readback, data) {
+		return errors.New("saved file failed readback")
+	}
+	if _, err := captureWriteCheckpoint(a, workspaceID, root, taskID, r.Header.Get("X-Instruction"), "after", path); err != nil {
+		if _, rollbackErr := NewCheckpointStore(a.dir).Restore(workspaceID, before.ID, root); rollbackErr != nil {
+			return fmt.Errorf("after-write checkpoint failed (%v), rollback failed: %w", err, rollbackErr)
+		}
+		return fmt.Errorf("after-write checkpoint failed; write rolled back: %w", err)
 	}
 	respond(w, object{"path": path, "sha256": fmt.Sprintf("%x", sha256.Sum256(data))}, nil)
 	return nil

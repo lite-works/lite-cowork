@@ -1,4 +1,11 @@
-import { ApprovalPrompt, Capabilities, Targets, useLiteIO } from "./LiteIO";
+import { Recipes, type Recipe } from "./Recipes";
+import { ScheduledTasks } from "./ScheduledTasks";
+import { VoiceDraft, useVoiceShortcut } from "./VoiceDraft";
+import { Deliveries } from "./Deliveries";
+import { WindowBar } from "./WindowBar";
+import { WorkspaceHistory } from "./WorkspaceHistory";
+import { WorkSamples } from "./WorkPreview";
+import { ApprovalPrompt, Capabilities, Targets, useNativeTools } from "./NativeTools";
 import { EditorLanguage, initialLanguage, useEditorText, type Lang } from "./viewers/language";
 import {
   lazy,
@@ -70,7 +77,7 @@ const ReplyRenderer = lazy(() =>
 const BrainPanel = lazy(() =>
   import("./BrainPanel").then((m) => ({ default: m.BrainPanel })),
 );
-type Modal = "search" | "settings" | "skills" | "new-document" | null;
+type Modal = "recipes" | "schedules" | "search" | "settings" | "skills" | "new-document" | null;
 type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
 const isTerminal = (status: Task["status"]) =>
@@ -350,6 +357,7 @@ const errorMessages = new Map<string, string>([
 ]);
 
 function App() {
+  const voice = useVoiceShortcut();
   const [state, setState] = useState<AppState | null>(null);
   const [nativeDocument, setNativeDocument] = useState<NativeDocument | null>(null);
   const [previewTask, setPreviewTask] = useState<string>();
@@ -401,7 +409,7 @@ function App() {
   const [projectOnly, setProjectOnly] = useState(false);
   const memoryFromSettings = useRef(false);
   const submitting = useRef(false);
-  type Draft = {prompt:string; skill:string; repeatOf:string};
+  type Draft = {intent:'ask'|'work'; prompt:string; skill:string; repeatOf:string};
   const drafts = useRef(new Map<string, Draft>());
   const [savedDrafts, setSavedDrafts] = useState<Array<Draft & {workspace:string}>>([]);
   const keepProjectDraft = (id: string) => {
@@ -425,6 +433,9 @@ function App() {
   const c = copy[lang];
   const serviceText = (message: string) => message.replace(/openrouter(?:\s*[·/]?\s*@preset\/auto)?|@preset\/auto|badlands/gi, lang === "zh" ? "AI 服务" : "AI service");
   const localizeError = (message: string) => lang === "zh" ? errorMessages.get(message) ?? serviceText(message) : serviceText(message);
+  const [requestedRecipe,requestRecipe]=useState("");
+  const [recipeSource,setRecipeSource]=useState<Task>();
+  const [scheduledRecipe,setScheduledRecipe]=useState<Recipe>();
   const [modal, setModal] = useState<Modal>(null);
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
@@ -439,6 +450,8 @@ function App() {
   const [engine, setEngine] = useState<"claude" | "codex">(() =>
     localStorage.getItem("lile-engine") === "codex" ? "codex" : "claude",
   );
+  const [intent,setIntent] = useState<"ask"|"work">("work");
+  const asking = intent === "ask";
   const [skill, setSkill] = useState("");
   const [uploads, setUploads] = useState(0);
   const lastUploadError = useRef("");
@@ -513,14 +526,15 @@ function App() {
   const restoreDraft = (key: string) => {
     const draft = drafts.current.get(key);
     setPrompt(draft?.prompt || "");
+    setIntent(draft?.intent ?? "work");
     setSkill(draft?.skill || "");
     setRepeatOf(draft?.repeatOf || "");
     setSuggestions(null);
   };
   useLayoutEffect(() => {
-    if (prompt) drafts.current.set(draftKey, {prompt, skill, repeatOf});
+    if (prompt) drafts.current.set(draftKey, {prompt, skill, repeatOf,intent});
     else drafts.current.delete(draftKey);
-  }, [draftKey, prompt, skill, repeatOf]);
+  }, [draftKey, prompt, skill, repeatOf,intent]);
   useLayoutEffect(() => {
     const node = threadScroll.current;
     if (!node || !selected) return;
@@ -664,17 +678,20 @@ function App() {
     void bootstrap();
   }, [loadState, syncProviderConfig]);
   const running = state?.tasks.some(task => task.status === "queued" || task.status === "running");
-  const io = useLiteIO(!!state?.local && (aiEngaged || !!current || modal === "settings"), !!state?.local && !!running);
+  const io = useNativeTools(!!state?.local && (aiEngaged || !!current || modal === "settings"), !!state?.local && !!running);
   useEffect(() => { io.select({}); }, [selected, workspace, engine, aiEngaged]);
-  const targetPicker = <Targets io={io} zh={lang === "zh"} disabled={busy}/>;
+  const [needTab,requireTab]=useState(false);
+  useEffect(()=>requireTab(false),[prompt,workspace,selected,intent,io.selection.browser]);
+  const targetPicker = <Targets expanded={needTab} io={io} zh={lang === "zh"} disabled={busy}/>;
   useEffect(() => {
     if (!state) return;
     const refresh = () => {
       if (!document.hidden) void loadState(aiEngaged || modal === "settings");
     };
-    // The selected task has an event stream. Poll only while work is active,
-    // to catch background tasks and missed terminal events.
-    const id = running ? window.setInterval(refresh, 5000) : undefined;
+    // A schedule may start while the foreground session is idle.
+    const id = window.setInterval(running ? refresh : () => {
+      if (!document.hidden) void loadState(false);
+    }, running ? 5000 : 30000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       window.clearInterval(id);
@@ -694,24 +711,19 @@ function App() {
     };
   }, [state?.local]);
   useEffect(() => {
-    if (!workspace) {
+    if (asking || !workspace) {
       setFiles([]);
       return;
     }
     let active = true;
-    api
-      .files(
-        workspace,
-        current && ["done", "applied", "rejected"].includes(current.status)
-          ? current.id
-          : undefined,
-      )
-      .then((r) => active && setFiles(r.files || []))
-      .catch(() => active && setFiles([]));
+    setFiles([]);
+    api.files(workspace)
+      .then(r=>{if(active)setFiles(r.files||[])})
+      .catch(e=>{if(active)setError(String(e))});
     return () => {
       active = false;
     };
-  }, [workspace, current?.id, current?.status]);
+  }, [asking, workspace, current?.id, current?.status]);
   useEffect(() => {
     if (!selected || !current) return;
     const source = new EventSource(
@@ -767,10 +779,26 @@ function App() {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allowedEngineKey]);
-  const submit = async () => {
-    if (!prompt.trim() || !workspace || busy || uploads > 0 || submitting.current) return;
+  const [writeFolder,setWriteFolder] = useState("");
+  const activeFolder=state?.workspaces.find(w=>w.id===workspace);
+  useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
+  const submit = async (withoutTab=false) => {
+    if (!prompt.trim() || (!workspace && !asking) || busy || uploads > 0 || submitting.current) return;
     if (previewDirty) {
       setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
+      return;
+    }
+    const invoke=prompt.trim().match(/^(?:请)?(?:运行|使用|调用)(?:我的)?技能[：:\s]*(.+?)$|^run (?:my )?skill\s+(.+)$/i);
+    if(!asking && state?.local && !repeatOf && invoke){
+      requestRecipe((invoke[1]||invoke[2]).trim());
+      setRecipeSource(undefined);
+      setModal("recipes");
+      return;
+    }
+    const webTask=/(?:打开|登录|登陆|访问|浏览|前往|进入|帮我去).{0,18}(?:网站|网页|后台|平台|网店|邮箱|淘宝|京东|Chrome|https?:\/\/)|(?:open|visit|sign in to|log in to)\s+(?:https?:\/\/|chrome\b)|(?:从|去).{0,16}后台.{0,10}(?:下载|导出|查询)/i.test(prompt);
+    if(webTask && !withoutTab && !asking && state?.local && !repeatOf && !io.selection.browser){
+      requireTab(true);
+      setAIEngaged(true);
       return;
     }
     submitting.current = true;
@@ -786,17 +814,20 @@ function App() {
         }
       }
       const task = await api.createTask({
-        liteIO: io.selection.desktop || io.selection.browser ? io.selection : undefined,
+        intent,
+        workspaceWriteback: !asking && state?.local && accessLoaded && accessMode==="ask" && writeFolder===workspace && !repeatOf || undefined,
+        nativeTools: !asking && !repeatOf && (io.selection.desktop || io.selection.browser) ? io.selection : undefined,
         workspace,
         engine,
         prompt: prompt.trim(),
-        skill: skill || undefined,
+        skill: asking ? undefined : skill || undefined,
         parent: current?.workspace === workspace && current.engine === engine && current.status !== "rejected" ? current.id : undefined,
-        repeatOf: repeatOf || undefined,
+        repeatOf: asking ? undefined : repeatOf || undefined,
       });
       setState(previous => previous && ({
         ...previous, tasks: [task, ...previous.tasks.filter(item => item.id !== task.id)],
       }));
+      setWriteFolder("");
       drafts.current.delete(draftKey);
       setPrompt("");
       setSkill("");
@@ -835,6 +866,10 @@ function App() {
   };
   const addFile = async (picked?: File) => {
     if (!picked) return;
+    if (asking) {
+      setError(lang === "zh" ? "添加文件前，请切换到「帮我干活」。" : "Switch to Work before attaching a file.");
+      return;
+    }
     const previousFailure = lastUploadError.current;
     setError(message => message === previousFailure ? "" : message);
     if (!workspace) {
@@ -861,6 +896,7 @@ function App() {
   const handleType = (value: string) => {
     setPrompt(value);
     const tail = value.slice(value.lastIndexOf("\n") + 1);
+    if (asking) { setSuggestions(null); return; }
     if (tail.startsWith("/") && state?.skills.length) setSuggestions("skills");
     else if (tail.match(/(^|\s)@[^\s]*$/) && files.length)
       setSuggestions("files");
@@ -1096,6 +1132,7 @@ function App() {
   const activateTask = (task: Task) => {
     if (busy || !leaveDocument()) return false;
     restoreDraft(task.id);
+    setIntent(drafts.current.get(task.id)?.intent ?? (task.intent==="ask" || task.chatOnly ? "ask" : "work"));
     setActivePanel("workspace");
     setSelected(task.id);
     if (workspace !== task.workspace) setProjectOnly(false);
@@ -1210,7 +1247,7 @@ function App() {
                 aria-describedby={authError ? "access-hint access-error" : "access-hint"}
                 value={token}
                 onChange={(e) => { setToken(e.target.value); setAuthError(""); }}
-                placeholder="lile_…"
+                placeholder={lang === "zh" ? "输入本地访问令牌" : "Enter local access token"}
               />
             </label>
             {authError && <div id="access-error" role="alert">{localizeError(authError)}</div>}
@@ -1266,6 +1303,19 @@ function App() {
               <Settings2 size={16} />{c.settings}
             </button>
   </>;
+  const isTaskHome = !current && !nativeDocument && activePanel === "workspace";
+  const modePicker = (
+    <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
+      <button disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
+        onClick={()=>{setIntent("ask"); setWriteFolder(""); io.select({}); setSkill(""); setSuggestions(null); input.current?.focus()}}>
+        {lang==="zh"?"问一问":"Ask"}
+      </button>
+      <button disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
+        {lang==="zh"?"帮我干活":"Work"}
+      </button>
+      {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
+    </div>
+  );
   return (
     <EditorLanguage.Provider value={lang}>
     <div className={`app-shell ${collapsed ? "rail-hidden" : ""}`} data-theme={theme}
@@ -1284,6 +1334,13 @@ function App() {
             <X size={17} />
           </button>
         </div>
+        <Deliveries zh={lang==="zh"} tasks={tasks} folders={state.workspaces} open={activateTask}/>
+        {state.local && <button className="nav-row" onClick={()=>{requestRecipe("");setRecipeSource(undefined);setModal("recipes")}}>
+          <Sparkles size={16}/>{lang==="zh"?"我的技能":"My skills"}
+        </button>}
+        {state.local && <button className="nav-row" onClick={()=>{setScheduledRecipe(undefined);setModal("schedules")}}>
+          <History size={16}/>{lang==="zh"?"定时任务":"Schedules"}
+        </button>}
         <button className="new-task-button" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
           <MessageSquarePlus size={16} />
           <span>{c.new}</span>
@@ -1320,7 +1377,7 @@ function App() {
                 onClick={() => {
                   if (busy || !leaveDocument()) return;
                   restoreDraft("project:" + w.id);
-                  setDrawer(false);
+                  setDrawer(true); setFileQuery(""); setAIEngaged(true);
                   setProjectOnly(true);
                   setWorkspace(w.id);
                   setActivePanel("workspace");
@@ -1401,8 +1458,11 @@ function App() {
           onClick={() => setSidebarOpen(false)}
         />
       )}
-      <main className={`main-column ${!current && !nativeDocument && activePanel === "workspace" ? "task-home" : ""}`}>
-        <header className="topbar">
+      <main className={`main-column ${isTaskHome ? "task-home" : ""}`}>
+        <VoiceDraft zh={lang==="zh"} folder={activeFolder?.path || activeFolder?.name}
+          blocked={!!modal || busy || !!nativeDocument || activePanel!=="workspace"}
+          insert={text=>{setPrompt(old=>old ? old+" "+text : text);setAIEngaged(true);setSidebarOpen(false);requestAnimationFrame(()=>input.current?.focus())}}/>
+        <WindowBar zh={lang === "zh"}>
           <button
             className="icon-button mobile-only"
             data-testid="menu" aria-expanded={sidebarOpen}
@@ -1441,7 +1501,7 @@ function App() {
             </button>
             </>}
           </div>
-        </header>
+        </WindowBar>
         {(error || refreshFailure) && (
           <div className="toast-stack">
             {refreshFailure && (
@@ -1500,6 +1560,8 @@ function App() {
                     setSavedDrafts(old => old.filter(item => item !== draft));
                     keepProjectDraft(workspace);
                     setPrompt(draft.prompt);
+                    setIntent("work");
+                    setIntent(draft.intent);
                     setSkill(draft.skill);
                     setRepeatOf(draft.repeatOf);
                     input.current?.focus();
@@ -1512,9 +1574,31 @@ function App() {
                   <button key={t.id} onClick={() => activateTask(t)}>{taskLabel(t)}</button>)}
               </div>}
               <div className="file-first-actions">
+                  {state.local && (
+                    <button
+                      className="primary-button"
+                      data-testid="open-workspace"
+                      disabled={busy || !!uploads}
+                      onClick={async () => {
+                        if (await addWorkspace(true)) {
+                          setProjectOnly(true);
+                          setProjectsOpen(true);
+                          setSidebarOpen(false);
+                          setAIEngaged(true);
+                          setFileQuery("");
+                          setDrawer(true);
+                        }
+                      }}
+                    >
+                      <FolderOpen size={17} />
+                      {lang === "zh" ? "打开工作文件夹" : "Open work folder"}
+                    </button>
+                  )}
+
                 <button data-testid="open-native-file" className="primary-button" disabled={openingNativeFile} onClick={() => void openNativeFile()}><FolderOpen size={17}/>{lang === "zh" ? "打开文件" : "Open file"}</button>
                 <button data-testid="new-native-draft" className="secondary-button" onClick={createNativeDraft}><FilePlus2 size={17}/>{lang === "zh" ? "新建文档" : "New document"}</button>
               </div>
+              {lang === "zh" && state?.local && !projectOnly && <WorkSamples/>}
               {recentFiles.length > 0 && (
                 <div className="file-first-recent" data-testid="recent-files">
                   <header><b>{lang === "zh" ? "最近文件" : "Recent files"}</b></header>
@@ -1545,7 +1629,11 @@ function App() {
                         {current.skill}
                       </span>
                     )}
-                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
+                    {state.local && !current.chatOnly && current.intent!=="ask" && current.engine!=="local" && (current.status==="applied" || (current.status==="done"&&!current.changes.length)) &&
+                      <button className="repeat-task-button" onClick={()=>{requestRecipe("");setRecipeSource(current);setModal("recipes")}}>
+                        <Sparkles size={14}/>{lang==="zh"?"保存为技能":"Save as skill"}
+                      </button>}
+                    {current.status === "applied" && current.engine !== "local" && <button className="repeat-task-button" data-testid="repeat-ai-task" onClick={() => { setIntent("work"); keepProjectDraft(current.workspace); setRepeatOf(current.id); setPrompt(current.prompt); setWorkspace(current.workspace); setEngine(engineForProvider(providerConfig.provider, current.engine === "codex" ? "codex" : "claude")); setSkill(current.skill || ""); setSelected(null); setAIEngaged(true); }}><RefreshCw size={14}/>{lang === "zh" ? "再做一次" : "Do it again"}</button>}
                   </div>
                 </div>
                 <div className={`agent-card ${current.status}`}>
@@ -1656,14 +1744,16 @@ function App() {
                         <FileText size={14} />
                         {current.changes.length} {c.changes}
                       </span>
-                      <div>
-                        {current.changes.slice(0, 3).map((change) => (
+                      <div className="all-results">
+                        {current.changes.map((change) => (
                           <button
                             key={change.path}
-                            onClick={() => showFile(change.path, true)}
+                            title={change.path}
+                            disabled={change.kind==="deleted" || current.status==="rejected"}
+                            onClick={() => showFile(change.path, current.status!=="applied")}
                           >
                             <i className={`change-dot ${change.kind}`} />
-                            {change.path}
+                            {change.kind==="deleted" ? (lang==="zh"?"删除 · ":"Delete · "):""}{change.path}
                           </button>
                         ))}
                       </div>
@@ -1717,12 +1807,81 @@ function App() {
             ? { display: "none" } : undefined}>
           <div className="dock-extras">
             {current && !isTerminal(current.status) && <ApprovalPrompt task={current.id} io={io} zh={lang === "zh"}/>}
-            {targetPicker}
+              {state.local && !asking && !nativeDocument && activePanel === "workspace" && (
+                <div className="workspace-local">
+                  {activeFolder && (
+                    <>
+                      <button
+                        title={activeFolder.path || activeFolder.name}
+                        disabled={busy}
+                        onClick={() => {
+                          setFileQuery("");
+                          setDrawer(true);
+                        }}
+                      >
+                        {lang === "zh" ? "浏览文件 · " : "Files · "}
+                        {activeFolder.name || activeFolder.path}
+                      </button>
+                      <WorkspaceHistory
+                        key={workspace}
+                        taskId={current?.id}
+                        workspace={workspace}
+                        name={activeFolder.path || activeFolder.name}
+                        zh={lang === "zh"}
+                        blocked={busy || !!running || previewDirty || nativeDirty || !!uploads}
+                        onRestore={() => {
+                          setFile("");
+                          setWorkspaceFile(false);
+                          setPreviewTask(undefined);
+                          setFileQuery("");
+                          setDrawer(false);
+                          void api
+                            .files(workspace)
+                            .then((data) => setFiles(data.files || []))
+                            .catch((e) => setError(String(e)));
+                        }}
+                      />
+                      {!asking && accessLoaded &&
+                        !repeatOf &&
+                        (accessMode === "ask" ? (
+                          <label title={lang === "zh" ? "本次自动写回新增和修改的文件" : "Write new and edited files back for this task"}>
+                            <input
+                              type="checkbox"
+                              aria-label={lang === "zh" ? "本次自动写回新增和修改的文件" : "Write new and edited files back for this task"}
+                              checked={writeFolder === workspace}
+                              disabled={busy || !!running}
+                              onChange={(e) => setWriteFolder(e.target.checked ? workspace : "")}
+                            />
+                            {lang === "zh" ? "本次写回" : "Write back"}
+                          </label>
+                        ) : (
+                          <span>
+                            {accessMode === "full"
+                              ? lang === "zh"
+                                ? "全自动写回，含删除"
+                                : "Auto-write including deletions"
+                              : lang === "zh"
+                                ? "自动写回新增和修改"
+                                : "Auto-write new and edited files"}
+                          </span>
+                        ))}
+                    </>
+                  )}
+                </div>
+              )}
+
+            {needTab && !asking && !repeatOf && <div className="native-tools native-tools-row" role="status">
+              <strong>{lang==="zh"?"草稿已保留。请先登录网站，选择 Chrome 标签页后再发送。":"Draft saved. Sign in and select a Chrome tab before sending."}</strong>
+              <button type="button" disabled={busy} onClick={()=>{requireTab(false);void submit(true)}}>{lang==="zh"?"不使用浏览器继续":"Continue without browser"}</button>
+            </div>}
+            {!asking && !repeatOf && targetPicker}
+            {isTaskHome && modePicker}
           </div>
-          <Composer
+          {!isTaskHome && modePicker}
+          <Composer asking={asking}
             c={c} workspace={workspace} workspaces={state.workspaces}
             onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}
-            onSubmit={submit} uploading={uploads > 0} busy={busy} state={state}
+            onSubmit={()=>submit()} uploading={uploads > 0} busy={busy} state={state}
             suggestions={suggestions} insertSuggestion={insertSuggestion} files={files}
             input={input} fileInput={fileInput} addFile={addFile} skill={skill}
             setSuggestions={setSuggestions} onAddWorkspace={() => void addWorkspace()}
@@ -1798,14 +1957,14 @@ function App() {
           {drawerChanges.length ? (
             <>
               <div className="drawer-section-label">
-                {c.changes.toUpperCase()}
+                {lang==="zh"?"任务改动 · 只读快照":"TASK CHANGES · READ-ONLY"}
               </div>
               {drawerChanges.map((x) => (
                 <button
                   key={x.path}
                   title={x.path}
-                  aria-current={file === x.path ? "true" : undefined}
-                  className={`file-row ${file === x.path ? "active" : ""}`}
+                  aria-current={!workspaceFile && file === x.path ? "true" : undefined}
+                  className={`file-row ${!workspaceFile && file === x.path ? "active" : ""}`}
                   onClick={() => showFile(x.path, true)}
                 >
                   <FileText size={15} />
@@ -1815,20 +1974,14 @@ function App() {
               ))}
             </>
           ) : null}
-          <div className="drawer-section-label">{c.files.toUpperCase()}</div>
+          <div className="drawer-section-label">{lang==="zh"?"工作文件夹 · 当前文件":"WORK FOLDER · CURRENT FILES"}</div>
           {drawerFiles.map((path) => (
             <button
               key={path}
               title={path}
-              aria-current={file === path ? "true" : undefined}
-              className={`file-row ${file === path ? "active" : ""}`}
-              onClick={() =>
-                showFile(
-                  path,
-                  !!current &&
-                    (current.status === "done" || current.status === "applied" || current.status === "rejected"),
-                )
-              }
+              aria-current={workspaceFile && file === path ? "true" : undefined}
+              className={`file-row ${workspaceFile && file === path ? "active" : ""}`}
+              onClick={() => showFile(path, false)}
             >
               <FileText size={15} />
               <span>{path}</span>
@@ -1897,6 +2050,28 @@ function App() {
             (current.status === "done" || current.status === "applied" || current.status === "rejected"))}
         />
       )}
+      {modal==="recipes" && <ModalShell title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
+        <Recipes requested={requestedRecipe} workspace={workspace} source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
+          schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
+          useDraft={(folder,text)=>{
+            if(busy || !leaveDocument())return;
+            if(!selected) keepProjectDraft(workspace);
+            if(selected || folder!==workspace) keepProjectDraft(folder);
+            setWorkspace(folder);setSelected(null);setActivePanel("workspace");setDrawer(false);
+            setIntent("work");setSkill("");setRepeatOf("");setWriteFolder("");io.select({});
+            setPrompt(text);setAIEngaged(true);setModal(null);setSidebarOpen(false);
+            requestAnimationFrame(()=>input.current?.focus());
+          }}/>
+      </ModalShell>}
+      {modal==="schedules" && <ModalShell title={lang==="zh"?"定时任务":"Schedules"} close={()=>setModal(null)}>
+        <ScheduledTasks recipe={scheduledRecipe} lang={lang} onClose={()=>setModal(null)} folders={state.workspaces} initialWorkspace={workspace}
+          openTask={async id=>{
+            const latest=await loadState();
+            const task=latest?.tasks.find(t=>t.id===id);
+            if(task && activateTask(task)) setModal(null);
+            if(!task) window.alert(lang==="zh"?"找不到这次运行的任务。":"Task unavailable.");
+          }}/>
+      </ModalShell>}
       {modal === "settings" && (
         <ModalShell title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
           <SettingsLayout general={settingsEntry === "general"}>
@@ -1989,6 +2164,18 @@ function App() {
               {c[`${accessMode}Description`]}
             </p>
           </div>
+          {voice.available && <div className="settings-group">
+            <label><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
+              {lang==="zh"?"全局语音草稿":"Global voice draft"}</label>
+            <label>{lang==="zh"?"快捷键（关闭后可更改）":"Shortcut (disable to change)"}
+              <select disabled={voice.enabled} value={voice.shortcut} onChange={e=>voice.choose(e.target.value)}>
+                <option value="space">Ctrl + Alt + {lang==="zh"?"空格":"Space"}</option>
+                <option value="v">Ctrl + Alt + V</option>
+              </select>
+            </label>
+            <small>{lang==="zh"?"仅按快捷键时启动 Windows 在线听写。":"Starts Windows online dictation only when invoked."}</small>
+            {voice.failed && <p role="alert">{lang==="zh"?"快捷键注册失败，请检查是否被占用。":"Shortcut registration failed. Check for conflicts."}</p>}
+          </div>}
           <Capabilities io={io} zh={lang === "zh"}/>
           </>}
           <div className="settings-group provider-settings-group" data-section="service" tabIndex={-1}>
@@ -2086,7 +2273,7 @@ function App() {
 }
 
 function Composer({
-  c,
+  asking, c,
   workspace,
   workspaces,
   onWorkspace,
@@ -2109,6 +2296,7 @@ function Composer({
   onAddWorkspace,
   access, accessLoaded, onAccess, onStop,
 }: {
+  asking: boolean;
   c: typeof copy.en;
   workspace: string;
   workspaces: AppState["workspaces"];
@@ -2196,7 +2384,7 @@ function Composer({
           data-voice-draft=""
           rows={2}
           title={hint}
-          aria-label={hasWorkspace ? c.placeholder : c.startHere}
+          aria-label={asking ? (zh?"输入问题…":"Ask a question…") : hasWorkspace ? c.placeholder : c.startHere}
           readOnly={busy}
           value={prompt}
           onChange={(e) => {setVoiceHint(false); setPrompt(e.target.value);}}
@@ -2204,11 +2392,11 @@ function Composer({
             if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
             if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
               e.preventDefault();
-              if (!e.repeat && !onStop && !busy && !uploading && hasWorkspace && prompt.trim()) onSubmit();
+              if (!e.repeat && !onStop && !busy && !uploading && (asking || hasWorkspace) && prompt.trim()) onSubmit();
             }
             if (e.key === "Escape") setSuggestions(null);
           }}
-          placeholder={hasWorkspace ? c.placeholder : c.startHere}
+          placeholder={asking ? (zh?"输入问题…":"Ask a question…") : hasWorkspace ? c.placeholder : c.startHere}
         />
         {suggestions && list.length > 0 && (
           <div className="suggestions">
@@ -2240,7 +2428,7 @@ function Composer({
           "If voice typing doesn’t open, press Win + H. Windows uses online speech recognition. Review your draft before sending."}
       </div>}
       <div className="composer-toolbar">
-        <div className="composer-left">
+        <div className="composer-left" style={asking ? {visibility:"hidden",width:0,overflow:"hidden"}:undefined}>
           <div className="add-control" ref={menu}>
             <button type="button" className="attach-button" ref={plus}
               aria-expanded={adding} aria-label={zh ? "附件和项目" : "Attachments and projects"}
@@ -2282,7 +2470,7 @@ function Composer({
               try { await onStop(); } finally { setStopping(false); }
             }}><Square size={16} fill="currentColor" aria-hidden="true" /></button> :
             <button className="send-button" aria-label={c.run} title={hint}
-              disabled={!prompt.trim() || !hasWorkspace || busy || uploading} onClick={onSubmit}>
+              disabled={!prompt.trim() || (!asking && !hasWorkspace) || busy || uploading} onClick={onSubmit}>
               {busy || uploading ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
             </button>}
         </div>

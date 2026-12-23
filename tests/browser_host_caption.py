@@ -1,240 +1,175 @@
-"""Native regression check for the Lite Cowork Windows caption.
-
-The workspace window must keep the standard nonclient frame: caption buttons,
-snapping, the system menu and the app icon. Only the caption itself is
-restrained: the title is the short product name and the caption colors are the
-neutral DWM colors that follow the Windows app theme. Windows high contrast
-keeps full control, so the color check is skipped while it is on.
-
-The probe builds a source-instrumented copy of the host, opens a real window
-handle offscreen and reads the frame, the icon and the caption back from
-Windows.
-"""
+"""Exercise caption activation and fallback in a real WebView2 host window."""
 from __future__ import annotations
 
 import argparse
+import http.server
 import json
 import os
 import shutil
 import subprocess
-import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BROWSER_SOURCE = ROOT / "installer" / "browser" / "Browser.cs"
-BROWSER_ICON = ROOT / "installer" / "lile.ico"
-BROWSER_BUILD = ROOT / "build" / "browser"
+SOURCE = ROOT / "installer" / "browser" / "Browser.cs"
+ICON = ROOT / "installer" / "lile.ico"
+DEPS = ROOT / "build" / "browser-deps" / "microsoft.web.webview2.1.0.4370.26"
+CORE = DEPS / "lib" / "net462" / "Microsoft.Web.WebView2.Core.dll"
+WINFORMS = DEPS / "lib" / "net462" / "Microsoft.Web.WebView2.WinForms.dll"
+LOADER = DEPS / "runtimes" / "win-x64" / "native" / "WebView2Loader.dll"
+WS_CAPTION, WS_THICKFRAME, WS_SYSMENU, WS_MINIMIZEBOX, WS_MAXIMIZEBOX = (0x00C00000, 0x00040000, 0x00080000, 0x00020000, 0x00010000)
 
-WS_CAPTION = 0x00C00000
-WS_THICKFRAME = 0x00040000
-WS_SYSMENU = 0x00080000
-WS_MINIMIZEBOX = 0x00020000
-WS_MAXIMIZEBOX = 0x00010000
-
-LIGHT_CAPTION_COLOR = 0xF4F4F4
-DARK_CAPTION_COLOR = 0x1F1F1F
-LIGHT_TEXT_COLOR = 0x1B1B1B
-DARK_TEXT_COLOR = 0xF2F2F2
-
-PROBE_TYPE = r"""
+PROBE = r'''
     internal static class CaptionProbe
     {
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        public struct HighContrastData
-        {
-            public uint Size;
-            public uint Flags;
-            public uint DefaultScheme;
-        }
-
-        [System.Runtime.InteropServices.DllImport("user32.dll", SetLastError = true)]
-        public static extern bool SystemParametersInfo(uint action, uint param, ref HighContrastData data, uint winIni);
-
-        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
-        public static extern int GetWindowLong(IntPtr hwnd, int index);
-
-        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
-        public static extern int GetWindowText(IntPtr hwnd, System.Text.StringBuilder text, int max);
-
+        public struct NativeRect { public int Left, Top, Right, Bottom; }
+        [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint="GetWindowLongW")]
+        public static extern int GetStyle(System.IntPtr hwnd, int index);
         [System.Runtime.InteropServices.DllImport("user32.dll")]
-        public static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wparam, IntPtr lparam);
-
-        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
-        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int attribute, out int value, int size);
+        public static extern bool GetWindowRect(System.IntPtr hwnd, out NativeRect rect);
     }
-"""
+'''
 
-PROBE_BRANCH = r"""
-            if (args.Length == 2 && args[0] == "--measure-caption")
+METHOD = r'''
+        public async System.Threading.Tasks.Task RunCaptionProbe(string report)
+        {
+            await StartAsync(appAddress);
+            BrowserTab tab = await WaitForTab(v => v.Kind == ViewKind.App, 15000);
+            if (!await WaitForFirstNavigation(tab)) throw new InvalidOperationException("fixture navigation failed");
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.chrome.webview.postMessage('lc:ready'); true");
+            await System.Threading.Tasks.Task.Delay(500);
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.__voiceReplies=[];window.chrome.webview.addEventListener('message',function(e){if(typeof e.data==='string'&&e.data.indexOf('lc:voice-')===0)window.__voiceReplies.push(e.data)});window.chrome.webview.postMessage('lc:voice-on');true");
+            await System.Threading.Tasks.Task.Delay(200);
+            string voiceSpace = await tab.View.CoreWebView2.ExecuteScriptAsync("window.__voiceReplies[0]||''");
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.chrome.webview.postMessage('lc:voice-on-v');true");
+            await System.Threading.Tasks.Task.Delay(200);
+            string voiceV = await tab.View.CoreWebView2.ExecuteScriptAsync("window.__voiceReplies[1]||''");
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.chrome.webview.postMessage('lc:voice-off');true");
+            await System.Threading.Tasks.Task.Delay(200);
+            string voiceOff = await tab.View.CoreWebView2.ExecuteScriptAsync("window.__voiceReplies[2]||''");
+            voiceSpace = voiceSpace.Trim('"', '\''); voiceV = voiceV.Trim('"', '\''); voiceOff = voiceOff.Trim('"', '\'');
+            if ((voiceSpace != "lc:voice-enabled" && voiceSpace != "lc:voice-error") || voiceV != "lc:voice-enabled" || voiceOff != "lc:voice-disabled")
+                throw new InvalidOperationException("voice opt-in protocol failed: " + voiceSpace + "," + voiceV + "," + voiceOff);
+            int ready = CaptionProbe.GetStyle(Handle, -16);
+            CaptionProbe.NativeRect rect;
+            CaptionProbe.GetWindowRect(Handle, out rect);
+            string shot = System.IO.Path.ChangeExtension(report, ".ready.png");
+            using (System.Drawing.Bitmap bitmap = new System.Drawing.Bitmap(rect.Right - rect.Left, rect.Bottom - rect.Top))
+            using (System.Drawing.Graphics graphics = System.Drawing.Graphics.FromImage(bitmap))
             {
-                try
-                {
-                    Uri probeUri;
-                    if (!MainForm.TryParseInitial(true, "http://127.0.0.1:9/", out probeUri)) return 2;
-                    MainForm probeForm = new MainForm(true, probeUri.AbsoluteUri, true);
-                    probeForm.StartPosition = FormStartPosition.Manual;
-                    probeForm.Location = new System.Drawing.Point(40, 40);
-                    IntPtr hwnd = probeForm.Handle;
-                    probeForm.Show();
-                    System.Threading.Thread.Sleep(400);
-                    int style = CaptionProbe.GetWindowLong(hwnd, -16);
-                    System.Text.StringBuilder caption = new System.Text.StringBuilder(256);
-                    CaptionProbe.GetWindowText(hwnd, caption, 256);
-                    long smallIcon = CaptionProbe.SendMessage(hwnd, 0x007F, new IntPtr(1), IntPtr.Zero).ToInt64();
-                    long bigIcon = CaptionProbe.SendMessage(hwnd, 0x007F, IntPtr.Zero, IntPtr.Zero).ToInt64();
-                    int captionColor = 0, textColor = 0, borderColor = 0, darkMode = 0;
-                    int captionResult = CaptionProbe.DwmGetWindowAttribute(hwnd, 35, out captionColor, 4);
-                    int textResult = CaptionProbe.DwmGetWindowAttribute(hwnd, 36, out textColor, 4);
-                    int borderResult = CaptionProbe.DwmGetWindowAttribute(hwnd, 34, out borderColor, 4);
-                    int darkResult = CaptionProbe.DwmGetWindowAttribute(hwnd, 20, out darkMode, 4);
-                    CaptionProbe.HighContrastData contrast = new CaptionProbe.HighContrastData();
-                    contrast.Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf(typeof(CaptionProbe.HighContrastData));
-                    bool highContrast = CaptionProbe.SystemParametersInfo(0x0042, contrast.Size, ref contrast, 0) && (contrast.Flags & 1) != 0;
-                    string title = caption.ToString().Replace("\\", "\\\\").Replace("\"", "\\\"");
-                    string hostReport = probeForm.CaptionThemeReport().Replace("\\", "\\\\").Replace("\"", "\\\"");
-                    string json = "{\"ok\":true"
-                        + ",\"title\":\"" + title + "\""
-                        + ",\"style\":" + style
-                        + ",\"smallIcon\":" + smallIcon
-                        + ",\"bigIcon\":" + bigIcon
-                        + ",\"captionColor\":" + captionColor
-                        + ",\"captionResult\":" + captionResult
-                        + ",\"textColor\":" + textColor
-                        + ",\"textResult\":" + textResult
-                        + ",\"borderColor\":" + borderColor
-                        + ",\"borderResult\":" + borderResult
-                        + ",\"darkMode\":" + darkMode
-                        + ",\"darkResult\":" + darkResult
-                        + ",\"highContrast\":" + (highContrast ? "true" : "false")
-                        + ",\"hostReport\":\"" + hostReport + "\""
-                        + "}";
-                    File.WriteAllText(args[1], json);
-                    probeForm.Hide();
-                    probeForm.Dispose();
-                    return 0;
-                }
-                catch (Exception ex)
-                {
-                    File.WriteAllText(args[1], "{\"ok\":false,\"error\":\"" + ex.ToString().Replace("\"", "'") + "\"}");
-                    return 1;
-                }
+                graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, bitmap.Size);
+                bitmap.Save(shot, System.Drawing.Imaging.ImageFormat.Png);
             }
-"""
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.chrome.webview.postMessage('lc:leave'); true");
+            await System.Threading.Tasks.Task.Delay(500);
+            int leaveFallback = CaptionProbe.GetStyle(Handle, -16);
+            CaptionProbe.GetWindowRect(Handle, out rect);
+            string fallbackShot = System.IO.Path.ChangeExtension(report, ".fallback.png");
+            using (System.Drawing.Bitmap bitmap = new System.Drawing.Bitmap(rect.Right - rect.Left, rect.Bottom - rect.Top))
+            using (System.Drawing.Graphics graphics = System.Drawing.Graphics.FromImage(bitmap))
+            { graphics.CopyFromScreen(rect.Left, rect.Top, 0, 0, bitmap.Size); bitmap.Save(fallbackShot, System.Drawing.Imaging.ImageFormat.Png); }
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.chrome.webview.postMessage('lc:ready'); true");
+            await System.Threading.Tasks.Task.Delay(300);
+            await tab.View.CoreWebView2.ExecuteScriptAsync("window.open('https://external.example/qa','_blank'); true");
+            await System.Threading.Tasks.Task.Delay(500);
+            int fallback = CaptionProbe.GetStyle(Handle, -16);
+            bool externalOpened = System.IO.File.ReadAllText(System.Environment.GetEnvironmentVariable("LILE_BROWSER_EXTERNAL_DRYRUN_FILE")).Contains("https://external.example/qa");
+            string json = "{\"readyStyle\":" + ready + ",\"fallbackStyle\":" + fallback
+                + ",\"leaveFallbackStyle\":" + leaveFallback + ",\"externalOpened\":" + externalOpened.ToString().ToLowerInvariant()
+                + ",\"singleTab\":" + (views.Count == 1).ToString().ToLowerInvariant() + ",\"toolbarVisible\":" + toolbar.Visible.ToString().ToLowerInvariant()
+                + ",\"readyScreenshot\":\"" + shot.Replace("\\", "\\\\") + "\",\"fallbackScreenshot\":\"" + fallbackShot.Replace("\\", "\\\\") + "\"}";
+            System.IO.File.WriteAllText(report, json);
+            Close();
+        }
+'''
+
+BRANCH = r'''
+            if (args.Length == 3 && args[0] == "--caption-probe")
+            {
+                Uri probeUri;
+                if (!MainForm.TryParseInitial(true, args[1], out probeUri)) return 2;
+                MainForm form = new MainForm(true, probeUri.AbsoluteUri, true);
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new System.Drawing.Point(0, 0);
+                form.Size = new System.Drawing.Size(800, 600);
+                form.TopMost = true;
+                form.Shown += async delegate { try { await form.RunCaptionProbe(args[2]); } catch (Exception ex) { File.WriteAllText(args[2], "{\"error\":\"" + ex.ToString().Replace("\"", "'") + "\"}"); form.Close(); } };
+                Application.Run(form);
+                return 0;
+            }
+'''
 
 
 def instrumented_source() -> str:
-    source = BROWSER_SOURCE.read_text(encoding="utf-8")
-    anchor = "    internal static class Program"
-    if source.count(anchor) != 1:
-        raise RuntimeError("Browser.cs program anchor changed")
-    source = source.replace(anchor, PROBE_TYPE + "\n" + anchor)
-    anchor = '            if (args.Length == 5 && args[0] == "--self-test")'
-    if source.count(anchor) != 1:
-        raise RuntimeError("Browser.cs branch anchor changed")
-    return source.replace(anchor, PROBE_BRANCH + anchor)
+    source = SOURCE.read_text(encoding="utf-8")
+    for anchor, replacement in (
+        ("    internal static class Program", PROBE + "\n    internal static class Program"),
+        ("        private void OpenBrowserTab()", METHOD + "\n        private void OpenBrowserTab()"),
+        ('            if (args.Length == 5 && args[0] == "--self-test")', BRANCH + '\n            if (args.Length == 5 && args[0] == "--self-test")'),
+    ):
+        if source.count(anchor) != 1:
+            raise RuntimeError("Browser.cs test injection anchor changed: " + anchor)
+        source = source.replace(anchor, replacement)
+    return source
 
 
-def build_probe(temp: Path) -> Path:
-    compiler = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
-    core = BROWSER_BUILD / "Microsoft.Web.WebView2.Core.dll"
-    winforms = BROWSER_BUILD / "Microsoft.Web.WebView2.WinForms.dll"
-    loader = BROWSER_BUILD / "WebView2Loader.dll"
-    missing = [str(p) for p in (compiler, core, winforms, loader, BROWSER_ICON) if not p.is_file()]
-    if missing:
-        raise RuntimeError("missing cached native browser build dependency: " + ", ".join(missing))
-    source = temp / "Browser.caption.cs"
-    source.write_text(instrumented_source(), encoding="utf-8")
-    exe = temp / "lile-browser-caption.exe"
-    compile_run = subprocess.run(
-        [str(compiler), "/nologo", "/target:winexe", "/platform:x64", f"/out:{exe}",
-         f"/reference:{core}", f"/reference:{winforms}", f"/resource:{BROWSER_ICON},LileBrowser.lile.ico",
-         str(source)],
-        capture_output=True, text=True, timeout=120)
-    if compile_run.returncode:
-        raise RuntimeError("temporary browser compile failed: " + compile_run.stdout + compile_run.stderr)
-    for dep in (core, winforms, loader):
-        shutil.copy2(dep, temp / dep.name)
-    return exe
-
-
-def measure(exe: Path, temp: Path) -> dict:
-    report = temp / "caption.json"
-    report.unlink(missing_ok=True)
-    env = os.environ.copy()
-    env["LILE_BROWSER_DATA_DIR"] = str(temp / "profile")
-    process = subprocess.run([str(exe), "--measure-caption", str(report)], cwd=exe.parent,
-                             env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    if not report.is_file():
-        raise RuntimeError(f"caption probe produced no report; exit={process.returncode} "
-                           f"stdout={process.stdout!r} stderr={process.stderr!r}")
-    details = json.loads(report.read_text(encoding="utf-8"))
-    if not details.get("ok"):
-        raise RuntimeError(details.get("error"))
-    return details
-
-
-def check(details: dict) -> None:
-    title = details["title"]
-    if title != "Lite Cowork":
-        raise RuntimeError(f"the workspace caption must be exactly 'Lite Cowork', got {title!r}")
-    style = details["style"]
-    missing = [name for name, flag in (("caption", WS_CAPTION), ("thickframe", WS_THICKFRAME),
-                                        ("sysmenu", WS_SYSMENU), ("minimizebox", WS_MINIMIZEBOX),
-                                        ("maximizebox", WS_MAXIMIZEBOX)) if not style & flag]
-    if missing:
-        raise RuntimeError(f"the standard nonclient frame is incomplete, missing {missing} (style=0x{style:08X})")
-    if not details["smallIcon"] or not details["bigIcon"]:
-        raise RuntimeError("the app icon is missing from the window")
-    if details["highContrast"]:
-        print("PASS: caption title, standard frame and app icon verified; high contrast is on, so the "
-              "caption colors were left to Windows.")
-        return
-    host = json.loads(details["hostReport"])
-    if not host["applied"] or not host["captionColorApplied"]:
-        raise RuntimeError(f"the host did not apply a caption color: {host}")
-    caption = host["captionColor"]
-    if caption == LIGHT_CAPTION_COLOR:
-        expected_text = LIGHT_TEXT_COLOR
-    elif caption == DARK_CAPTION_COLOR:
-        expected_text = DARK_TEXT_COLOR
-    else:
-        raise RuntimeError(f"the caption color is not one of the neutral colors: 0x{caption:08X}")
-    if host["textColor"] != expected_text:
-        raise RuntimeError(f"the caption text color 0x{host['textColor']:08X} does not match the caption color")
-    if (caption == DARK_CAPTION_COLOR) != host["dark"]:
-        raise RuntimeError("the immersive dark mode flag does not match the caption color")
-    if details["darkResult"] != 0:
-        raise RuntimeError(f"the immersive dark mode attribute is not readable: {details['darkResult']}")
-    if bool(details["darkMode"]) != host["dark"]:
-        raise RuntimeError("Windows does not report the immersive dark mode flag the host set")
-    print(f"PASS: caption 'Lite Cowork', standard frame (caption, thickframe, sysmenu, min/max buttons), "
-          f"app icon, neutral caption 0x{caption:08X} with matching text color.")
+class Fixture(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = b"<!doctype html><meta charset=utf-8><title>Caption QA</title><body style='margin:0;font:24px sans-serif;background:#eef2f7'><div style='height:64px;background:#19344d;color:white;padding:20px'>Lite Cowork caption host QA</div><p style='padding:20px'>Window control integration fixture</p></body>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *_): pass
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Check the native Lite Cowork workspace caption.")
-    parser.add_argument("--report", type=Path, default=ROOT / "build" / "browser-caption" / "caption.json")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--report", type=Path, default=ROOT / "build" / "browser-caption" / "sample.json")
     args = parser.parse_args()
-    if os.name != "nt":
-        raise SystemExit("the native caption check requires Windows")
-    source = BROWSER_SOURCE.read_text(encoding="utf-8")
-    if "FormBorderStyle = FormBorderStyle.None" in source:
-        raise RuntimeError("the host replaces the standard nonclient frame")
-    if 'Text = isApp ? "Lite Cowork" : "Lite Cowork · Browser";' not in source:
-        raise RuntimeError("the workspace caption text is not the short product name")
-    with tempfile.TemporaryDirectory(prefix="lile-caption-", ignore_cleanup_errors=True) as temp_dir:
-        temp = Path(temp_dir)
-        exe = build_probe(temp)
-        details = measure(exe, temp)
-    report = args.report.resolve()
-    report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(json.dumps(details, indent=2), encoding="utf-8")
-    check(details)
-    print(f"report: {report}")
-    return 0
+    if os.name != "nt": raise SystemExit("caption integration test requires Windows")
+    compiler = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
+    missing = [str(p) for p in (compiler, CORE, WINFORMS, LOADER, ICON) if not p.is_file()]
+    if missing: raise RuntimeError("missing cached Windows host build dependency: " + ", ".join(missing))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    args.report.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with tempfile.TemporaryDirectory(prefix="lile-caption-qa-", ignore_cleanup_errors=True) as folder:
+            temp = Path(folder)
+            cs, exe = temp / "Browser.caption.cs", temp / "lile-browser-caption.exe"
+            cs.write_text(instrumented_source(), encoding="utf-8")
+            built = subprocess.run([str(compiler), "/nologo", "/target:winexe", "/platform:x64", f"/out:{exe}",
+                f"/reference:{CORE}", f"/reference:{WINFORMS}", f"/resource:{ICON},LileBrowser.lile.ico", str(cs)],
+                capture_output=True, text=True, timeout=120)
+            if built.returncode: raise RuntimeError("temporary host compile failed: " + built.stdout + built.stderr)
+            for dep in (CORE, WINFORMS, LOADER): shutil.copy2(dep, temp / dep.name)
+            env = os.environ.copy(); env["LILE_BROWSER_DATA_DIR"] = str(temp / "profile")
+            env["LILE_BROWSER_EXTERNAL_DRYRUN_FILE"] = str(temp / "external-links.log")
+            run = subprocess.run([str(exe), "--caption-probe", f"http://127.0.0.1:{server.server_port}/", str(args.report.resolve())],
+                cwd=temp, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if not args.report.is_file(): raise RuntimeError(f"native probe produced no report: {run.stdout} {run.stderr}")
+        details = json.loads(args.report.read_text(encoding="utf-8"))
+        if "error" in details: raise RuntimeError(details["error"])
+        ready, fallback = details["readyStyle"], details["fallbackStyle"]
+        if ready & WS_CAPTION: raise RuntimeError(f"lc:ready left native caption visible (style=0x{ready:08X})")
+        if not ready & WS_THICKFRAME: raise RuntimeError("custom caption lost resize/snap frame style")
+        if not details["leaveFallbackStyle"] & WS_CAPTION: raise RuntimeError("lc:leave did not restore the native frame")
+        if not details["singleTab"]: raise RuntimeError("external popup created a WebView2 tab")
+        if not details["externalOpened"]: raise RuntimeError("external popup was not handed to system Chrome")
+        if details["toolbarVisible"]: raise RuntimeError("app mode showed browser navigation chrome")
+        if fallback & WS_CAPTION: raise RuntimeError(f"the single app page lost its custom caption (style=0x{fallback:08X})")
+        missing_buttons = [name for name, bit in (("thickframe",WS_THICKFRAME),("sysmenu",WS_SYSMENU),("minimize",WS_MINIMIZEBOX),("maximize",WS_MAXIMIZEBOX)) if not fallback & bit]
+        if missing_buttons: raise RuntimeError("fallback frame missing " + ", ".join(missing_buttons))
+        if not Path(details["readyScreenshot"]).is_file() or not Path(details["fallbackScreenshot"]).is_file(): raise RuntimeError("native host screenshots are missing")
+        print(f"PASS: app-only WebView2 host, hidden browser chrome, external popup handed off without a host tab, caption fallback, separate voice opt-ins; screenshots {details['readyScreenshot']} {details['fallbackScreenshot']}")
+        return 0
+    finally:
+        server.shutdown(); server.server_close()
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
+if __name__ == "__main__": raise SystemExit(main())

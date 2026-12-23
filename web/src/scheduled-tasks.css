@@ -38,3 +38,7 @@
 .schedule-history p { margin: 5px 0; white-space: pre-wrap; }
 .schedule-fields { flex-wrap: wrap; }
 .schedule-fields label { min-width: min(140px, 100%); }
+.modal-card:has(.scheduled-page) {width:min(880px,94vw);max-width:94vw}
+.modal-card .scheduled-page {overflow:auto;flex:1 1 auto;min-height:0;padding:12px 0 24px}
+.modal-card .scheduled-head h1,.modal-card .scheduled-head > .top-action {display:none}
+.modal-card .scheduled-page .schedule-card small {overflow-wrap:anywhere}
