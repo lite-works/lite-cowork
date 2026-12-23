@@ -1862,8 +1862,145 @@ kbd {
   margin: 0 17px 17px;
   width: calc(100% - 34px);
 }
+.recipe-install-entry {
+  display: grid;
+  gap: 7px;
+  padding: 12px 13px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.recipe-install-entry small {
+  color: var(--muted);
+  font-size: 10px;
+}
 .skill-manager {
   padding: 7px 13px 14px;
+}
+.chat-skill-install {
+  display: grid;
+  gap: 5px;
+  margin: 0 12px 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.chat-skill-install > span,
+.chat-skill-install > small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.chat-skill-install > p {
+  margin: 1px 0 2px;
+  color: var(--muted);
+}
+.chat-skill-install > [role="alert"] {
+  color: var(--danger, #a3382d);
+}
+.chat-skill-install > .secondary-button {
+  justify-self: start;
+}
+.chat-skill-install .skill-install-actions button {
+  height: 40px;
+  min-height: 40px;
+}
+.skill-install-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+.skill-install-tabs button {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+}
+.skill-install-tabs button.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.skill-install-link-entry {
+  display: grid;
+  gap: 7px;
+  padding: 2px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.skill-install-link-entry label {
+  color: var(--muted);
+  font-size: 10px;
+}
+.skill-install-link-entry input {
+  width: 100%;
+  min-width: 0;
+}
+.skill-install-entry {
+  display: grid;
+  gap: 6px;
+  padding: 2px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+.skill-install-entry > span,
+.skill-install-review > span,
+.skill-install-review > small {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+.skill-install-error {
+  margin: 8px 0;
+  color: var(--danger, #a3382d);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.skill-install-notice {
+  margin: 8px 0;
+  padding: 9px 11px;
+  border-left: 3px solid var(--accent);
+  border-radius: 5px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.skill-install-review {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--hover);
+}
+.skill-install-review > p {
+  margin: 1px 0 3px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+.skill-install-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+.skill-install-actions button {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  margin-top: 0;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .skill-manage-row {
   display: flex;
@@ -1923,7 +2060,7 @@ kbd {
   transform: translateX(12px);
 }
 .import-skill {
-  margin-top: 12px;
+  margin-top: 0;
   width: 100%;
 }
 .pair-card {

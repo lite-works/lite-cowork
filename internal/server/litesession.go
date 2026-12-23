@@ -63,6 +63,9 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 		if !ok {
 			return errors.New("open Lite Apps from Lite Cowork")
 		}
+		if a.debugMCPTestInstallFixture {
+			a.debugMCPManagerClaims.Add(1)
+		}
 		target := launch.(string)
 		a.windows.Store(window, target)
 		time.AfterFunc(12*time.Hour, func() { a.windows.Delete(window) })

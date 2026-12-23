@@ -106,8 +106,17 @@ func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
 		t.Fatalf("initialize result: %#v", init)
 	}
 	list := responses[2]["result"].(map[string]any)["tools"].([]any)
-	if len(list) != 20 {
+	if len(list) != 28 {
 		t.Fatalf("tools/list returned %d tools", len(list))
+	}
+	toolNames := map[string]bool{}
+	for _, raw := range list {
+		toolNames[raw.(map[string]any)["name"].(string)] = true
+	}
+	for _, name := range []string{"preview_skill_fixture", "cancel_skill_fixture", "confirm_skill_fixture", "preview_public_skill_link_sample", "submit_public_skill_link_chat_sample", "confirm_public_skill_link_chat_sample", "cancel_public_skill_link_sample", "open_apps_manager"} {
+		if !toolNames[name] {
+			t.Fatalf("tools/list missing %q", name)
+		}
 	}
 	for _, id := range []int{3, 4, 5} {
 		result := responses[id]["result"].(map[string]any)
@@ -279,7 +288,8 @@ func TestTypedActionArgsRejectUnsafeAndUnexpectedFields(t *testing.T) {
 }
 
 func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
-	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "savedDraftCount": 2, "cellValue": "private content", "workspace": "private path"})
+	preview := map[string]any{"name": "nocrap", "fileCount": 2, "commit": "0123456789012345678901234567890123456789"}
+	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "savedDraftCount": 2, "skillInstallPreviewDetails": preview, "cellValue": "private content", "workspace": "private path"})
 	if state["activeCellAddress"] != "D6" || state["selectionInViewport"] != true {
 		t.Fatalf("spreadsheet selection was not reported accurately: %#v", state)
 	}
@@ -291,6 +301,9 @@ func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
 	}
 	if state["savedDraftCount"] != 2 {
 		t.Fatalf("saved draft count was omitted from semantic state: %#v", state)
+	}
+	if got := state["skillInstallPreviewDetails"]; got == nil {
+		t.Fatalf("fixed Skill preview metadata was omitted: %#v", state)
 	}
 	if _, ok := state["cellValue"]; ok {
 		t.Fatalf("cell contents leaked through semantic state: %#v", state)

@@ -261,3 +261,94 @@ func TestDebugMCPSetDraftQueuesOnlyBoundedText(t *testing.T) {
 		t.Fatal("draft command did not finish after acknowledgement")
 	}
 }
+
+func TestDebugMCPFixedSkillFixtureCancelAndConfirm(t *testing.T) {
+	a, _, h := testApp(t)
+	project, err := a.add(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/dev-mcp/skill-fixture/preview?workspace=" + url.QueryEscape(project.ID)
+	if err = a.EnableDebugMCP(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodPost, base, map[string]any{}); w.Code != http.StatusBadRequest {
+		t.Fatalf("fixture route was available without test-profile opt in: %d %s", w.Code, w.Body)
+	}
+	if err = a.EnableDebugMCP(project.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(a.dir, "dev-test-fixtures", "installable-skill")
+	if err = os.MkdirAll(fixture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(fixture, "SKILL.md"), []byte(debugSkillFixtureContent), 0600); err != nil {
+		t.Fatal(err)
+	}
+	a.devMCP.mu.Lock()
+	a.devMCP.state["dialog"] = "skills"
+	a.devMCP.mu.Unlock()
+	preview := func() string {
+		w := request(t, h, http.MethodPost, base, map[string]any{})
+		if w.Code != http.StatusOK {
+			t.Fatalf("fixed fixture preview failed: %d %s", w.Code, w.Body)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["name"] != "installable-skill" || got["fileCount"] != float64(1) {
+			t.Fatalf("unexpected fixed fixture preview: %#v", got)
+		}
+		return got["previewId"].(string)
+	}
+	first := preview()
+	cancelURL := "/api/dev-mcp/skill-fixture/cancel?workspace=" + url.QueryEscape(project.ID)
+	if w := request(t, h, http.MethodPost, cancelURL, map[string]string{"previewId": first}); w.Code != http.StatusOK {
+		t.Fatalf("fixture preview cancel failed: %d %s", w.Code, w.Body)
+	}
+	if w := request(t, h, http.MethodPost, "/api/skills", map[string]string{"preview": first}); w.Code != http.StatusBadRequest {
+		t.Fatalf("cancelled fixture preview remained confirmable: %d %s", w.Code, w.Body)
+	}
+	second := preview()
+	if w := request(t, h, http.MethodPost, "/api/skills", map[string]string{"preview": second}); w.Code != http.StatusOK {
+		t.Fatalf("shared skill confirmation path failed: %d %s", w.Code, w.Body)
+	}
+	if w := request(t, h, http.MethodPost, "/api/skills", map[string]string{"preview": second}); w.Code != http.StatusBadRequest {
+		t.Fatalf("fixture confirmation could be replayed: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestDebugMCPReportsScopedManagerTicketClaimOnlyInFixtureMode(t *testing.T) {
+	a, _, h := testApp(t)
+	project, err := a.add(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.EnableDebugMCP(project.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	a.OpenManager = func(string) error { return nil }
+	if err = a.openInstalledApp(""); err != nil {
+		t.Fatal(err)
+	}
+	stateURL := "/api/dev-mcp/state?workspace=" + url.QueryEscape(project.ID)
+	state := request(t, h, http.MethodGet, stateURL, nil)
+	var before map[string]any
+	if err = json.Unmarshal(state.Body.Bytes(), &before); err != nil || before["managerTicketClaimed"] != false {
+		t.Fatalf("manager claim state before launch = %v, err=%v", before, err)
+	}
+	ticket := managerTicket(t, a)
+	claim := managerRequest(t, h, http.MethodPost, "/api/liteapp/claim", map[string]string{"X-LiteApp-Launch": ticket}, nil)
+	if claim.Code != http.StatusOK {
+		t.Fatalf("manager launch ticket claim status=%d body=%s", claim.Code, claim.Body)
+	}
+	state = request(t, h, http.MethodGet, stateURL, nil)
+	var after map[string]any
+	if err = json.Unmarshal(state.Body.Bytes(), &after); err != nil || after["managerTicketClaimed"] != true {
+		t.Fatalf("manager claim state after successful one-use ticket claim = %v, err=%v", after, err)
+	}
+	if duplicate := managerRequest(t, h, http.MethodPost, "/api/liteapp/claim", map[string]string{"X-LiteApp-Launch": ticket}, nil); duplicate.Code == http.StatusOK {
+		t.Fatal("replayed manager launch ticket was accepted")
+	}
+}

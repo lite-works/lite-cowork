@@ -131,6 +131,16 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 			map[string]any{"name": "clear_draft", "description": "Clear the current composer draft through the app state.", "inputSchema": objectSchema(map[string]any{})},
 			map[string]any{"name": "set_panel", "description": "Open or close an existing AI model, tools, or permissions panel through the normal app controls.", "inputSchema": objectSchema(map[string]any{"panel": map[string]any{"type": "string", "enum": []string{"model", "tools", "permissions"}}, "state": map[string]any{"type": "string", "enum": []string{"open", "closed"}}})},
 		}
+		tools = append(tools,
+			map[string]any{"name": "preview_skill_fixture", "description": "In an explicitly enabled development test profile, preview only the fixed synthetic Skill fixture inside the profile data directory.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "cancel_skill_fixture", "description": "Cancel the visible review for the fixed synthetic Skill fixture through its normal Cancel control.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "confirm_skill_fixture", "description": "Confirm installation of the reviewed fixed synthetic Skill fixture in this isolated development profile.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "preview_public_skill_link_sample", "description": "In an explicitly enabled isolated install test profile, open the normal link preview for one fixed public Skill sample. This never confirms installation.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "submit_public_skill_link_chat_sample", "description": "In an explicitly enabled isolated test profile, exercise one fixed public Skill install request through the real composer. The phase is request, url, or direct; no model is called.", "inputSchema": objectSchema(map[string]any{"choice": map[string]any{"type": "string", "enum": []string{"request", "url", "direct"}}})},
+			map[string]any{"name": "confirm_public_skill_link_chat_sample", "description": "In an explicitly enabled isolated test profile, click the normal inline confirmation for the one fixed public Skill sample; installation remains confined to this profile.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "cancel_public_skill_link_sample", "description": "Cancel the normal review for the fixed public Skill link sample. This is limited to an isolated test profile.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "open_apps_manager", "description": "Open the installed Lite App Manager through the normal app navigation control.", "inputSchema": objectSchema(map[string]any{})},
+		)
 		if s.LoopbackAITest {
 			tools = append(tools,
 				map[string]any{"name": "new_task", "description": "Start a fresh independent task thread through the normal New task control in the isolated loopback AI test profile.", "inputSchema": objectSchema(map[string]any{})},
@@ -192,7 +202,7 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 				return toolError(err), nil
 			}
 			return toolResult(privacyState(state), false), nil
-		case "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "new_task", "set_ask_mode", "submit_ask", "stop_ask":
+		case "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "new_task", "set_ask_mode", "submit_ask", "stop_ask", "preview_skill_fixture", "cancel_skill_fixture", "confirm_skill_fixture", "preview_public_skill_link_sample", "submit_public_skill_link_chat_sample", "confirm_public_skill_link_chat_sample", "cancel_public_skill_link_sample", "open_apps_manager":
 			if (name == "new_task" || name == "set_ask_mode" || name == "submit_ask" || name == "stop_ask") && !s.LoopbackAITest {
 				return toolError(errors.New("AI send controls require the isolated loopback AI test mode")), nil
 			}
@@ -266,7 +276,7 @@ func validateNavigateArgs(path, destination, section string, args map[string]any
 // privacyState keeps only fixed semantic values. It intentionally drops file
 // names, workspace/task IDs, query text, input values and arbitrary errors.
 func privacyState(input map[string]any) map[string]any {
-	allowed := []string{"page", "activePanel", "section", "settingsArea", "settingsPanel", "settingsTarget", "dialog", "dialogOpen", "busy", "dirty", "selectionPresent", "selectionKind", "selectionInViewport", "activeCellAddress", "documentOpen", "documentKind", "drawerOpen", "fileListCount", "fileListScrollTop", "searchActive", "searchResultCount", "availableActions", "focus", "refreshFailed", "zoomPercent", "windowState", "viewportWidth", "viewportHeight", "activeDocumentParagraph", "suggestionOpen", "suggestionPending", "suggestionRequestAvailable", "scrollRegion", "scrollAtTop", "scrollAtBottom", "draftPresent", "draftLength", "savedDraftCount", "providerReady", "selectedModelLabel", "taskRunning", "taskStopping", "accessMode", "intentMode", "askModePressed", "loopbackAITest", "stateVersion", "timestamp"}
+	allowed := []string{"page", "activePanel", "section", "settingsArea", "settingsPanel", "settingsTarget", "dialog", "dialogOpen", "busy", "dirty", "selectionPresent", "selectionKind", "selectionInViewport", "activeCellAddress", "documentOpen", "documentKind", "drawerOpen", "fileListCount", "fileListScrollTop", "searchActive", "searchResultCount", "availableActions", "focus", "refreshFailed", "zoomPercent", "windowState", "viewportWidth", "viewportHeight", "activeDocumentParagraph", "suggestionOpen", "suggestionPending", "suggestionRequestAvailable", "scrollRegion", "scrollAtTop", "scrollAtBottom", "draftPresent", "draftLength", "savedDraftCount", "providerReady", "selectedModelLabel", "taskRunning", "taskStopping", "accessMode", "intentMode", "askModePressed", "loopbackAITest", "skillInstallPreviewPresent", "skillInstallPreviewDetails", "skillInstallNoticePresent", "skillInstallInline", "skillLinkAwaiting", "appsManagerLaunchState", "managerTicketClaimed", "stateVersion", "timestamp"}
 	out := make(map[string]any, len(allowed))
 	for _, key := range allowed {
 		if value, ok := input[key]; ok {
@@ -303,8 +313,8 @@ func validateActionArgs(name string, args map[string]any) error {
 		"navigate_page": {"destination", "section"}, "set_zoom": {"percent"}, "set_window_state": {"state"},
 		"open_suggestion": {"paragraph"}, "cancel_suggestion": {}, "scroll_to": {"target"},
 		"set_draft": {"text"}, "clear_draft": {}, "set_panel": {"panel", "state"},
-		"new_task":     {},
-		"set_ask_mode": {}, "submit_ask": {}, "stop_ask": {},
+		"new_task": {}, "set_ask_mode": {}, "submit_ask": {}, "stop_ask": {},
+		"preview_skill_fixture": {}, "cancel_skill_fixture": {}, "confirm_skill_fixture": {}, "preview_public_skill_link_sample": {}, "submit_public_skill_link_chat_sample": {"choice"}, "confirm_public_skill_link_chat_sample": {}, "cancel_public_skill_link_sample": {}, "open_apps_manager": {},
 	}
 	keys, ok := allowed[name]
 	if !ok {

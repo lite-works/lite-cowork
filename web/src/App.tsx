@@ -56,6 +56,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { explicitSkillInstallLink, installRequest } from "./installRequest";
 import { DevMcpOperation } from "./devMcp";
 import { ProviderSettings, type SettingsStatus } from "./ProviderSettings";
 import {
@@ -365,11 +366,13 @@ const readSettings = (state: AppState | null) => {
   return { config: normalizeProviderConfig(raw), legacyKey: legacy };
 };
 const appsError = "Could not open Lite Cowork Apps. Check that it is installed.";
+const appsUnavailableError = "The Lite App Manager is unavailable. Repair or reinstall Lite Cowork, then try again.";
 const debugFileListSelector = ".artifact-drawer .drawer-file-list";
 const debugFileRowSelector = `${debugFileListSelector} .file-row[data-file-path]`;
 const errorMessages = new Map<string, string>([
   ["Unable to connect", "无法连接。"],
   [appsError, "无法打开 Lite Cowork Apps，请检查是否已安装。"],
+  [appsUnavailableError, "轻应用管理器不可用。请修复或重新安装小一，然后重试。"],
   ["Failed to fetch", "连接失败，请检查网络或本地服务。"],
   ["Task could not be started", "无法启动任务。"],
   ["Folder could not be added", "无法添加文件夹。"],
@@ -469,6 +472,21 @@ function App() {
   const [recipeSource,setRecipeSource]=useState<Task>();
   const [scheduledRecipe,setScheduledRecipe]=useState<Recipe>();
   const [modal, setModal] = useState<Modal>(null);
+  const [skillsReturnToSettings, setSkillsReturnToSettings] = useState(false);
+  const [skillsReturnToRecipes, setSkillsReturnToRecipes] = useState(false);
+  const [skillInstallBusy, setSkillInstallBusy] = useState(false);
+  const [skillInstallInline, setSkillInstallInline] = useState(false);
+  const [skillLinkAwaiting, setSkillLinkAwaiting] = useState(false);
+  const [skillInstallError, setSkillInstallError] = useState("");
+  const [skillInstallNotice, setSkillInstallNotice] = useState("");
+  const [skillInstallSource, setSkillInstallSource] = useState<"link" | "folder">("folder");
+  const [skillInstallLinkValue, setSkillInstallLinkValue] = useState("");
+  const [skillInstallPreview, setSkillInstallPreview] = useState<{
+    name: string; sourceName: string; description: string; fileCount: number; totalBytes: number; previewId: string; fixture?: boolean;
+    repository?: string; skillPath?: string; commit?: string; source?: "link" | "folder";
+  }>();
+  const skillLinkRequestSequence = useRef(0);
+  const skillLinkRequestContext = useRef("");
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
   const [accessLoaded, setAccessLoaded] = useState(false);
@@ -491,6 +509,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [openingApps, setOpeningApps] = useState(false);
+  const [appsManagerLaunchState, setAppsManagerLaunchState] = useState<"idle"|"starting"|"started"|"failed">("idle");
+  const appsOpenAttempt = useRef<Promise<boolean> | null>(null);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.installedApps>>["apps"]>([]);
   const appsAvailable = !!state?.appsAvailable;
   useEffect(() => {
@@ -816,9 +836,98 @@ function App() {
   }, [allowedEngineKey]);
   const [writeFolder,setWriteFolder] = useState("");
   const activeFolder=state?.workspaces.find(w=>w.id===workspace);
+  skillLinkRequestContext.current = `${workspace}\u0000${selected || ""}\u0000${current?.id || ""}`;
   useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
+  useEffect(() => {
+    skillLinkRequestSequence.current++;
+    const preview = skillInstallPreview;
+    if (preview?.source === "link") void api.cancelSkillPreview(preview.previewId).catch(() => {});
+    setSkillInstallInline(false);
+    setSkillLinkAwaiting(false);
+    setSkillInstallPreview(undefined);
+    setSkillInstallError("");
+    setSkillInstallNotice("");
+  }, [selected, current?.id]);
   const submit = async (withoutTab=false) => {
-    if (!prompt.trim() || (!workspace && !asking) || busy || uploads > 0 || submitting.current) return;
+    if (!prompt.trim() || busy || skillInstallBusy || uploads > 0 || submitting.current) return;
+    const trimmedPrompt = prompt.trim();
+    const bareLink = /^(?:https?|ftp|file):\/\/\S+[。.!！]?$/i.test(trimmedPrompt);
+    const skillLink = explicitSkillInstallLink(prompt) || (skillLinkAwaiting && bareLink ? trimmedPrompt.replace(/[。.!！]+$/, "") : undefined);
+    if (skillLink) {
+      const requestId = ++skillLinkRequestSequence.current;
+      const requestContext = skillLinkRequestContext.current;
+      const previousPreview = skillInstallPreview;
+      if (previousPreview?.source === "link") {
+        try { await api.cancelSkillPreview(previousPreview.previewId); }
+        catch {
+          setSkillInstallError(lang === "zh" ? "上一个技能审核尚未取消，请重试。" : "The previous Skill review could not be cancelled. Try again.");
+          setSkillInstallInline(true);
+          return;
+        }
+      }
+      setSkillInstallError("");
+      setSkillInstallNotice("");
+      setSkillInstallPreview(undefined);
+      setSkillInstallSource("link");
+      setSkillInstallLinkValue(skillLink);
+      setSkillInstallInline(true);
+      setSkillLinkAwaiting(false);
+      setPrompt("");
+      setSkillInstallBusy(true);
+      try {
+        const result = await api.inspectSkillLink(skillLink);
+        if (!result.previewId || !result.name) throw new Error("The GitHub Skill could not be reviewed.");
+        if (requestId !== skillLinkRequestSequence.current || requestContext !== skillLinkRequestContext.current) {
+          await api.cancelSkillPreview(result.previewId).catch(() => {});
+          return;
+        }
+        setSkillInstallPreview({ name: result.name, sourceName: result.sourceName || result.name,
+          description: result.description || "", fileCount: result.fileCount || 0,
+          totalBytes: result.totalBytes || 0, previewId: result.previewId, repository: result.repository,
+          skillPath: result.skillPath, commit: result.commit, source: "link" });
+      } catch {
+        if (requestId === skillLinkRequestSequence.current && requestContext === skillLinkRequestContext.current) {
+          setSkillInstallError(lang === "zh" ? "无法读取此公开 GitHub 技能。请检查链接，或改为选择本地文件夹。" : "Could not read this public GitHub Skill. Check the link or choose a local folder.");
+        }
+      } finally {
+        if (requestId === skillLinkRequestSequence.current) setSkillInstallBusy(false);
+      }
+      return;
+    }
+    if (skillLinkAwaiting) {
+      setSkillLinkAwaiting(false);
+      setSkillInstallInline(false);
+      setSkillInstallNotice("");
+    }
+    const install = installRequest(prompt);
+    if (install === "skill") {
+      setSkillInstallError("");
+      setSkillInstallNotice("");
+      setSkillInstallPreview(undefined);
+      setSkillInstallInline(true);
+      setSkillLinkAwaiting(true);
+      setSkillInstallNotice(lang === "zh" ? "请粘贴技能的 GitHub 链接。" : "Paste the Skill’s GitHub link.");
+      setPrompt("");
+      return;
+    }
+    if (install === "liteapp") {
+      if (!appsAvailable) {
+        setError(appsUnavailableError);
+        return;
+      }
+      if (await openApps()) setPrompt("");
+      return;
+    }
+    if (skillInstallPreview?.source === "link") {
+      try { await api.cancelSkillPreview(skillInstallPreview.previewId); }
+      catch {
+        setSkillInstallError(lang === "zh" ? "技能审核尚未取消，请重试或先取消审核。" : "The Skill review is still active. Retry or cancel it first.");
+        return;
+      }
+      setSkillInstallPreview(undefined);
+      setSkillInstallInline(false);
+    }
+    if (!workspace && !asking) return;
     if (previewDirty) {
       setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
       return;
@@ -1284,9 +1393,15 @@ function App() {
       return toolsVisible && permissionsVisible ? "both" : toolsVisible ? "tools" : permissionsVisible ? "permissions" : "none";
     })() : "",
     providerReady: Boolean(state?.settings?.ready ?? state?.ready),
-    selectedModelLabel: state?.loopbackAITest
-      ? (document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.title || document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.textContent?.trim() || "")
-      : undefined,
+		selectedModelLabel: state?.loopbackAITest
+		  ? (document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.title || document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.textContent?.trim() || "")
+		  : undefined,
+		skillInstallPreviewPresent: Boolean(skillInstallPreview),
+		skillInstallInline,
+		skillLinkAwaiting,
+		skillInstallPreviewDetails: skillInstallPreview ? {name:skillInstallPreview.name,sourceName:skillInstallPreview.sourceName,fileCount:skillInstallPreview.fileCount,totalBytes:skillInstallPreview.totalBytes,repository:skillInstallPreview.repository,skillPath:skillInstallPreview.skillPath,commit:skillInstallPreview.commit,source:skillInstallPreview.source} : null,
+		skillInstallNoticePresent: Boolean(skillInstallNotice),
+		appsManagerLaunchState,
     taskRunning: Boolean(current && !isTerminal(current.status)),
     taskStopping: Boolean(document.querySelector(".stop-button:disabled")),
     accessMode: ["ask", "auto", "full"].includes(accessMode) ? accessMode : "unknown",
@@ -1294,7 +1409,7 @@ function App() {
     fileListCount: document.querySelectorAll(debugFileRowSelector).length,
     searchActive: !!fileQuery.trim(),
     searchResultCount: drawerFiles.length,
-    availableActions: ["navigate", "back", "screen_state", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel"],
+    availableActions: ["navigate", "back", "screen_state", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "preview_skill_fixture", "cancel_skill_fixture", "confirm_skill_fixture", "open_apps_manager", ...(state?.debugMCP ? ["preview_public_skill_link_sample", "submit_public_skill_link_chat_sample", "confirm_public_skill_link_chat_sample", "cancel_public_skill_link_sample"] : [])],
     dialog: debugMcpDialog || (document.querySelector('dialog.delivery-list[open]') ? "deliveries" :
       document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || modal || null),
     dialogOpen: !!debugMcpDialog || !!document.querySelector('[role="dialog"]') || !!document.querySelector('dialog.delivery-list[open]'),
@@ -1445,6 +1560,15 @@ function App() {
       };
       requestAnimationFrame(check);
     });
+    const waitForMcpGone = (selector: string, label: string) => new Promise<void>((resolve,reject) => {
+      const began = performance.now();
+      const check = () => {
+        if (!document.querySelector(selector)) resolve();
+        else if (performance.now() - began > 10000) reject(new Error(`${label} did not close through its normal control`));
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    });
     const hostBridge = getHost();
     const process = async (command: {id:string;action:string;path?:string;args?:Record<string,string>}) => {
       if (handledDebugCommands.current.has(command.id)) return;
@@ -1493,6 +1617,104 @@ function App() {
               });
             }
           }
+          await settle();
+        } else if (command.action === "preview_skill_fixture") {
+          if (!state?.debugMCP || modal !== "skills") throw new Error("open the Skills manager in the isolated development profile first");
+          if (skillInstallBusy || skillInstallPreview) throw new Error("finish or cancel the current Skill review first");
+          setSkillInstallBusy(true);
+          setSkillInstallError("");
+          setSkillInstallNotice("");
+          try {
+            const result = await api.debugMcpSkillFixturePreview(controlWorkspace);
+            setSkillInstallPreview({
+              name: result.name, sourceName: result.sourceName, description: result.description,
+              fileCount: result.fileCount, totalBytes: result.totalBytes, previewId: result.previewId, fixture: true,
+            });
+          } finally {
+            setSkillInstallBusy(false);
+          }
+          await waitForMcpReady('[data-testid="confirm-install-skill"]', "fixed Skill review");
+        } else if (command.action === "cancel_skill_fixture") {
+          if (!skillInstallPreview?.fixture) throw new Error("the fixed Skill review is not open");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="cancel-install-skill"]');
+          if (!button || button.disabled) throw new Error("the normal Skill review Cancel control is unavailable");
+          button.click();
+          await waitForMcpReady('[data-debug-skill-preview="closed"]', "cancelled Skill review");
+        } else if (command.action === "confirm_skill_fixture") {
+          if (!skillInstallPreview?.fixture) throw new Error("the fixed Skill review is not open");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="confirm-install-skill"]');
+          if (!button || button.disabled) throw new Error("the normal Skill review confirmation is unavailable");
+          button.click();
+          await waitForMcpReady('[data-testid="skill-install-notice"]', "Skill install result");
+        } else if (command.action === "preview_public_skill_link_sample") {
+          if (!state?.debugMCP || (modal !== "skills" && modal !== "recipes")) throw new Error("the fixed public Skill link sample is available only in an explicitly isolated development profile");
+          if (skillInstallBusy || skillInstallPreview) throw new Error("finish or cancel the current Skill review first");
+          if (modal === "recipes") {
+            const entry = document.querySelector<HTMLButtonElement>('[data-testid="install-skill-from-my-skills"]');
+            if (!entry || entry.disabled) throw new Error("the normal My skills Install skill control is unavailable");
+            entry.click();
+            await waitForDebugDialog("skills");
+          }
+          setSkillInstallSource("link");
+          setSkillInstallLinkValue("https://github.com/nicoloboschi/my-skills/tree/7ccb98a9db752e3dfad7656f734cfcc4a4b43248/skills/nocrap");
+          await settle();
+          const linkInput = document.querySelector<HTMLInputElement>('[data-testid="skill-install-link"]');
+          const previewButton = document.querySelector<HTMLButtonElement>('[data-testid="preview-skill-link"]');
+          if (!linkInput || !previewButton || previewButton.disabled) throw new Error("the normal public Skill link preview controls are unavailable");
+          linkInput.focus();
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          setter?.call(linkInput, "https://github.com/nicoloboschi/my-skills/tree/7ccb98a9db752e3dfad7656f734cfcc4a4b43248/skills/nocrap");
+          linkInput.dispatchEvent(new Event("input", { bubbles: true }));
+          linkInput.dispatchEvent(new Event("change", { bubbles: true }));
+          await settle();
+          const readyPreviewButton = document.querySelector<HTMLButtonElement>('[data-testid="preview-skill-link"]');
+          if (!readyPreviewButton || readyPreviewButton.disabled) throw new Error("the public Skill link preview control is not ready");
+          readyPreviewButton.click();
+          await waitForMcpReady('[data-debug-skill-preview="open"]', "public GitHub Skill review");
+        } else if (command.action === "cancel_public_skill_link_sample") {
+          if (!state?.debugMCP) throw new Error("the fixed public Skill review is available only in an isolated development profile");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="chat-cancel-skill-install"], [data-testid="cancel-skill-link-wait"], [data-testid="cancel-install-skill"]');
+          if (!button || button.disabled) throw new Error("the normal Skill review Cancel control is unavailable");
+          button.click();
+          if (button.dataset.testid === "cancel-skill-link-wait" || button.dataset.testid === "chat-cancel-skill-install") {
+            await waitForMcpGone('[data-testid="chat-skill-install"]', "cancelled public Skill chat review");
+          } else {
+            await waitForMcpReady('[data-debug-skill-preview="closed"]', "cancelled public Skill review");
+          }
+        } else if (command.action === "submit_public_skill_link_chat_sample") {
+          if (!state?.debugMCP || modal || skillInstallBusy) throw new Error("the fixed chat sample is available only with the isolated composer ready");
+          const phase = command.args?.choice;
+          if (phase !== "request" && phase !== "url" && phase !== "direct") throw new Error("choose one fixed chat sample phase");
+          if (phase === "url" && !document.querySelector('[data-testid="cancel-skill-link-wait"]')) throw new Error("the composer is not waiting for a Skill link");
+          if (phase !== "request" && document.querySelector('[data-testid="chat-confirm-skill-install"]')) throw new Error("cancel the existing public Skill review first");
+          const textarea = input.current;
+          const setter = textarea && Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+          if (!textarea || !setter || textarea.readOnly) throw new Error("the normal task composer is unavailable");
+          const sampleURL = "https://github.com/nicoloboschi/my-skills/tree/7ccb98a9db752e3dfad7656f734cfcc4a4b43248/skills/nocrap";
+          const sampleText = phase === "request" ? "帮我安装这一个技能"
+            : phase === "url" ? sampleURL
+              : `帮我安装这一个技能 ${sampleURL}`;
+          textarea.focus({preventScroll:true});
+          setter.call(textarea, sampleText);
+          textarea.dispatchEvent(new Event("input", {bubbles:true}));
+          await settle();
+          const send = document.querySelector<HTMLButtonElement>(".composer-right .send-button:not(.stop-button)");
+          if (!send || send.disabled) throw new Error("the normal composer Send control is unavailable");
+          send.click();
+          await waitForMcpReady(phase === "request" ? '[data-testid="cancel-skill-link-wait"]' : '[data-testid="chat-confirm-skill-install"]',
+            phase === "request" ? "waiting for a public Skill link" : "public Skill chat review");
+        } else if (command.action === "confirm_public_skill_link_chat_sample") {
+          if (!state?.debugMCP || !document.querySelector('[data-testid="chat-confirm-skill-install"]')) throw new Error("the fixed inline Skill review is not open");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="chat-confirm-skill-install"]');
+          if (!button || button.disabled) throw new Error("the inline Skill confirmation is unavailable");
+          button.click();
+          await waitForMcpReady('[data-testid="chat-skill-install"] [role="status"]', "confirmed public Skill install result");
+        } else if (command.action === "open_apps_manager") {
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="apps-action"]');
+          if (!button || button.disabled) throw new Error("the normal Manage apps control is unavailable");
+          button.click();
+          const attempt = appsOpenAttempt.current;
+          if (!attempt || !(await attempt)) throw new Error("Lite App Manager did not report a successful native launch");
           await settle();
         } else if (command.action === "set_zoom") {
           const percent = Number(command.args?.percent);
@@ -1942,7 +2164,7 @@ function App() {
     void syncState();
     timer = window.setTimeout(poll,120);
     return () => { cancelled=true; window.clearTimeout(timer); };
-  }, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,state?.loopbackAITest,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,savedDrafts,showFile,closeDrawer,intent,files,skill,repeatOf,current?.status]);
+	}, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,state?.loopbackAITest,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,savedDrafts,showFile,closeDrawer,intent,files,skill,repeatOf,current?.status,skillInstallPreview,skillInstallInline,skillLinkAwaiting,skillInstallNotice,appsManagerLaunchState]);
 
   if (loading)
     return (
@@ -1960,19 +2182,29 @@ function App() {
     finally { setRetryingState(false); }
   };
   const retryLabel = retryingState ? c.loading : lang === "zh" ? "重试" : "Retry";
-  const openApps = async (appId?: string) => {
-    if (openingApps) return;
-    setRetryApp(appId);
-    setOpeningApps(true);
-    try {
-      await api.openApps(appId);
-      setSidebarOpen(false);
-      setError(previous => previous === appsError ? "" : previous);
-    } catch {
-      setError(appsError);
-    } finally {
-      setOpeningApps(false);
-    }
+  const openApps = (appId?: string) => {
+    if (openingApps) return Promise.resolve(false);
+    const attempt = (async () => {
+      setRetryApp(appId);
+      setOpeningApps(true);
+      setAppsManagerLaunchState("starting");
+      try {
+        await api.openApps(appId);
+        setSidebarOpen(false);
+        setError(previous => previous === appsError ? "" : previous);
+        setAppsManagerLaunchState("started");
+        return true;
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "";
+        setError(/Lite App Manager|WebView2 host/i.test(message) ? appsUnavailableError : appsError);
+        setAppsManagerLaunchState("failed");
+        return false;
+      } finally {
+        setOpeningApps(false);
+      }
+    })();
+    appsOpenAttempt.current = attempt;
+    return attempt;
   };
   if (!state && refreshFailure)
     return (
@@ -2651,6 +2883,60 @@ function App() {
             {isTaskHome && modePicker}
           </div>
           {!isTaskHome && modePicker}
+          {skillInstallInline && <section className="chat-skill-install" data-testid="chat-skill-install" aria-live="polite">
+            {skillInstallBusy && <p role="status">{lang === "zh" ? "正在读取技能信息…" : "Reading Skill details…"}</p>}
+            {skillInstallNotice && <p role="status">{skillInstallNotice}</p>}
+            {skillInstallError && <p role="alert">{skillInstallError}</p>}
+            {skillInstallPreview?.source === "link" && <>
+              <strong>{skillInstallPreview.name}</strong>
+              {skillInstallPreview.repository && <span>{`GitHub: ${skillInstallPreview.repository}${skillInstallPreview.skillPath ? `/${skillInstallPreview.skillPath}` : ""}`}</span>}
+              {skillInstallPreview.commit && <small>{lang === "zh" ? `固定提交：${skillInstallPreview.commit}` : `Pinned commit: ${skillInstallPreview.commit}`}</small>}
+              <span>{lang === "zh" ? `来源文件夹：${skillInstallPreview.sourceName}` : `Source folder: ${skillInstallPreview.sourceName}`}</span>
+              {skillInstallPreview.description && <span>{skillInstallPreview.description}</span>}
+              <small>{lang === "zh" ? `${skillInstallPreview.fileCount} 个文件 · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB` : `${skillInstallPreview.fileCount} ${skillInstallPreview.fileCount === 1 ? "file" : "files"} · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB`}</small>
+              <p>{lang === "zh" ? "确认后只复制到本机技能目录，不会运行其中的代码。" : "Confirming copies these files to this PC’s Skill folder. Nothing in the folder is run."}</p>
+              <div className="skill-install-actions">
+                <button type="button" className="secondary-button" data-testid="chat-cancel-skill-install" disabled={skillInstallBusy} onClick={async () => {
+                  const preview = skillInstallPreview;
+                  if (!preview || skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  try {
+                    await api.cancelSkillPreview(preview.previewId);
+                    setSkillInstallPreview(undefined);
+                    setSkillInstallInline(false);
+                    setSkillInstallNotice("");
+                  } catch {
+                    setSkillInstallError(lang === "zh" ? "取消审核失败。请重试，或等待临时审核过期。" : "Could not cancel this review. Try again or let it expire.");
+                  } finally { setSkillInstallBusy(false); }
+                }}>{lang === "zh" ? "取消" : "Cancel"}</button>
+                <button type="button" className="primary-button" data-testid="chat-confirm-skill-install" disabled={skillInstallBusy} onClick={async () => {
+                  const preview = skillInstallPreview;
+                  if (!preview || skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  setSkillInstallError("");
+                  try {
+                    const imported = await api.importSkill(preview.previewId);
+                    await loadState();
+                    setSkillInstallPreview(undefined);
+                    setSkillInstallNotice(lang === "zh" ? `已安装技能「${imported.name || preview.name}」，并已启用。` : `Installed “${imported.name || preview.name}” and enabled it.`);
+                    setSkillLinkAwaiting(false);
+                  } catch (cause) {
+                    const message = cause instanceof Error ? cause.message : "";
+                    setSkillInstallError(/expired/i.test(message)
+                      ? (lang === "zh" ? "确认已过期，请重新发送链接预览。" : "Confirmation expired. Send the link again to review it.")
+                      : /changed after review/i.test(message)
+                        ? (lang === "zh" ? "技能内容已变化，请重新发送链接预览。" : "Skill contents changed. Send the link again to review it.")
+                        : (lang === "zh" ? "安装未完成。请重新发送链接并审核后重试。" : "Installation did not finish. Send the link again and retry."));
+                  } finally { setSkillInstallBusy(false); }
+                }}>{lang === "zh" ? "确认安装" : "Confirm install"}</button>
+              </div>
+            </>}
+            {skillLinkAwaiting && <button type="button" className="secondary-button" data-testid="cancel-skill-link-wait" onClick={() => {
+              setSkillLinkAwaiting(false);
+              setSkillInstallInline(false);
+              setSkillInstallNotice("");
+            }}>{lang === "zh" ? "取消" : "Cancel"}</button>}
+          </section>}
           <Composer asking={asking}
             c={c} workspace={workspace} workspaces={state.workspaces}
             onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}
@@ -2829,6 +3115,19 @@ function App() {
         />
       )}
       {modal==="recipes" && <ModalShell debugName="skills" title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
+        <div className="recipe-install-entry">
+          <button type="button" className="secondary-button" data-testid="install-skill-from-my-skills" onClick={() => {
+            setSkillsReturnToSettings(false);
+            setSkillsReturnToRecipes(true);
+            setSkillInstallError("");
+            setSkillInstallNotice("");
+            setSkillInstallPreview(undefined);
+            setModal("skills");
+          }}>
+            <Plus size={15} />{lang === "zh" ? "安装技能" : "Install skill"}
+          </button>
+          <small>{lang === "zh" ? "保存的任务步骤" : "Saved task steps"}</small>
+        </div>
         <Recipes requested={requestedRecipe} workspace={workspace} source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
           schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
           useDraft={(folder,text)=>{
@@ -2913,7 +3212,7 @@ function App() {
           </div>
           <div className="settings-group settings-tools" data-section="agent" tabIndex={-1}>
             <div className="settings-label"><span>{lang === "zh" ? "工作区工具" : "Workspace tools"}</span></div>
-            <button className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
+            <button className="secondary-button" data-testid="manage-skills" onClick={() => { setSkillsReturnToSettings(true); setSkillsReturnToRecipes(false); setSkillInstallError(""); setSkillInstallNotice(""); setSkillInstallPreview(undefined); setModal("skills"); }}>
               <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
             </button>
             <button className="secondary-button" data-testid="manage-memory" onClick={() => { memoryFromSettings.current = true; returnFocus.current = null; setModal(null); setActivePanel("brain"); }}>
@@ -2983,9 +3282,134 @@ function App() {
         </ModalShell>
       )}
       {modal === "skills" && (
-        <ModalShell debugName="skills" title={c.skills} close={() => setModal("settings")}>
-          <div className="skill-manager">
-            {state.skills.map((s) => (
+        <ModalShell debugName="skills" title={c.skills} close={async () => {
+          const pendingPreview = skillInstallPreview;
+          if (pendingPreview?.source === "link") {
+            setSkillInstallBusy(true);
+            try { await api.cancelSkillPreview(pendingPreview.previewId); }
+            catch { setSkillInstallBusy(false); setSkillInstallError(lang === "zh" ? "取消审核失败。请重试，或等待临时审核过期。" : "Could not cancel this review. Try again or let the temporary review expire."); return; }
+            setSkillInstallBusy(false);
+          }
+          setSkillInstallPreview(undefined);
+          setSkillInstallError("");
+          setSkillInstallNotice("");
+          setModal(skillsReturnToSettings ? "settings" : skillsReturnToRecipes ? "recipes" : null);
+          setSkillsReturnToSettings(false);
+          setSkillsReturnToRecipes(false);
+          if (!skillsReturnToSettings && !skillsReturnToRecipes) requestAnimationFrame(() => input.current?.focus());
+        }}>
+          <div className="skill-manager" data-debug-skill-preview={skillInstallPreview ? "open" : "closed"}>
+            <div className="skill-install-tabs" role="group" aria-label={lang === "zh" ? "技能来源" : "Skill source"}>
+              <button type="button" className={skillInstallSource === "link" ? "selected" : ""} aria-pressed={skillInstallSource === "link"} onClick={() => { setSkillInstallSource("link"); setSkillInstallError(""); }}>{lang === "zh" ? "从链接安装" : "Install from link"}</button>
+              <button type="button" className={skillInstallSource === "folder" ? "selected" : ""} aria-pressed={skillInstallSource === "folder"} onClick={() => { setSkillInstallSource("folder"); setSkillInstallError(""); }}>{lang === "zh" ? "选择本地文件夹" : "Choose local folder"}</button>
+            </div>
+            {skillInstallSource === "link" && !skillInstallPreview && <div className="skill-install-link-entry">
+              <label htmlFor="skill-install-link">{lang === "zh" ? "GitHub 技能链接" : "GitHub Skill link"}</label>
+              <input id="skill-install-link" data-testid="skill-install-link" type="url" value={skillInstallLinkValue} onChange={event => setSkillInstallLinkValue(event.target.value)} placeholder="https://github.com/owner/repo/tree/main/skill" />
+              <button type="button" className="secondary-button" data-testid="preview-skill-link" disabled={skillInstallBusy} onClick={async () => {
+                if (skillInstallBusy) return;
+                setSkillInstallBusy(true); setSkillInstallError(""); setSkillInstallPreview(undefined);
+                try {
+                  const result = await api.inspectSkillLink(skillInstallLinkValue);
+                  if (!result.previewId || !result.name) throw new Error("Unsupported Skill link.");
+                  setSkillInstallPreview({ name: result.name, sourceName: result.sourceName || result.name, description: result.description || "", fileCount: result.fileCount || 0, totalBytes: result.totalBytes || 0, previewId: result.previewId, repository: result.repository, skillPath: result.skillPath, commit: result.commit, source: "link" });
+                } catch {
+                  setSkillInstallError(lang === "zh" ? "此链接不受支持，或无法读取公开 GitHub 技能。请检查链接，或选择本地文件夹。" : "This link is unsupported or the public GitHub Skill could not be read. Check it or choose a local folder.");
+                } finally { setSkillInstallBusy(false); }
+              }}>{lang === "zh" ? "预览技能" : "Preview Skill"}</button>
+            </div>}
+            {skillInstallSource === "folder" && <div className="skill-install-entry">
+              <button
+                type="button"
+                className="secondary-button import-skill"
+                data-testid="install-skill"
+                disabled={skillInstallBusy}
+                onClick={async () => {
+                  if (skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  setSkillInstallError("");
+                  setSkillInstallPreview(undefined);
+                  try {
+                    const result = await api.inspectSkill();
+                    if (result.cancelled) return;
+                    if (!result.previewId || !result.name) throw new Error("The selected folder could not be reviewed. Choose a folder containing SKILL.md.");
+                    setSkillInstallPreview({
+                      name: result.name,
+                      sourceName: result.sourceName || result.name,
+                      description: result.description || "",
+                      fileCount: result.fileCount || 0,
+                      totalBytes: result.totalBytes || 0,
+                      previewId: result.previewId,
+                    });
+                  } catch (cause) {
+                    const message = cause instanceof Error ? cause.message : "";
+                    setSkillInstallError(/already exists/i.test(message)
+                      ? (lang === "zh" ? "该技能已存在，请选择其他文件夹。" : "This skill already exists. Choose another folder.")
+                      : /built in/i.test(message)
+                        ? (lang === "zh" ? "此名称属于内置技能，请选择其他技能文件夹。" : "That name belongs to a built-in skill. Choose another folder.")
+                        : /SKILL\.md|description|frontmatter|invalid skill/i.test(message)
+                          ? (lang === "zh" ? "技能文件夹无效。请选择包含有效 SKILL.md 的文件夹。" : "Invalid skill folder. Choose a folder containing a valid SKILL.md.")
+                          : (lang === "zh" ? "无法读取所选技能文件夹。请重试，或选择包含 SKILL.md 的文件夹。" : "Could not read that skill folder. Try again or choose a folder containing SKILL.md."));
+                  } finally {
+                    setSkillInstallBusy(false);
+                  }
+                }}
+              >
+                <Plus size={15} />{lang === "zh" ? "安装技能" : "Install skill"}
+              </button>
+              <span>{lang === "zh" ? "选择含 SKILL.md 的文件夹" : "Choose a folder containing SKILL.md"}</span>
+            </div>}
+            {skillInstallError && <p className="skill-install-error" role="alert">{skillInstallError}</p>}
+            {skillInstallNotice && <p className="skill-install-notice" data-testid="skill-install-notice" role="status">{skillInstallNotice}</p>}
+            {skillInstallPreview && <section className="skill-install-review" aria-label={lang === "zh" ? "技能安装确认" : "Skill install review"}>
+              <strong>{skillInstallPreview.name}</strong>
+              {skillInstallPreview.repository && <span>{`GitHub: ${skillInstallPreview.repository}${skillInstallPreview.skillPath ? `/${skillInstallPreview.skillPath}` : ""}`}</span>}
+              {skillInstallPreview.commit && <small>{lang === "zh" ? `固定提交：${skillInstallPreview.commit}` : `Pinned commit: ${skillInstallPreview.commit}`}</small>}
+              <span>{lang === "zh" ? `来源文件夹：${skillInstallPreview.sourceName}` : `Source folder: ${skillInstallPreview.sourceName}`}</span>
+              <span>{skillInstallPreview.description}</span>
+              <small>{lang === "zh" ? `${skillInstallPreview.fileCount} 个文件 · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB` : `${skillInstallPreview.fileCount} ${skillInstallPreview.fileCount === 1 ? "file" : "files"} · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB`}</small>
+              <p>{lang === "zh" ? "确认后只复制到本机技能目录，不会运行其中的代码。" : "Confirming copies these files to this PC’s skill folder. Nothing in the folder is run."}</p>
+              <div className="skill-install-actions">
+                <button type="button" className="secondary-button" data-testid="cancel-install-skill" disabled={skillInstallBusy} onClick={async () => {
+                  if (skillInstallBusy) return;
+                  if (skillInstallPreview.fixture && state?.debugMCP && state.debugMCPWorkspace) {
+                    try { await api.debugMcpSkillFixtureCancel(state.debugMCPWorkspace, skillInstallPreview.previewId); }
+                    catch { setSkillInstallError(lang === "zh" ? "取消审核失败，请重新打开技能管理器。" : "Could not cancel this review. Reopen Skills and try again."); return; }
+                  } else if (skillInstallPreview.source === "link") {
+                    try { await api.cancelSkillPreview(skillInstallPreview.previewId); }
+                    catch { setSkillInstallError(lang === "zh" ? "取消审核失败。请重试，或等待临时审核过期。" : "Could not cancel this review. Try again or let the temporary review expire."); return; }
+                  }
+                  setSkillInstallPreview(undefined);
+                }}>{lang === "zh" ? "取消" : "Cancel"}</button>
+                <button type="button" className="primary-button" data-testid="confirm-install-skill" disabled={skillInstallBusy} onClick={async () => {
+                  if (skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  setSkillInstallError("");
+                  try {
+                    const imported = await api.importSkill(skillInstallPreview.previewId);
+                    await loadState();
+                    const importedName = imported.name || skillInstallPreview.name;
+                    setSkillInstallPreview(undefined);
+                    if (!skillsReturnToSettings) {
+                      setPrompt("");
+                    }
+                    setSkillInstallNotice(lang === "zh" ? `已安装技能「${importedName}」，并已启用。` : `Installed “${importedName}” and enabled it.`);
+                  } catch (cause) {
+                    const message = cause instanceof Error ? cause.message : "";
+                    setSkillInstallError(/expired/i.test(message)
+                      ? (lang === "zh" ? "确认已过期，请重新选择文件夹。" : "Confirmation expired. Choose the folder again.")
+                      : /changed after review/i.test(message)
+                        ? (lang === "zh" ? "文件夹内容已变化，请重新选择并确认。" : "Folder contents changed after review. Choose and review it again.")
+                      : /already exists|built in/i.test(message)
+                        ? (lang === "zh" ? (/built in/i.test(message) ? "此名称属于内置技能，请选择其他技能文件夹。" : "该技能已存在，请选择其他文件夹。") : (/built in/i.test(message) ? "That name belongs to a built-in skill. Choose another folder." : "This skill already exists. Choose another folder."))
+                        : (lang === "zh" ? "安装未完成。请重新选择并审核文件夹后重试。" : "The skill was not installed. Select and review the folder again, then retry."));
+                  } finally {
+                    setSkillInstallBusy(false);
+                  }
+                }}>{lang === "zh" ? "确认安装" : "Confirm install"}</button>
+              </div>
+            </section>}
+            {!skillInstallPreview && state.skills.map((s) => (
               <div className="skill-manage-row" key={s.name}>
                 <div className="skill-icon">
                   <Sparkles size={15} />
@@ -3020,28 +3444,6 @@ function App() {
                 {c.noFiles}
               </div>
             )}
-            <button
-              className="secondary-button import-skill"
-              onClick={async () => {
-                const path = window.prompt(
-                  lang === "zh"
-                    ? "输入技能文件夹路径"
-                    : "Enter the skill folder path",
-                );
-                if (path)
-                  try {
-                    await api.importSkill(path);
-                    await loadState();
-                  } catch (e) {
-                    setError(
-                      e instanceof Error ? e.message : "Unable to import skill",
-                    );
-                  }
-              }}
-            >
-              <Plus size={15} />
-              {c.importSkill}
-            </button>
           </div>
         </ModalShell>
       )}

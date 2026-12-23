@@ -73,17 +73,20 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	devMCP             *debugMCPControl
-	devLoopbackAITest  bool
-	devAITestWorkspace string
-	liteio             *liteio.Manager
-	nativeStatusMu     sync.Mutex
-	nativeStatus       liteio.NativeStatus
-	nativeToolsFactory func() nativeToolsManager
+	devMCP                     *debugMCPControl
+	devLoopbackAITest          bool
+	devAITestWorkspace         string
+	debugMCPTestInstallFixture bool
+	debugMCPManagerClaims      atomic.Uint32
+	liteio                     *liteio.Manager
+	nativeStatusMu             sync.Mutex
+	nativeStatus               liteio.NativeStatus
+	nativeToolsFactory         func() nativeToolsManager
 	// OpenManager opens the host Lite App Manager window for a scoped,
 	// single-use launch ticket. It is nil when the desktop host is absent.
-	OpenManager func(ticket string) error
-	miniappsMu  sync.Mutex
+	OpenManager   func(ticket string) error
+	miniappsMu    sync.Mutex
+	skillPreviews sync.Map
 	// The launch tickets, the window scopes, the pending packages and the
 	// live application sessions live in memory only, so a restart cannot
 	// reuse an earlier authorisation.

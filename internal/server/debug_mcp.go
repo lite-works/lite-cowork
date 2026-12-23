@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -15,7 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"lile/internal/workspace"
+	"lile/skills"
 )
 
 type debugMCPControl struct {
@@ -36,6 +39,8 @@ type debugMCPPending struct {
 	result chan debugMCPReply
 }
 
+const debugSkillFixtureContent = "---\nname: installable-skill\ndescription: Synthetic local test fixture.\n---\n"
+
 type debugMCPReply struct {
 	State      map[string]any
 	PNG        []byte
@@ -45,7 +50,7 @@ type debugMCPReply struct {
 
 // EnableDebugMCP binds the development control channel to one registered
 // workspace. It is only called by an explicit development launch option.
-func (a *App) EnableDebugMCP(workspaceID string) error {
+func (a *App) EnableDebugMCP(workspaceID string, allowInstallFixture ...bool) error {
 	if strings.TrimSpace(workspaceID) == "" {
 		return errors.New("debug MCP workspace is required")
 	}
@@ -53,6 +58,7 @@ func (a *App) EnableDebugMCP(workspaceID string) error {
 		return errors.New("debug MCP workspace is not registered")
 	}
 	a.devMCP = &debugMCPControl{workspace: workspaceID, state: map[string]any{"workspace": workspaceID, "page": "workspace", "stateVersion": uint64(0)}}
+	a.debugMCPTestInstallFixture = len(allowInstallFixture) != 0 && allowInstallFixture[0]
 	return nil
 }
 
@@ -72,7 +78,78 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 		state := cloneObject(c.state)
 		state["loopbackAITest"] = c.loopbackAITest
 		c.mu.Unlock()
+		if a.debugMCPTestInstallFixture {
+			state["managerTicketClaimed"] = a.debugMCPManagerClaims.Load() > 0
+		}
 		respond(w, state, nil)
+		return nil
+	case "POST /api/dev-mcp/skill-fixture/preview":
+		if !a.debugMCPTestInstallFixture {
+			return errors.New("fixed Skill fixture is available only in an explicitly isolated test profile")
+		}
+		c.mu.Lock()
+		inSkillManager := c.state["dialog"] == "skills"
+		c.mu.Unlock()
+		if !inSkillManager {
+			return errors.New("open the Skills manager before previewing its fixed test fixture")
+		}
+		fixture := filepath.Join(a.dir, "dev-test-fixtures", "installable-skill")
+		fixtureReal, err := filepath.EvalSymlinks(fixture)
+		if err != nil {
+			return errors.New("fixed synthetic skill fixture is unavailable")
+		}
+		profileReal, err := filepath.EvalSymlinks(a.dir)
+		if err != nil {
+			return errors.New("test profile is unavailable")
+		}
+		relative, err := filepath.Rel(profileReal, fixtureReal)
+		if err != nil || relative != filepath.Join("dev-test-fixtures", "installable-skill") {
+			return errors.New("fixed synthetic skill fixture escaped the isolated test profile")
+		}
+		entries, err := os.ReadDir(fixtureReal)
+		if err != nil || len(entries) != 1 || entries[0].Name() != "SKILL.md" || entries[0].Type()&os.ModeSymlink != 0 || !entries[0].Type().IsRegular() {
+			return errors.New("fixed synthetic fixture must contain only its regular SKILL.md")
+		}
+		content, err := os.ReadFile(filepath.Join(fixtureReal, "SKILL.md"))
+		if err != nil || string(content) != debugSkillFixtureContent {
+			return errors.New("fixed synthetic Skill fixture content does not match the approved test sample")
+		}
+		preview, err := skills.InspectImport(fixtureReal)
+		if err != nil {
+			return err
+		}
+		listed, err := skills.List(filepath.Join(a.dir, "skills"))
+		if err != nil {
+			return err
+		}
+		for _, item := range listed {
+			if item.Name == preview.Name {
+				return errors.New("fixed synthetic skill is already installed")
+			}
+		}
+		ticket := uuid.NewString()
+		a.skillPreviews.Store(ticket, pendingSkillPreview{path: fixtureReal, fingerprint: preview.Fingerprint, expires: time.Now().Add(2 * time.Minute)})
+		time.AfterFunc(2*time.Minute, func() { a.skillPreviews.Delete(ticket) })
+		respond(w, object{"name": preview.Name, "sourceName": preview.SourceName, "description": preview.Description, "fileCount": preview.FileCount, "totalBytes": preview.TotalBytes, "previewId": ticket}, nil)
+		return nil
+	case "POST /api/dev-mcp/skill-fixture/cancel":
+		if !a.debugMCPTestInstallFixture {
+			return errors.New("fixed Skill fixture is available only in an explicitly isolated test profile")
+		}
+		var req struct {
+			PreviewID string `json:"previewId"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil || req.PreviewID == "" {
+			return errors.New("invalid test fixture preview cancellation")
+		}
+		value, found := a.skillPreviews.Load(req.PreviewID)
+		pending, ok := value.(pendingSkillPreview)
+		fixture, fixtureErr := filepath.EvalSymlinks(filepath.Join(a.dir, "dev-test-fixtures", "installable-skill"))
+		if fixtureErr != nil || !found || !ok || filepath.Clean(pending.path) != filepath.Clean(fixture) {
+			return errors.New("test fixture preview is no longer active")
+		}
+		a.skillPreviews.CompareAndDelete(req.PreviewID, value)
+		respond(w, object{"ok": true}, nil)
 		return nil
 	case "POST /api/dev-mcp/state":
 		var state map[string]any
@@ -169,7 +246,7 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("invalid debug MCP command")
 		}
 		switch body.Action {
-		case "navigate", "navigate_page", "back", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "new_task", "set_ask_mode", "submit_ask", "stop_ask":
+		case "navigate", "navigate_page", "back", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "new_task", "set_ask_mode", "submit_ask", "stop_ask", "preview_skill_fixture", "cancel_skill_fixture", "confirm_skill_fixture", "preview_public_skill_link_sample", "submit_public_skill_link_chat_sample", "confirm_public_skill_link_chat_sample", "cancel_public_skill_link_sample", "open_apps_manager":
 		default:
 			return errors.New("debug MCP action is not allowlisted")
 		}
@@ -211,6 +288,10 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			extra = body.Path != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != ""
 		case "resolve_discard":
 			extra = body.Path != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Name != ""
+		case "submit_public_skill_link_chat_sample":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Text != nil || body.Panel != "" || body.Paragraph != nil || body.Target != nil
+		case "confirm_public_skill_link_chat_sample":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Choice != "" || body.Text != nil || body.Panel != "" || body.Paragraph != nil || body.Target != nil
 		case "save_copy":
 			extra = body.Path != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != ""
 		case "reopen":
@@ -284,6 +365,13 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 				return errors.New("discard choice must be confirm or cancel")
 			}
 			args["choice"] = body.Choice
+		case "submit_public_skill_link_chat_sample":
+			if body.Choice != "request" && body.Choice != "url" && body.Choice != "direct" {
+				return errors.New("Skill chat sample phase must be request, url, or direct")
+			}
+			args["choice"] = body.Choice
+		case "confirm_public_skill_link_chat_sample":
+			// The action has no user-provided arguments; only a fixed public sample is confirmed.
 		case "save_copy":
 			if body.Name == "" || len(body.Name) > 240 || strings.ContainsAny(body.Name, `/\\:`) || strings.ContainsRune(body.Name, 0) || !workspace.Allowed(body.Name) {
 				return errors.New("copy name must be a single filename")
