@@ -53,6 +53,39 @@ func TestNativeComponentStatusesAndTrustedSearch(t *testing.T) {
 	}
 }
 
+func TestManagedDependencyCandidatesTakePrecedence(t *testing.T) {
+	local := filepath.Join(t.TempDir(), "Local")
+	app := filepath.Join(t.TempDir(), "Roaming")
+	profile := filepath.Join(t.TempDir(), "Profile")
+	t.Setenv("LOCALAPPDATA", local)
+	t.Setenv("APPDATA", app)
+	t.Setenv("USERPROFILE", profile)
+	node := nodeInstallCandidates()
+	if want := filepath.Join(local, "LiteCowork", "Dependencies", "current", "node.exe"); len(node) == 0 || node[0] != want {
+		t.Fatalf("managed Node candidate must be preferred: got %v, want first %s", node, want)
+	}
+	windows := windowsMCPInstallCandidates()
+	if want := filepath.Join(local, "LiteCowork", "Dependencies", "current", "windows-mcp.exe"); len(windows) == 0 || windows[0] != want {
+		t.Fatalf("managed Windows MCP candidate must be preferred: got %v, want first %s", windows, want)
+	}
+	chrome := chromePackageCandidates()
+	if want := filepath.Join(local, "LiteCowork", "Dependencies", "current", "chrome-devtools", "node_modules", "chrome-devtools-mcp"); len(chrome) == 0 || chrome[0] != want {
+		t.Fatalf("managed Chrome MCP package must be preferred: got %v, want first %s", chrome, want)
+	}
+}
+
+func TestCompatibleExternalVersionCanBeatOlderManagedVersion(t *testing.T) {
+	versions := map[string]string{"managed": "1.0.0", "system": "2.2.0"}
+	gotPath, gotVersion, gotStatus, _ := chooseVersionedCandidate([]string{"managed", "system"}, func(path string) (string, error) {
+		return versions[path], nil
+	}, func(version string) (string, string) {
+		return componentVersionState(version, "2.0.0", "outdated")
+	})
+	if gotPath != "system" || gotVersion != "2.2.0" || gotStatus != "ready" {
+		t.Fatalf("compatible external candidate did not win: path=%s version=%s status=%s", gotPath, gotVersion, gotStatus)
+	}
+}
+
 // Set LC_NATIVE_PROBE_WINDOWS to exercise the packaged Windows MCP over stdio.
 // This test never connects to a browser.
 func TestNativeManagerRealPackageHandshake(t *testing.T) {

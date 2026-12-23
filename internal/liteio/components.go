@@ -62,43 +62,33 @@ func (m *NativeManager) inspect() nativeRuntime {
 	node := Component{ID: "node", Name: "Node.js", Status: "missing", Reason: "Node.js was not found in a trusted installation location."}
 	chromeMCP := Component{ID: "chrome-mcp", Name: "Chrome DevTools MCP", Status: "missing", Reason: "The Chrome DevTools MCP package was not found in a trusted global npm location."}
 	windowsMCP := Component{ID: "windows-mcp", Name: "Windows MCP", Status: "missing", Reason: "Windows MCP was not found in a trusted Python or uv tool installation."}
-	docker := Component{ID: "docker", Name: "Docker", Status: "missing", Required: true, Reason: "Docker CLI was not found in a trusted installation location."}
+	docker := Component{ID: "docker", Name: "Docker", Status: "missing", Required: false, Reason: "Docker is only needed for isolated task runs."}
+	webview := Component{ID: "webview2", Name: "Microsoft WebView2 Runtime", Status: "missing", Required: true, Reason: "Microsoft WebView2 Evergreen Runtime is required by the desktop app."}
+	if v := webView2InstalledVersion(); v != "" {
+		webview.Version = v
+		webview.Status = "ready"
+		webview.Reason = "Microsoft WebView2 Evergreen Runtime is installed."
+	}
+	wsl := Component{ID: "wsl2", Name: "WSL 2", Status: wsl2Status(), Required: false, Reason: "WSL 2 status may need manual review."}
+	virtualization := Component{ID: "virtualization", Name: "Virtualization", Status: virtualizationStatus(), Required: false, Reason: "Virtualization status may need manual review."}
 
-	r.ChromePath = m.findExecutable(executableName("chrome"), chromeInstallCandidates())
-	if r.ChromePath != "" {
-		chrome.Version, _ = executableVersion(r.ChromePath)
-		chrome.Status, chrome.Reason = componentVersionState(chrome.Version, chromeMinimumVersion, "Chrome 144 or later is required for the autoConnect browser flow.")
-	}
-	r.NodePath = m.findExecutable(executableName("node"), nodeInstallCandidates())
-	if r.NodePath != "" {
-		node.Version, _ = executableVersion(r.NodePath)
-		node.Status, node.Reason = nodeVersionState(node.Version)
-	}
+	r.ChromePath, chrome.Version, chrome.Status, chrome.Reason = m.findVersionedExecutable(executableName("chrome"), chromeInstallCandidates(), executableVersion, func(v string) (string, string) {
+		return componentVersionState(v, chromeMinimumVersion, "Chrome 144 or later is required for the autoConnect browser flow.")
+	})
+	r.NodePath, node.Version, node.Status, node.Reason = m.findVersionedExecutable(executableName("node"), nodeInstallCandidates(), executableVersion, func(v string) (string, string) {
+		return nodeVersionState(v)
+	})
 
-	if packageRoot := m.findChromePackage(); packageRoot != "" {
-		metadata, entry, err := readChromePackage(packageRoot)
-		if err != nil {
-			chromeMCP.Status = "incompatible"
-			chromeMCP.Reason = "The Chrome DevTools MCP package identity or entry point is invalid."
-		} else {
-			chromeMCP.Version = metadata.Version
-			chromeMCP.Status, chromeMCP.Reason = componentVersionState(metadata.Version, chromeMCPMinimum, "Chrome DevTools MCP 1.17.0 or later is required.")
-			if chromeMCP.Status == "ready" {
-				r.ChromeCLI = entry
-			}
-		}
-	}
+	r.ChromeCLI, chromeMCP.Version, chromeMCP.Status, chromeMCP.Reason = m.findCompatibleChromePackage()
 
-	r.WindowsMCP = m.findExecutable(executableName("windows-mcp"), windowsMCPInstallCandidates())
-	if r.WindowsMCP != "" {
-		windowsMCP.Version = windowsMCPInstalledVersion(r.WindowsMCP)
-		windowsMCP.Status, windowsMCP.Reason = componentVersionState(windowsMCP.Version, windowsMCPMinimum, "Windows MCP 0.9.1 or later is required.")
-	}
-	r.DockerPath = m.findExecutable(executableName("docker"), dockerInstallCandidates())
-	if r.DockerPath != "" {
-		docker.Version, _ = executableVersion(r.DockerPath)
-		docker.Status, docker.Reason = componentVersionState(docker.Version, dockerMinimum, "Docker CLI 20.10 or later is required for isolated work tasks.")
-	}
+	r.WindowsMCP, windowsMCP.Version, windowsMCP.Status, windowsMCP.Reason = m.findVersionedExecutable(executableName("windows-mcp"), windowsMCPInstallCandidates(), func(path string) (string, error) {
+		return windowsMCPInstalledVersion(path), nil
+	}, func(v string) (string, string) {
+		return componentVersionState(v, windowsMCPMinimum, "Windows MCP 0.9.1 or later is required.")
+	})
+	r.DockerPath, docker.Version, docker.Status, docker.Reason = m.findVersionedExecutable(executableName("docker"), dockerInstallCandidates(), executableVersion, func(v string) (string, string) {
+		return componentVersionState(v, dockerMinimum, "Docker CLI 20.10 or later is required for isolated work tasks.")
+	})
 
 	if chromeMCP.Status == "ready" && node.Status != "ready" {
 		chromeMCP.Reason = "The package is installed; a compatible Node.js installation is required to run it."
@@ -106,11 +96,20 @@ func (m *NativeManager) inspect() nativeRuntime {
 	if chromeMCP.Status == "ready" && chrome.Status != "ready" {
 		chromeMCP.Reason = "The package is installed; Google Chrome 144 or later is required for autoConnect."
 	}
-	r.Components = []Component{chrome, node, chromeMCP, windowsMCP, docker}
+	r.Components = []Component{chrome, node, chromeMCP, windowsMCP, docker, webview, wsl, virtualization}
 	return r
 }
 
 func (m *NativeManager) findExecutable(name string, known []string) string {
+	for _, abs := range m.executableCandidates(name, known) {
+		if info, err := os.Stat(abs); err == nil && info.Mode().IsRegular() {
+			return abs
+		}
+	}
+	return ""
+}
+
+func (m *NativeManager) executableCandidates(name string, known []string) []string {
 	candidates := append([]string(nil), known...)
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if filepath.IsAbs(dir) {
@@ -118,6 +117,7 @@ func (m *NativeManager) findExecutable(name string, known []string) string {
 		}
 	}
 	seen := map[string]bool{}
+	valid := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		if !filepath.IsAbs(candidate) {
 			continue
@@ -132,11 +132,58 @@ func (m *NativeManager) findExecutable(name string, known []string) string {
 			continue
 		}
 		seen[key] = true
-		if info, err := os.Stat(abs); err == nil && info.Mode().IsRegular() {
-			return abs
+		valid = append(valid, abs)
+	}
+	return valid
+}
+
+func (m *NativeManager) findVersionedExecutable(name string, known []string, version func(string) (string, error), classify func(string) (string, string)) (path, foundVersion, foundStatus, foundReason string) {
+	return chooseVersionedCandidate(m.executableCandidates(name, known), func(candidate string) (string, error) {
+		if info, err := os.Stat(candidate); err != nil || !info.Mode().IsRegular() {
+			return "", os.ErrNotExist
+		}
+		return version(candidate)
+	}, classify)
+}
+
+func chooseVersionedCandidate(candidates []string, version func(string) (string, error), classify func(string) (string, string)) (path, foundVersion, foundStatus, foundReason string) {
+	for _, candidate := range candidates {
+		got, err := version(candidate)
+		if err != nil {
+			got = ""
+		}
+		status, reason := classify(got)
+		if path == "" || status == "ready" {
+			path, foundVersion, foundStatus, foundReason = candidate, got, status, reason
+		}
+		if status == "ready" {
+			return path, foundVersion, foundStatus, foundReason
 		}
 	}
-	return ""
+	return
+}
+
+func (m *NativeManager) findCompatibleChromePackage() (entry, version, status, reason string) {
+	status = "missing"
+	reason = "The Chrome DevTools MCP package was not found in a trusted global npm location."
+	found := false
+	for _, root := range m.chromePackageCandidates() {
+		metadata, candidateEntry, err := readChromePackage(root)
+		if err != nil {
+			if !found {
+				status, reason, found = "incompatible", "The Chrome DevTools MCP package identity or entry point is invalid.", true
+			}
+			continue
+		}
+		candidateStatus, candidateReason := componentVersionState(metadata.Version, chromeMCPMinimum, "Chrome DevTools MCP 1.17.0 or later is required.")
+		if !found || candidateStatus == "ready" {
+			entry, version, status, reason, found = candidateEntry, metadata.Version, candidateStatus, candidateReason, true
+		}
+		if candidateStatus == "ready" {
+			return
+		}
+	}
+	return
 }
 
 func (m *NativeManager) trustedPath(path string) bool {
@@ -155,17 +202,23 @@ func (m *NativeManager) trustedPath(path string) bool {
 	return true
 }
 
-func (m *NativeManager) findChromePackage() string {
+func (m *NativeManager) chromePackageCandidates() []string {
+	var roots []string
+	seen := map[string]bool{}
 	for _, root := range chromePackageCandidates() {
 		abs, err := filepath.Abs(root)
 		if err != nil || !m.trustedPath(filepath.Join(abs, "package.json")) {
 			continue
 		}
 		if info, err := os.Stat(filepath.Join(abs, "package.json")); err == nil && info.Mode().IsRegular() {
-			return abs
+			key := strings.ToLower(filepath.Clean(abs))
+			if !seen[key] {
+				seen[key] = true
+				roots = append(roots, abs)
+			}
 		}
 	}
-	return ""
+	return roots
 }
 
 func readChromePackage(root string) (packageMetadata, string, error) {
@@ -190,6 +243,17 @@ func readChromePackage(root string) (packageMetadata, string, error) {
 }
 
 func windowsMCPInstalledVersion(executable string) string {
+	marker := filepath.Join(filepath.Dir(executable), "VERSIONS.txt")
+	if data, err := os.ReadFile(marker); err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "Windows MCP:") {
+				fields := strings.Fields(strings.TrimSpace(strings.TrimPrefix(line, "Windows MCP:")))
+				if len(fields) > 0 {
+					return fields[0]
+				}
+			}
+		}
+	}
 	venv := filepath.Dir(filepath.Dir(executable))
 	site := filepath.Join(venv, "Lib", "site-packages")
 	matches, _ := filepath.Glob(filepath.Join(site, "windows_mcp-*.dist-info", "METADATA"))
@@ -205,7 +269,6 @@ func windowsMCPInstalledVersion(executable string) string {
 	}
 	return ""
 }
-
 func metadataNameVersion(text string) (string, string) {
 	name, version := "", ""
 	for _, line := range strings.Split(text, "\n") {
@@ -321,6 +384,9 @@ func chromeInstallCandidates() []string {
 
 func nodeInstallCandidates() []string {
 	var paths []string
+	if root := os.Getenv("LOCALAPPDATA"); root != "" {
+		paths = append(paths, filepath.Join(root, "LiteCowork", "Dependencies", "current", "node.exe"))
+	}
 	for _, root := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
 		if root != "" {
 			paths = append(paths, filepath.Join(root, "nodejs", "node.exe"))
@@ -337,7 +403,7 @@ func windowsMCPInstallCandidates() []string {
 	profile := os.Getenv("USERPROFILE")
 	for _, root := range []string{os.Getenv("LOCALAPPDATA"), os.Getenv("APPDATA")} {
 		if root != "" {
-			paths = append(paths, filepath.Join(root, "uv", "tools", "windows-mcp", "Scripts", "windows-mcp.exe"))
+			paths = append(paths, filepath.Join(root, "LiteCowork", "Dependencies", "current", "windows-mcp.exe"), filepath.Join(root, "uv", "tools", "windows-mcp", "Scripts", "windows-mcp.exe"))
 		}
 	}
 	if profile != "" {
@@ -361,6 +427,9 @@ func dockerInstallCandidates() []string {
 
 func chromePackageCandidates() []string {
 	roots := []string{}
+	if root := os.Getenv("LOCALAPPDATA"); root != "" {
+		roots = append(roots, filepath.Join(root, "LiteCowork", "Dependencies", "current", "chrome-devtools", "node_modules", "chrome-devtools-mcp"))
+	}
 	for _, root := range []string{os.Getenv("APPDATA"), os.Getenv("LOCALAPPDATA")} {
 		if root != "" {
 			roots = append(roots, filepath.Join(root, "npm", "node_modules", "chrome-devtools-mcp"))
