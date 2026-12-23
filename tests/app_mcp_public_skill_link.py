@@ -1,14 +1,10 @@
 #!/usr/bin/env python3
-"""Preview one fixed public Skill link in an isolated native WebView2 profile.
-
-This test never confirms or executes the Skill. It uses the regular local link
-preview control, captures through the app's WebView2 MCP screenshot tool, then
-cancels the one-shot review and gracefully closes only its own window.
-"""
+"""Exercise a pinned public Skill in an isolated desktop profile. Cancel the two-step preview, then confirm a direct request and verify the installed files without invoking the Skill."""
 from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -74,6 +70,9 @@ def main() -> int:
         if not owned_rows:
             raise TimeoutError("isolated native WebView2 window did not start")
         owned_pids = {int(row["ProcessId"]) for row in owned_rows}
+        cleanup["window_ownership"] = {"host_pid": host.pid, "browser_path": str(browser),
+                                       "owned_browser_processes_at_start": owned_rows,
+                                       "owned_pids_at_start": sorted(owned_pids)}
         client = subprocess.Popen([str(exe), "app-mcp", "--port", str(port), "--workspace-id", workspace_id],
                                   cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   text=True, encoding="utf-8", bufsize=1,
@@ -166,6 +165,9 @@ def main() -> int:
             cancelled_two_step = wait_state(lambda value: value.get("skillInstallPreviewPresent") is False and value.get("skillInstallInline") is False,
                                              "cancelled two-step chat preview")
             preview_shots.append(str(capture("chat-link-cancelled")))
+            cancelled_skill_dir = data / "skills" / "nocrap"
+            if cancelled_skill_dir.exists():
+                raise AssertionError(f"cancelled preview unexpectedly wrote Skill files: {cancelled_skill_dir}")
 
             call("submit_public_skill_link_chat_sample", {"choice": "direct"})
             direct = wait_state(lambda value: value.get("skillInstallPreviewPresent") is True,
@@ -178,11 +180,18 @@ def main() -> int:
                                    "confirmed direct chat install")
             preview_shots.append(str(capture("chat-link-installed")))
             installed_skill = data / "skills" / "nocrap" / "SKILL.md"
-            if not installed_skill.is_file():
-                raise AssertionError(f"confirmed Skill was not written in the isolated profile: {installed_skill}")
-            installed_text = installed_skill.read_text(encoding="utf-8")
-            if "nocrap" not in installed_text.lower():
-                raise AssertionError("installed fixed Skill content did not match the reviewed sample")
+            installed_readme = installed_skill.parent / "README.md"
+            expected_sha256 = {
+                "SKILL.md": "541D55BEE390368CAB13B0D1B62A4CAE10441300CCAEEF6DDEDFBEE917BCBDD1",
+                "README.md": "806E691CF90C7586C9E3D43EB2F38D429D5AB8FB5AC7ABB4DC37E97974632EA8",
+            }
+            for path in (installed_skill, installed_readme):
+                if not path.is_file():
+                    raise AssertionError(f"confirmed Skill file was not written in the isolated profile: {path}")
+            installed_sha256 = {path.name: hashlib.sha256(path.read_bytes()).hexdigest().upper()
+                                for path in (installed_skill, installed_readme)}
+            if installed_sha256 != expected_sha256:
+                raise AssertionError(f"installed fixed Skill file hashes differed: {installed_sha256}")
             cancelled = wait_state(lambda value: value.get("skillInstallPreviewPresent") is False,
                                    "completed direct chat preview")
         except Exception as exc:
@@ -195,7 +204,9 @@ def main() -> int:
         body = {"sample_url": SAMPLE, "state": direct, "preview": direct.get("skillInstallPreviewDetails"),
                 "waiting_screenshot": str(waiting_shot), "preview_screenshots": preview_shots,
                 "cancelled_two_step_state": cancelled_two_step, "installed_state": installed, "isolated_install_path": str(installed_skill),
-                "cancelled_state": cancelled, "confirmed": True, "executed": False, "model_calls": 0}
+                "cancelled_state": cancelled, "cancelled_target_absent": True,
+                "installed_files_sha256": installed_sha256, "confirmed": True, "executed": False,
+                "provider_ready": direct.get("providerReady"), "model_calls": "not measured"}
         (output / "preview-result.json").write_text(json.dumps(body, indent=2), encoding="utf-8")
         cleanup["cancelled"] = True
         cleanup["cancelled_state"] = cancelled
@@ -211,6 +222,8 @@ def main() -> int:
         if host and host.poll() is None:
             current = browser_children(host.pid, browser)
             pids = {int(row["ProcessId"]) for row in current}
+            cleanup.setdefault("window_ownership", {}).update({"owned_browser_processes_at_end": current,
+                                                                 "owned_pids_at_end": sorted(pids)})
             if pids:
                 cleanup["browser_close"] = close_browser_children(host.pid, browser, pids)
             try:
