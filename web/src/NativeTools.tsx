@@ -109,12 +109,15 @@ function ChromeGuide({io,zh,expanded}:Props & {expanded?:boolean}) {
 
 function InstallChecklist({rows,zh}:{rows:Status['components'];zh:boolean}) {
  const t=(cn:string,en:string)=>zh?cn:en;
- const sources:Record<string,[string,string]>={
+ const sources:Record<string,[string,string?]>={
  chrome:['Google Chrome','https://www.google.com/chrome/'],
  node:['Node.js LTS','https://nodejs.org/en/download/'],
  'chrome-mcp':['Chrome DevTools MCP','https://www.npmjs.com/package/chrome-devtools-mcp'],
  'windows-mcp':['Windows MCP','https://pypi.org/project/windows-mcp/'],
- docker:['Docker Desktop','https://docs.docker.com/desktop/setup/install/windows-install/']};
+ docker:['Docker Desktop','https://docs.docker.com/desktop/setup/install/windows-install/'],
+ webview2:['WebView2 运行时','https://developer.microsoft.com/en-us/microsoft-edge/webview2/'],
+ wsl2:['WSL 2','https://learn.microsoft.com/zh-cn/windows/wsl/install'],
+ virtualization:['硬件虚拟化']};
  const n=rows?.filter(r=>r.status!=='ready').length;
  return <section className="native-tools-card" aria-label={t('机器自检','System check')}>
  <strong>{t('机器自检','System check')} · {n===undefined?t('等待读取','Waiting'):n?t(`${n} 项待处理`,`${n} to review`):t('已找到所需组件','Components found')}</strong>
@@ -124,9 +127,10 @@ function InstallChecklist({rows,zh}:{rows:Status['components'];zh:boolean}) {
  const [name,url]=sources[r.id];
  const ready=r.status==='ready';
  const label=ready?t('已安装','Installed'):r.status==='missing'?t('未找到','Missing'):r.status==='incompatible'?t('版本不兼容','Incompatible'):t('待核实','Check manually');
+  if(r.id==='virtualization')return <div className="native-tools-line" key={r.id}><div className="native-tools-row"><strong>{name}</strong><span>{label} {r.version}</span></div><p>请在电脑的 UEFI 设置中检查虚拟化选项。</p></div>;
  return <div className="native-tools-line" key={r.id}>
  <div className="native-tools-row"><strong>{name}</strong><span>{label} {r.version}</span></div>
- {!ready && <><p>{r.required?t('必需','Required'):t('按需安装','Optional')} · {r.reason || t('请核对安装位置和版本。','Check the installation path and version.')}</p><a href={url} target="_blank" rel="noopener noreferrer">{t('官方下载与安装','Official installation guide')} ↗</a><details><summary>{t('复制网址','Copy URL')}</summary><code style={{userSelect:'all',overflowWrap:'anywhere'}}>{url}</code></details></>}
+  {!ready && <><p>{r.required?t('必需','Required'):t('按需安装','Optional')} · {r.reason || t('请核对安装位置和版本。','Check the installation path and version.')}</p>{url && <><a href={url} target="_blank" rel="noopener noreferrer">{t('官方下载与安装','Official installation guide')} ↗</a><details><summary>{t('复制网址','Copy URL')}</summary><code style={{userSelect:'all',overflowWrap:'anywhere'}}>{url}</code></details></>}</>}
  </div>;
  })}
  </section>;
