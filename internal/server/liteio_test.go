@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"lile/internal/sandbox"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 )
 
-func TestOrdinaryTaskDoesNotRegisterLiteIO(t *testing.T) {
+func TestOrdinaryTaskDoesNotRegisterNativeTools(t *testing.T) {
 	a, _, h := testApp(t)
 	project, err := a.add(t.TempDir())
 	if err != nil {
@@ -18,8 +17,13 @@ func TestOrdinaryTaskDoesNotRegisterLiteIO(t *testing.T) {
 	}
 	storeProvider(t, a, openRouterConfig(t, "synthetic-secret"))
 	result := make(chan bool, 1)
+	done := make(chan struct{})
 	a.runTask = func(run sandbox.Task, ctx context.Context) error {
-		result <- run.LiteIO == nil && !strings.Contains(run.Prompt, "lite_io_observe")
+		defer close(done)
+		if run.NativeTools != nil {
+			t.Errorf("ordinary task received native broker %T", run.NativeTools)
+		}
+		result <- run.NativeTools == nil
 		return nil
 	}
 	w := request(t, h, http.MethodPost, "/api/tasks", map[string]any{
@@ -36,61 +40,21 @@ func TestOrdinaryTaskDoesNotRegisterLiteIO(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("task did not start")
 	}
-}
-
-// TestLiteIOStatusMatchesThePanel checks the shape the settings panel reads.
-func TestLiteIOStatusMatchesThePanel(t *testing.T) {
-	_, _, h := testApp(t)
-	w := request(t, h, http.MethodGet, "/api/lite-io", nil)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d: %s", w.Code, w.Body)
-	}
-	var got struct {
-		Installed bool   `json:"installed"`
-		Version   string `json:"version"`
-		Computer  bool   `json:"computer"`
-		Browser   bool   `json:"browser"`
-		Pending   []any  `json:"pending"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
-		t.Fatalf("decode: %v (%s)", err, w.Body)
-	}
-	if got.Installed || got.Version != "" {
-		t.Fatalf("status = %+v", got)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("task did not finish")
 	}
 }
 
-// TestLiteIOInstallNeedsAPinnedDigest checks the install contract.
-func TestLiteIOInstallNeedsAPinnedDigest(t *testing.T) {
+// Old installation and approval routes must stay unavailable.
+func TestOldLiteIOEndpointIsRemoved(t *testing.T) {
 	_, _, h := testApp(t)
-	w := request(t, h, http.MethodPost, "/api/lite-io", map[string]any{
-		"action": "install", "path": "C:\\missing\\lite-io.zip", "sha256": strings.Repeat("a", 64),
-	})
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d: %s", w.Code, w.Body)
-	}
-}
-
-// TestLiteIOApproveNeedsAPendingRequest checks that a decision is bound to a
-// waiting approval.
-func TestLiteIOApproveNeedsAPendingRequest(t *testing.T) {
-	_, _, h := testApp(t)
-	for _, action := range []string{"approve", "deny"} {
-		w := request(t, h, http.MethodPost, "/api/lite-io", map[string]any{
-			"action": action, "id": "unknown",
-		})
-		if w.Code != http.StatusBadRequest {
-			t.Fatalf("%s status = %d: %s", action, w.Code, w.Body)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		w := request(t, h, method, "/api/lite-io", map[string]any{"action": "install"})
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%s /api/lite-io status = %d: %s", method, w.Code, w.Body)
 		}
-	}
-}
-
-// TestLiteIOUnknownActionIsRefused checks the action vocabulary.
-func TestLiteIOUnknownActionIsRefused(t *testing.T) {
-	_, _, h := testApp(t)
-	w := request(t, h, http.MethodPost, "/api/lite-io", map[string]any{"action": "launch"})
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d: %s", w.Code, w.Body)
 	}
 }
 
@@ -99,7 +63,7 @@ func TestLiteIOTargetsRequireEnabledSurface(t *testing.T) {
 	_, _, h := testApp(t)
 	for _, surface := range []string{"desktop", "browser", "space"} {
 		w := request(t, h, http.MethodGet, "/api/lite-io/targets?surface="+surface, nil)
-		if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "targets") {
+		if w.Code != http.StatusNotFound {
 			t.Fatalf("%s returned %d: %s", surface, w.Code, w.Body)
 		}
 	}

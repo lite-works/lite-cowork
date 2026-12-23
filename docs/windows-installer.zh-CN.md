@@ -1,16 +1,18 @@
 # Lite Cowork 普通 Windows 安装包制作与验收
 
-适用于 Windows x64 普通公开版。按主线 `dde572a` 的脚本整理。安装时只需要发给用户一个 **Lite-Cowork-Setup.exe**，目标是整个 EXE 小于 **500,000,000 字节**。校验文件随版本归档，用户无需打开它。不要把源码目录、开发工具、密钥或用户数据打进安装包。
+Lite Cowork 主程序和自动化依赖分开安装、独立更新。日常升级只需下载主程序安装包。首次使用桌面或浏览器自动化时，可运行依赖安装包。
 
 ## 先看清楚哪些东西需要随包走
 
 | 环节 | 需要什么 |
 | --- | --- |
 | 构建电脑 | Windows 10/11 x64、PowerShell 7.4+、Go 1.26.3 或更高的 1.26 系列、Node.js 22.12+、npm、Git、已登录的 GitHub CLI（查询 PR 和发布记录）、可联网下载依赖。浏览器宿主编译还要有 Windows .NET Framework 的 C# 编译器。 |
-| 安装包 | 内嵌前端的 Go 主程序、启动器、浏览器宿主及 DLL、微软 WebView2 x64 完整离线安装程序、中英文快速入门和示例。 |
-| 用户电脑 | Windows x64，系统具备 .NET Framework 4.6.2 或更高版本。安装器检查此组件，缺失时需先补齐。WebView2 缺失时由包内程序安装。 |
+| 安装包 | 内嵌前端的 Go 主程序、启动器、浏览器宿主及 DLL、微软 WebView2 在线安装引导程序、中英文快速入门和示例。WebView2 用于显示应用界面。网页任务由 Chrome 执行。 |
+| 用户电脑 | Windows x64，系统具备 .NET Framework 4.6.2 或更高版本。安装器检查此组件，缺失时需先补齐。WebView2 缺失时会先询问，联网后由包内的微软引导程序安装。 |
 | 本地编辑和基础 AI | 本地编辑可断网。普通文字对话和报告问答无需用户安装 Docker、Go、Python、Node.js 或开发工具。云端 AI 仍要配置可达的服务、模型和自己的密钥。 |
 | 其他功能 | 执行隔离脚本仍需 Docker。0.4.5 候选版已支持无 Docker 发送多附件和通过 /read、/edit 指定文本文件。普通包不包含私有业务应用。只有明确制作私有版时才传 `-LiteAppsDir` 并校验签名包。 |
+
+主程序只附带微软的 WebView2 在线安装引导程序。若本机缺少 WebView2，安装前会询问是否联网下载。离线时请先用依赖安装包安装 WebView2。
 
 ## 1. 锁定版本，保留上一版
 
@@ -48,9 +50,9 @@ if ($LASTEXITCODE -ne 0) { throw '构建失败，不得使用目录中遗留的 
 
 版本号以发布计划为准。不要依赖脚本的旧默认版本。普通发布不传 `-UseExistingWebDist`，这样脚本会执行 `npm ci` 和 `npm run build`。只有已在同一份最终源码上刚完成前端构建并核对成功，才能跳过这一步。
 
-[构建脚本](../installer/build.ps1) 会准备 Inno Setup 7.1.1、编译 WebView2 宿主、准备运行时、生成图标、构建主程序与启动器，最后调用 [Inno Setup 配方](../installer/lile.iss)。本机已有对应版本的编译器时可传 `-CompilerRoot` 指向包含 `ISCC.exe` 的目录。
+[构建脚本](../installer/build.ps1) 会准备 Inno Setup 7.1.1、编译 WebView2 宿主、准备 WebView2 在线安装引导程序、生成图标、构建主程序与启动器，最后调用 [Inno Setup 配方](../installer/lile.iss)。本机已有对应版本的编译器时可传 `-CompilerRoot` 指向包含 `ISCC.exe` 的目录。WebView2 用于显示应用界面。网页任务由 Chrome 执行。
 
-**最容易踩的坑是 WebView2。** SDK、加载器 DLL 和约 2 MB 的在线引导程序都不能代替完整运行时。在线引导程序和离线包可能有相同的发布者和原始文件名。当前主线下载微软 x64 完整包（LinkId 2124701），在 `build/browser-deps/` 缓存，检查文件大小至少 100 MiB、原始文件名和微软签名，再放进安装包。缓存校验失败时，只移走报错指明的缓存文件后重新构建。每次记录运行时 SHA-256，微软更新下载内容后重新验收。
+**最容易踩的坑是 WebView2。** SDK、加载器 DLL 和在线引导程序都不能代替完整运行时。主程序将在线引导程序放进安装包，只有本机缺少 WebView2 且用户同意联网安装时才运行。离线安装时先通过 Lite Cowork 依赖安装包安装 WebView2。构建脚本在 `build/browser-deps/` 缓存微软引导程序并验证 Microsoft Authenticode 签名；缓存校验失败时，只移走报错指明的缓存文件后重新构建。每次记录引导程序 SHA-256。
 
 ## 3. 验证交付文件
 
@@ -61,7 +63,7 @@ $actual = (Get-FileHash -LiteralPath $setup.FullName -Algorithm SHA256).Hash
 if ($actual -ne $expected) { throw '安装包校验失败' }
 $setup | Select-Object FullName,Length
 if ($setup.Length -ge 500000000) { Write-Warning '达到或超过 500 MB，检查新增内容并说明原因' }
-Get-FileHash -Algorithm SHA256 -LiteralPath $setup.FullName,'.\build\Lite-Cowork.exe','.\build\Lite-Cowork-Launcher.exe','.\build\MicrosoftEdgeWebView2RuntimeInstallerX64.exe' | Format-List
+Get-FileHash -Algorithm SHA256 -LiteralPath $setup.FullName,'.\build\Lite-Cowork.exe','.\build\Lite-Cowork-Launcher.exe','.\build\MicrosoftEdgeWebView2Setup.exe' | Format-List
 pwsh -NoProfile -File .\tests\branding.ps1
 if ($LASTEXITCODE -ne 0) { throw '产物名称或校验检查失败' }
 ```
@@ -70,7 +72,7 @@ if ($LASTEXITCODE -ne 0) { throw '产物名称或校验检查失败' }
 
 ## 4. 用最终 EXE 验收
 
-1. **首次安装。** 还原干净 Windows x64 虚拟机快照，确认未安装 Lite Cowork 和 WebView2，记录 Windows 版本、.NET 版本及 WebView2 安装前状态。仅复制安装包，断开虚拟机外网，保持本机回环可用。用普通用户双击安装。确认无下载提示，WebView2 已注册，开始菜单能启动。已有 WebView2 的电脑只能覆盖跳过安装运行时的分支。
+1. **首次安装。** 还原干净 Windows x64 虚拟机快照，确认未安装 Lite Cowork 和 WebView2，记录 Windows 版本、.NET 版本及 WebView2 安装前状态。用普通用户运行主程序安装包。选「否」时核实安装终止且应用文件未更改；还原快照并联网，选「是」时核实 WebView2 已注册且主程序能启动。另用依赖安装包完成 WebView2 安装后，再验证主程序安装会跳过提示。已有 WebView2 的电脑也应跳过提示。
 2. **核实版本。** 新装默认目录为 `%LOCALAPPDATA%\Programs\Lite Cowork`，升级可能沿用旧路径。执行下面命令，比较实际运行路径和第 3 步的哈希，避免测到旧快捷方式或旧进程。
 3. **离线编辑。** 打开本地文件，新建 Markdown，修改、撤销、另存为，关闭后重开核对内容和原件。检查首页与会话侧栏没有内置 Local weekly report 入口，浏览文件可以返回。
 4. **对话。** 在隔离环境使用本地模拟服务，或联网后用获准的测试账户。依次验证保存配置、模型检查、发消息、收到回复、停止后重试。记录是否安装 Docker。检查首页、新任务、会话的居中圆形上箭头、运行中方形停止图标、Enter、Shift+Enter、真实中文输入法选词、语音、附件和小窗。模拟服务不能证明用户的真实 API 可用，模拟键盘事件也不能证明真实输入法可用。
@@ -98,7 +100,7 @@ pwsh -NoProfile -File .\tests\installed-beta.ps1 -SessionDir $sessionDir -Cleanu
 
 | 现象 | 先查什么 |
 | --- | --- |
-| 断网安装时要求下载 | 核对包内 WebView2 文件的实际大小、签名和安装日志。确认没有混入在线引导程序。 |
+| WebView2 在线安装失败 | 核对 Microsoft 签名、网络连接和安装日志；也可先用依赖安装包安装 WebView2 后重试主程序安装。 |
 | 安装后打不开 | 检查 .NET、WebView2 注册状态、快捷方式目标和本地回环端口。默认端口 17841，可用 `LILE_PORT` 调整。无需开放公网入站端口。 |
 | 设置无法保存 | 先看服务、地址、协议、模型、密钥和本地写入错误。更换服务或地址后重新输入密钥。 |
 | 保存成功，模型测试失败 | 检查代理、DNS、证书、服务商出站限制、鉴权、余额和模型支持。安装器提供的连接诊断只验证服务器是否响应，401 或 405 也可能表示网络可达。 |

@@ -88,8 +88,8 @@ func TestHandlerTaskIDReplayAndConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := Task{ID: "e4e3df21-b942-44d3-948c-86a58377277d", Workspace: p.ID, Engine: "codex", Prompt: "review only"}
-	if err = a.save(Task{ID: task.ID, Workspace: task.Workspace, Engine: task.Engine, Prompt: task.Prompt, Status: "done"}); err != nil {
+	task := Task{ID: "e4e3df21-b942-44d3-948c-86a58377277d", Intent: "work", Workspace: p.ID, Engine: "codex", Prompt: "review only"}
+	if err = a.save(Task{ID: task.ID, Intent: task.Intent, AttachmentDigest: attachmentDigest(nil), Workspace: task.Workspace, Engine: task.Engine, Prompt: task.Prompt, Status: "done"}); err != nil {
 		t.Fatal(err)
 	}
 	w := request(t, h, http.MethodPost, "/api/tasks", task)

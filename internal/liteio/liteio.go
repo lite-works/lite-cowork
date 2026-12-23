@@ -234,6 +234,16 @@ func (m *Manager) Release(task string) {
 	}
 }
 
+// RegisterTask binds a cancel function to one active task for approval cleanup.
+func (m *Manager) RegisterTask(task string, cancel context.CancelFunc) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active == nil {
+		m.active = map[string]context.CancelFunc{}
+	}
+	m.active[task] = cancel
+}
+
 // Wait blocks until the local decision of one approval arrives.
 func (m *Manager) Wait(ctx context.Context, decision <-chan bool) (bool, error) {
 	select {

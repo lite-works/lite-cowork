@@ -1,0 +1,28 @@
+.delivery-list {width:min(620px,92vw);padding:20px; background:var(--paper);color:var(--text);border:1px solid var(--line);border-radius:16px}
+.delivery-list::backdrop{background:#14192255}
+.delivery-list header,.task-intent {display:flex;align-items:center;gap:8px}
+.delivery-list header {justify-content:space-between}
+.delivery-list input {margin:12px 0;padding:10px 12px;width:100%;border-radius:8px;background:var(--bg);color:inherit;border:1px solid var(--line)}
+.delivery-list section {max-height:55vh;overflow:auto}
+.delivery-list .delivery-item {display:grid;width:100%;padding:14px 10px;gap:6px;text-align:left;color:inherit;background:transparent;border:none;border-bottom:1px solid var(--line)}
+.delivery-item small,.delivery-item span,.task-intent small {color:var(--muted)}
+.delivery-item strong,.delivery-item span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.delivery-item:hover {background:var(--hover)}
+.task-intent {margin:0 0 6px;gap:4px;flex-wrap:wrap;font-size:12px}
+.task-intent button {border:none;border-radius:8px;background:transparent;padding:6px 10px;color:var(--muted);font:inherit}
+.task-intent button[aria-pressed=true] {background:var(--hover);color:var(--text);font-weight:600}
+.task-intent small {margin-left:6px;font-size:12px}
+.change-strip .all-results {max-height:180px;overflow:auto}
+.change-strip .all-results button {overflow:hidden;text-overflow:ellipsis}
+.voice-draft textarea {box-sizing:border-box;width:100%;padding:12px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;font:inherit}
+.voice-draft p {font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.voice-draft button {width:auto;margin-right:8px}
+.recipe-panel {overflow:auto;padding:0 24px 24px;min-height:0}
+.recipe-panel,.recipe-panel form,.recipe-panel article {display:grid;gap:14px}
+.recipe-panel article {grid-template-columns:1fr auto auto;align-items:center;padding-block:12px;border-bottom:1px solid var(--line)}
+.recipe-panel article small{grid-column:1;overflow-wrap:anywhere}
+.recipe-panel small{color:var(--muted);line-height:1.6}
+.recipe-panel pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.6}
+.recipe-panel input:not([type=checkbox]),.recipe-panel textarea {display:block;width:100%;margin-top:6px;box-sizing:border-box;background:var(--bg);color:var(--text);padding:10px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.recipe-panel button {width:auto}
+.recipe-panel [role=alert]{color:#c4482f}

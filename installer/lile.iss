@@ -47,7 +47,7 @@ Source: "{#BuildDir}\Lite-Cowork-Launcher.exe"; DestDir: "{app}"; DestName: "lil
 Source: "{#BuildDir}\browser\*"; DestDir: "{app}\browser"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\docs\*"; DestDir: "{app}\docs"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#BuildDir}\demo\*"; DestDir: "{app}\demo"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#BuildDir}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe"; Flags: dontcopy nocompression
+Source: "{#BuildDir}\MicrosoftEdgeWebView2Setup.exe"; Flags: dontcopy nocompression
 
 [Registry]
 Root: HKCU; Subkey: "Software\Classes\.lileapp"; ValueType: string; ValueData: "LiteCowork.Package"; Flags: createvalueifdoesntexist uninsdeletevalue
@@ -284,6 +284,7 @@ var
   ResultCode: Integer;
   RuntimePath: String;
   FrameworkRelease: Cardinal;
+  NeedsWebView2: Boolean;
 begin
   Result := '';
   { The WinForms host uses the net462 WebView2 assemblies. Check the
@@ -292,6 +293,13 @@ begin
      (FrameworkRelease < 394802) then
   begin
     Result := 'Lite Cowork needs the Windows .NET Framework 4.6.2 or newer. Repair the Windows .NET Framework component or update Windows, then retry setup.';
+    exit;
+  end;
+  NeedsWebView2 := not WebView2RuntimeInstalled;
+  if NeedsWebView2 and
+     (MsgBox('小一需要 Microsoft Edge WebView2 才能显示界面。现在联网下载并安装吗？', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES) then
+  begin
+    Result := 'WebView2 未安装。请检查网络，或先用 Lite Cowork 依赖安装包安装 WebView2，再重试。';
     exit;
   end;
   { Refuse to replace an installation that still owns legacy apps
@@ -341,14 +349,14 @@ begin
   end;
   if Result = '' then
   begin
-    if not WebView2RuntimeInstalled then
+    if NeedsWebView2 then
     begin
-      ExtractTemporaryFile('MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
-      RuntimePath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2RuntimeInstallerX64.exe');
+      ExtractTemporaryFile('MicrosoftEdgeWebView2Setup.exe');
+      RuntimePath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2Setup.exe');
       if not Exec(RuntimePath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
-        Result := 'Windows could not start the bundled offline Microsoft WebView2 Runtime installer. Check application control policy and retry setup.'
+        Result := 'WebView2 未安装。请检查网络，或先用 Lite Cowork 依赖安装包安装 WebView2，再重试。'
       else if not WebView2RuntimeInstalled then
-        Result := 'Microsoft WebView2 Runtime is still unavailable after offline setup (exit code ' + IntToStr(ResultCode) + '). Restart Windows and retry setup. If this persists, repair WebView2 in Windows Settings.';
+        Result := 'WebView2 未安装。请检查网络，或先用 Lite Cowork 依赖安装包安装 WebView2，再重试。';
     end;
   end;
 end;
