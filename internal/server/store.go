@@ -93,29 +93,30 @@ type App struct {
 	appLaunches, windows, pendingPackages, sessions sync.Map
 	// Live report scans are held in memory only, so a restart cannot reuse an
 	// earlier authorisation.
-	reportMu        sync.Mutex
-	reportSnapshots map[string]reportSnapshot
-	provider        *provider.Store
-	runTask         func(sandbox.Task, context.Context) error
-	documents       *documentsState
-	documentsMu     sync.Mutex
-	db              *sql.DB
-	schedules       *schedule.Store
-	scheduleRunner  *schedule.Runner
-	dir             string
-	pickWorkspace   func() (string, error)
-	pickSkill       func() (string, error)
-	mu              sync.Mutex
-	admission       sync.Mutex
-	files           sync.Mutex
-	running         map[string]context.CancelFunc
-	workers         sync.WaitGroup
-	closeOnce       sync.Once
-	closed          chan struct{}
-	closeErrMu      sync.Mutex
-	closeErr        error
-	stop            func()
-	stopping        atomic.Bool
+	reportMu               sync.Mutex
+	reportSnapshots        map[string]reportSnapshot
+	reportSnapshotSequence uint64
+	provider               *provider.Store
+	runTask                func(sandbox.Task, context.Context) error
+	documents              *documentsState
+	documentsMu            sync.Mutex
+	db                     *sql.DB
+	schedules              *schedule.Store
+	scheduleRunner         *schedule.Runner
+	dir                    string
+	pickWorkspace          func() (string, error)
+	pickSkill              func() (string, error)
+	mu                     sync.Mutex
+	admission              sync.Mutex
+	files                  sync.Mutex
+	running                map[string]context.CancelFunc
+	workers                sync.WaitGroup
+	closeOnce              sync.Once
+	closed                 chan struct{}
+	closeErrMu             sync.Mutex
+	closeErr               error
+	stop                   func()
+	stopping               atomic.Bool
 }
 
 func Open(dir string, stop func()) (*App, error) {

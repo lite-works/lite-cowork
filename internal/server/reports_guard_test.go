@@ -3,11 +3,13 @@ package server
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestReportsSaveRejectsSameLengthSameTimeEdit(t *testing.T) {
@@ -161,6 +163,20 @@ func TestReportsSnapshotRetentionIsBounded(t *testing.T) {
 	live := reportSaveCall(t, h, root, last.Snapshot, "summary.xlsx", workbook)
 	if live.Code != http.StatusOK {
 		t.Fatalf("the newest snapshot was refused: %s", live.Body)
+	}
+}
+
+func TestReportsSnapshotRetentionUsesInsertionOrderForEqualTimestamps(t *testing.T) {
+	a, _, _ := testApp(t)
+	created := time.Unix(1_800_000_000, 0).UTC()
+	for i := 0; i <= reportMaxSnapshots; i++ {
+		a.storeReportSnapshot(reportSnapshot{ID: fmt.Sprintf("snapshot-%02d", i), Created: created})
+	}
+	if _, err := a.reportSnapshotByID("snapshot-00"); err == nil {
+		t.Fatal("oldest inserted snapshot was retained when timestamps were equal")
+	}
+	if _, err := a.reportSnapshotByID(fmt.Sprintf("snapshot-%02d", reportMaxSnapshots)); err != nil {
+		t.Fatalf("newest inserted snapshot was evicted when timestamps were equal: %v", err)
 	}
 }
 
