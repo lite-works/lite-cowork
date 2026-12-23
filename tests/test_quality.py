@@ -41,6 +41,19 @@ class QualityGateTests(unittest.TestCase):
    self.assertEqual(report["cases"],[])
    self.assertEqual(len(report["steps"]),1)
    self.assertEqual(report["steps"][0]["status"],"passed")
+ def test_smoke_reports_sanitized_failed_step_stdout(self):
+  with tempfile.TemporaryDirectory() as d:
+   args=["quality.py","smoke","--cases",str(Path(d)/"absent.json"),"--output",str(Path(d)/"smoke")]
+   command=["pwsh","-NoProfile","-File","tests/check.ps1","-SkipWebBuild"]
+   result={"name":"check.ps1","command":command,"exit_code":1,"seconds":1.0,
+           "stdout":"failure token=ghp_abcdefghijklmnopqrstuvwxyz1234567890","stderr":"","status":"failed"}
+   captured=io.StringIO()
+   with patch.object(sys,"argv",args), patch.object(quality,"invoke",side_effect=[result,{"stdout":"abc","exit_code":0}]), contextlib.redirect_stdout(captured):
+    self.assertEqual(quality.main(),2)
+   summary=json.loads(captured.getvalue())
+   self.assertEqual(summary["steps"][0]["exit_code"],1)
+   self.assertIn("failure",summary["steps"][0]["error"])
+   self.assertNotIn("ghp_abcdefghijklmnopqrstuvwxyz",summary["steps"][0]["error"])
  def test_sampler_rejects_non_windows_cleanly(self):
   p=subprocess.run([sys.executable,"-B","tests/quality_sampler.py","--pid","1","--seconds","1","--output",str(ROOT/"build/sampler-test.json")],cwd=ROOT,capture_output=True)
   if sys.platform!="win32": self.assertNotEqual(p.returncode,0)

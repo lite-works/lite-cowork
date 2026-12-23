@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fail-closed unified quality runner and evidence importer (stdlib only)."""
-import argparse, hashlib, html, json, platform, subprocess, sys, time, os, csv
+import argparse, hashlib, html, json, platform, subprocess, sys, time, os, csv, re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +29,11 @@ def sha(path):
 
 def suite_steps_pass(steps):
     return bool(steps) and all(s.get("exit_code") == 0 for s in steps)
+
+def safe_error(value):
+    value = re.sub(r"(?i)(api[_ -]?key|token|authorization|bearer)(\s*[:=]\s*)\S+", r"\1\2[redacted]", str(value or ""))
+    value = re.sub(r"(?i)\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,})\b", "[redacted]", value)
+    return value[-2000:]
 
 def main():
     ap=argparse.ArgumentParser()
@@ -107,5 +112,10 @@ def main():
     table="" if a.suite=="smoke" else f"<table><tr><th>ID</th><th>Category</th><th>Runs</th><th>Status</th><th>Details</th></tr>{rows_html}</table>"
     detail_html="".join(f"<li>{html.escape(x)}</li>" for x in details)
     (out/"quality.html").write_text(f"<!doctype html><meta charset=utf-8><h1>Quality {html.escape(a.suite)}</h1><p>Gate: {gate}</p><p>Measured cases: {len(measured)} / {len(cases)} · Average score: {report['average_score'] if report['average_score'] is not None else 'not available'}</p><h2>Steps and failures</h2><ul>{detail_html}</ul>{table}",encoding="utf-8")
-    print(jp); return 0 if report["gate"]=="passed" else 2
+    summary={"report":str(jp),"suite":a.suite,"gate":report["gate"],
+             "steps":[{"name":s["name"],"status":s["status"],"exit_code":s["exit_code"],
+                       "seconds":s["seconds"],"error":safe_error(s["stderr"]+"\n"+s["stdout"])} for s in steps if s["status"]!="passed"]}
+    if case_error: summary["case_error"]=safe_error(case_error)
+    if extras: summary["unknown_case_ids"]=extras
+    print(json.dumps(summary,ensure_ascii=False)); return 0 if report["gate"]=="passed" else 2
 if __name__=="__main__": raise SystemExit(main())
