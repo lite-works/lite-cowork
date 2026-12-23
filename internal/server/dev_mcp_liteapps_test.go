@@ -10,7 +10,13 @@ import (
 )
 
 func TestDevMCPWindowHandleIsOpaqueAndBoundToWindow(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	a, _, h := testApp(t)
+	packageBytes, publicKey := signedPackage(t, "ordering", []string{"storage"})
+	trustPackage(t, publicKey)
+	if _, err := a.installPackage(packageBytes); err != nil {
+		t.Fatalf("install signed ordering fixture: %v", err)
+	}
 	project, err := a.add(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
