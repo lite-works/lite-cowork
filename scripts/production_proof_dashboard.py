@@ -105,8 +105,10 @@ def link_list(repo_root: Path, raw_files) -> str:
             if isinstance(raw, str):
                 path = safe_rel(repo_root, raw)
                 if path is not None:
-                    href = quote(path.relative_to(repo_root.resolve()).as_posix(), safe="/")
-                    links.append(f'<a href="{href}">{html.escape(raw)}</a>')
+                    rel_path = path.relative_to(repo_root.resolve()).as_posix()
+                    href = quote(rel_path, safe="/")
+                    label = "检查日志" if path.suffix.lower() == ".log" else path.name
+                    links.append(f'<a href="{href}" title="{html.escape(rel_path, quote=True)}">{html.escape(label)}</a>')
     return " · ".join(links)
 
 
@@ -217,7 +219,8 @@ def render(repo_root: Path) -> str:
             def list_html(values):
                 return "".join(f"<li>{html.escape(str(x))}</li>" for x in values) or "<li>无记录</li>"
             cards.append(f'<article class="card {status}"><h3>{html.escape(LABELS[name])}</h3><p class="status">{label}</p>{check_section}{repair_html}{metric_html}<h4>失败</h4><ul>{list_html(item.get("failures", []))}</ul><h4>缺口</h4><ul>{list_html(gaps)}</ul><h4>文件</h4><ul>{("<li>暂无文件</li>" if not artifacts else "<li>" + artifacts.replace(" · ", "</li><li>") + "</li>")}</ul></article>')
-        sections.append(f'<section><h2>Staging 基线 <code>{sha}</code></h2><p>证据清单：<a href="{quote(manifest_path.relative_to(repo_root.resolve()).as_posix(), safe="/")}">evidence.json</a></p><div class="grid">{"".join(cards)}</div></section>')
+        manifest_rel = manifest_path.relative_to(repo_root.resolve()).as_posix()
+        sections.append(f'<section><h2>Staging 基线 <code>{sha}</code></h2><p>证据清单：<a href="{quote(manifest_rel, safe="/")}" title="{html.escape(manifest_rel, quote=True)}">evidence.json</a></p><div class="grid">{"".join(cards)}</div></section>')
     content = "".join(sections) or "<p>没有有效的证据清单；不会报告任何场景通过。</p>"
     summary = f'<p class="summary">通过：{totals["passed"]}　失败：{totals["failed"]}　未测：{totals["untested"]}</p>'
     return f'''<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Lite Cowork 质量证据</title><style>body{{font:16px system-ui,sans-serif;max-width:1200px;margin:2rem auto;padding:0 1rem;color:#17212b;background:#f5f7fa}}h1{{margin-bottom:.3rem}}.note{{color:#394b59}}.summary{{font-size:1.1rem;font-weight:700}}.grid{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}}.card{{background:white;border:1px solid #cbd5df;border-left:6px solid #788897;border-radius:8px;padding:1rem;overflow-wrap:anywhere}}.passed{{border-left-color:#17803d}}.failed{{border-left-color:#b42318}}.blocked{{border-left-color:#b66a00}}.not-run{{border-left-color:#788897}}.status{{font-weight:700}}li{{margin:.25rem 0}}a{{color:#0759a5}}</style><h1>Lite Cowork 质量证据</h1><p class="note">清单仅作输入；通过状态要求有效 PNG、GIF、非空日志齐全，且没有失败或缺口。缺失或不安全的文件路径会被省略。本页不验证底层测试是否真实执行。</p>{summary}{content}</html>'''
