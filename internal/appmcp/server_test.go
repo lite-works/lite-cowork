@@ -106,8 +106,17 @@ func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
 		t.Fatalf("initialize result: %#v", init)
 	}
 	list := responses[2]["result"].(map[string]any)["tools"].([]any)
-	if len(list) != 20 {
+	if len(list) != 28 {
 		t.Fatalf("tools/list returned %d tools", len(list))
+	}
+	toolNames := map[string]bool{}
+	for _, raw := range list {
+		toolNames[raw.(map[string]any)["name"].(string)] = true
+	}
+	for _, name := range []string{"preview_skill_fixture", "cancel_skill_fixture", "confirm_skill_fixture", "preview_public_skill_link_sample", "submit_public_skill_link_chat_sample", "confirm_public_skill_link_chat_sample", "cancel_public_skill_link_sample", "open_apps_manager"} {
+		if !toolNames[name] {
+			t.Fatalf("tools/list missing %q", name)
+		}
 	}
 	for _, id := range []int{3, 4, 5} {
 		result := responses[id]["result"].(map[string]any)
@@ -206,6 +215,32 @@ func TestStdioMCPRefusesUnboundServer(t *testing.T) {
 	}
 }
 
+func TestLoopbackAITestToolsAreExplicitAndTyped(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_ask_mode","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"submit_ask","arguments":{"prompt":"unexpected"}}}`,
+	}, "\n")
+	var disabled bytes.Buffer
+	if err := (Server{Workspace: "synthetic-workspace", Controller: &fakeController{}, In: strings.NewReader(input), Out: &disabled}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(disabled.String(), `"name":"submit_ask"`) || !strings.Contains(disabled.String(), `"isError":true`) {
+		t.Fatalf("test-only tools were exposed or accepted while disabled: %s", disabled.String())
+	}
+
+	var enabled bytes.Buffer
+	if err := (Server{Workspace: "synthetic-workspace", Controller: &fakeController{}, LoopbackAITest: true, In: strings.NewReader(input), Out: &enabled}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(enabled.String(), `"name":"new_task"`) || !strings.Contains(enabled.String(), `"name":"submit_ask"`) || !strings.Contains(enabled.String(), `"name":"stop_ask"`) {
+		t.Fatalf("explicit loopback mode did not expose the typed tools: %s", enabled.String())
+	}
+	if strings.Count(enabled.String(), `"isError":true`) != 1 {
+		t.Fatalf("unexpected arguments were not rejected exactly once: %s", enabled.String())
+	}
+}
+
 func TestTypedActionArgsRejectUnsafeAndUnexpectedFields(t *testing.T) {
 	cases := []struct {
 		name string
@@ -253,7 +288,8 @@ func TestTypedActionArgsRejectUnsafeAndUnexpectedFields(t *testing.T) {
 }
 
 func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
-	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "savedDraftCount": 2, "cellValue": "private content", "workspace": "private path"})
+	preview := map[string]any{"name": "nocrap", "fileCount": 2, "commit": "0123456789012345678901234567890123456789"}
+	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "savedDraftCount": 2, "skillInstallPreviewDetails": preview, "cellValue": "private content", "workspace": "private path"})
 	if state["activeCellAddress"] != "D6" || state["selectionInViewport"] != true {
 		t.Fatalf("spreadsheet selection was not reported accurately: %#v", state)
 	}
@@ -266,11 +302,25 @@ func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
 	if state["savedDraftCount"] != 2 {
 		t.Fatalf("saved draft count was omitted from semantic state: %#v", state)
 	}
+	if got := state["skillInstallPreviewDetails"]; got == nil {
+		t.Fatalf("fixed Skill preview metadata was omitted: %#v", state)
+	}
 	if _, ok := state["cellValue"]; ok {
 		t.Fatalf("cell contents leaked through semantic state: %#v", state)
 	}
 	if _, ok := state["workspace"]; ok {
 		t.Fatalf("workspace leaked through semantic state: %#v", state)
+	}
+}
+
+func TestPrivacyStateExposesSelectedModelOnlyInLoopbackFixture(t *testing.T) {
+	private := privacyState(map[string]any{"providerReady": true, "selectedModelLabel": "synthetic-local"})
+	if _, ok := private["selectedModelLabel"]; ok {
+		t.Fatalf("model label leaked outside the isolated fixture: %#v", private)
+	}
+	fixture := privacyState(map[string]any{"loopbackAITest": true, "providerReady": true, "selectedModelLabel": "synthetic-local"})
+	if fixture["selectedModelLabel"] != "synthetic-local" || fixture["providerReady"] != true {
+		t.Fatalf("fixture model readiness was not reported: %#v", fixture)
 	}
 }
 

@@ -294,6 +294,54 @@ func launchDesktopWindow(nativeExe, target string, requireNative bool) error {
 	}
 	return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", target).Start()
 }
+
+// launchManagerWindow opens only the packaged native host on this local core
+// instance. It intentionally removes debug and provider secret variables.
+func launchManagerWindow(nativeExe, target, profileDir string) error {
+	if !strings.HasPrefix(target, "http://127.0.0.1:") {
+		return errors.New("Lite App Manager must use the local Lite Cowork host")
+	}
+	if nativeExe == "" {
+		return errors.New("Lite App Manager requires the packaged WebView2 host")
+	}
+	if _, err := os.Stat(nativeExe); err != nil {
+		return fmt.Errorf("Lite App Manager requires the packaged WebView2 host: %w", err)
+	}
+	if !filepath.IsAbs(profileDir) || filepath.Clean(profileDir) == filepath.VolumeName(profileDir)+string(filepath.Separator) {
+		return errors.New("Lite App Manager requires an isolated WebView2 profile")
+	}
+	if err := os.MkdirAll(profileDir, 0700); err != nil {
+		return fmt.Errorf("Lite App Manager profile could not be prepared: %w", err)
+	}
+	cmd := exec.Command(nativeExe, "--app", target)
+	cmd.Dir = filepath.Dir(nativeExe)
+	cmd.Env = managerHostEnvironment(os.Environ(), profileDir)
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("Lite App Manager could not start: %w", err)
+	}
+	finished := make(chan error, 1)
+	go func() { finished <- cmd.Wait() }()
+	select {
+	case err := <-finished:
+		return fmt.Errorf("Lite App Manager host exited during startup: %w", err)
+	case <-time.After(500 * time.Millisecond):
+		return nil
+	}
+}
+
+func managerHostEnvironment(environ []string, profileDir string) []string {
+	filtered := make([]string, 0, len(environ))
+	for _, variable := range environ {
+		name, _, _ := strings.Cut(variable, "=")
+		upper := strings.ToUpper(name)
+		if strings.HasPrefix(upper, "LILE_") || upper == "OPENROUTER_API_KEY" || upper == "OPENAI_API_KEY" || upper == "ANTHROPIC_API_KEY" || upper == "ANTHROPIC_AUTH_TOKEN" {
+			continue
+		}
+		filtered = append(filtered, variable)
+	}
+	filtered = append(filtered, "LILE_BROWSER_DATA_DIR="+profileDir)
+	return filtered
+}
 func main() {
 	// A CLI installed on this machine may have its own unrelated keys.
 	for _, name := range []string{"OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"} {
@@ -341,6 +389,8 @@ func command() (resultErr error) {
 	packageFile := flags.String("liteapp", "", "signed application package")
 	launch := flags.Bool("open", false, "open the desktop window")
 	devMCPWorkspace := flags.String("dev-mcp-workspace", "", "explicitly enable the development app MCP for one registered workspace")
+	devLoopbackAITest := flags.Bool("dev-loopback-ai-test", false, "enable the credential-free loopback AI test path in one isolated case profile")
+	devMCPTestInstallFixture := flags.Bool("dev-mcp-test-install-fixture", false, "enable one fixed synthetic Skill fixture only in this isolated development data profile")
 	workspaceID := flags.String("workspace-id", "", "registered workspace ID for app-mcp")
 	folder := flags.String("workspace", ".", "workspace folder")
 	engine := flags.String("engine", "claude", "claude or codex")
@@ -355,6 +405,20 @@ func command() (resultErr error) {
 	}
 	if *devMCPWorkspace != "" && command != "serve" {
 		return errors.New("--dev-mcp-workspace is only valid with serve")
+	}
+	if *devLoopbackAITest {
+		if command == "serve" && (!flagSet(flags, "workspace") || *devMCPWorkspace != "") {
+			return errors.New("--dev-loopback-ai-test on serve requires an explicit synthetic --workspace and must not reuse --dev-mcp-workspace")
+		}
+		if command != "serve" && command != "app-mcp" {
+			return errors.New("--dev-loopback-ai-test is only valid with serve or app-mcp")
+		}
+		if command == "app-mcp" && *workspaceID == "" {
+			return errors.New("--dev-loopback-ai-test requires --workspace-id on app-mcp")
+		}
+	}
+	if *devMCPTestInstallFixture && (*devMCPWorkspace == "" || command != "serve") {
+		return errors.New("--dev-mcp-test-install-fixture requires an isolated serve with --dev-mcp-workspace")
 	}
 	dir, err := dataDir()
 	if err != nil {
@@ -406,10 +470,16 @@ func command() (resultErr error) {
 			if *workspaceID == "" {
 				return errors.New("app-mcp requires --workspace-id")
 			}
-			if err := c.call("state", nil, nil); err != nil {
+			var hostState struct {
+				LoopbackAITest bool `json:"loopbackAITest"`
+			}
+			if err := c.call("state", nil, &hostState); err != nil {
 				return errors.New("app MCP host is unavailable")
 			}
-			return (appmcp.Server{Workspace: *workspaceID, Controller: appmcp.HTTPController{BaseURL: c.url, Token: c.token}, In: os.Stdin, Out: os.Stdout}).Run(context.Background())
+			if *devLoopbackAITest && !hostState.LoopbackAITest {
+				return errors.New("--dev-loopback-ai-test requires a host started with the same isolated test mode")
+			}
+			return (appmcp.Server{Workspace: *workspaceID, Controller: appmcp.HTTPController{BaseURL: c.url, Token: c.token}, LoopbackAITest: *devLoopbackAITest, In: os.Stdin, Out: os.Stdout}).Run(context.Background())
 		}
 	} else {
 		defer listener.Close()
@@ -418,6 +488,14 @@ func command() (resultErr error) {
 		}
 		if command == "stop" {
 			return nil
+		}
+		if *devLoopbackAITest && command == "serve" {
+			if os.Getenv("LILE_DATA_DIR") == "" {
+				return errors.New("--dev-loopback-ai-test requires an explicit isolated LILE_DATA_DIR")
+			}
+			if err := server.PrepareDevAITestProfile(dir); err != nil {
+				return err
+			}
 		}
 		auth, err := pairing.New(dir, *port)
 		if err != nil {
@@ -430,8 +508,31 @@ func command() (resultErr error) {
 		if err != nil {
 			return err
 		}
-		if *devMCPWorkspace != "" {
-			if err := app.EnableDebugMCP(*devMCPWorkspace); err != nil {
+		if self, selfErr := os.Executable(); selfErr == nil {
+			nativeHost := filepath.Join(filepath.Dir(self), "browser", "lile-browser.exe")
+			if info, statErr := os.Stat(nativeHost); statErr == nil && info.Mode().IsRegular() {
+				app.OpenManager = func(ticket string) error {
+					target, targetErr := desktopTarget(c, ticket)
+					if targetErr != nil {
+						return targetErr
+					}
+					return launchManagerWindow(nativeHost, target, filepath.Join(dir, "liteapp-manager-webview"))
+				}
+			}
+		}
+		if *devLoopbackAITest && command == "serve" {
+			project, addErr := app.AddDevAITestWorkspace(*folder)
+			if addErr != nil {
+				return addErr
+			}
+			if err := app.EnableDebugMCP(project.ID, *devMCPTestInstallFixture); err != nil {
+				return err
+			}
+			if err := app.EnableLoopbackAITest(project.ID); err != nil {
+				return err
+			}
+		} else if *devMCPWorkspace != "" {
+			if err := app.EnableDebugMCP(*devMCPWorkspace, *devMCPTestInstallFixture); err != nil {
 				return err
 			}
 		}
@@ -471,7 +572,7 @@ func command() (resultErr error) {
 					return err
 				}
 			} else if *launch {
-				if err := openWindow(c, *devMCPWorkspace != ""); err != nil {
+				if err := openWindow(c, *devMCPWorkspace != "" || *devLoopbackAITest); err != nil {
 					return err
 				}
 			}

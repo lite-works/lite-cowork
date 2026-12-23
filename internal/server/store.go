@@ -73,44 +73,50 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	devMCP             *debugMCPControl
-	liteio             *liteio.Manager
-	nativeStatusMu     sync.Mutex
-	nativeStatus       liteio.NativeStatus
-	nativeToolsFactory func() nativeToolsManager
+	devMCP                     *debugMCPControl
+	devLoopbackAITest          bool
+	devAITestWorkspace         string
+	debugMCPTestInstallFixture bool
+	debugMCPManagerClaims      atomic.Uint32
+	liteio                     *liteio.Manager
+	nativeStatusMu             sync.Mutex
+	nativeStatus               liteio.NativeStatus
+	nativeToolsFactory         func() nativeToolsManager
 	// OpenManager opens the host Lite App Manager window for a scoped,
 	// single-use launch ticket. It is nil when the desktop host is absent.
-	OpenManager func(ticket string) error
-	miniappsMu  sync.Mutex
+	OpenManager   func(ticket string) error
+	miniappsMu    sync.Mutex
+	skillPreviews sync.Map
 	// The launch tickets, the window scopes, the pending packages and the
 	// live application sessions live in memory only, so a restart cannot
 	// reuse an earlier authorisation.
 	appLaunches, windows, pendingPackages, sessions sync.Map
 	// Live report scans are held in memory only, so a restart cannot reuse an
 	// earlier authorisation.
-	reportMu        sync.Mutex
-	reportSnapshots map[string]reportSnapshot
-	provider        *provider.Store
-	runTask         func(sandbox.Task, context.Context) error
-	documents       *documentsState
-	documentsMu     sync.Mutex
-	db              *sql.DB
-	schedules       *schedule.Store
-	scheduleRunner  *schedule.Runner
-	dir             string
-	pickWorkspace   func() (string, error)
-	pickSkill       func() (string, error)
-	mu              sync.Mutex
-	admission       sync.Mutex
-	files           sync.Mutex
-	running         map[string]context.CancelFunc
-	workers         sync.WaitGroup
-	closeOnce       sync.Once
-	closed          chan struct{}
-	closeErrMu      sync.Mutex
-	closeErr        error
-	stop            func()
-	stopping        atomic.Bool
+	reportMu               sync.Mutex
+	reportSnapshots        map[string]reportSnapshot
+	reportSnapshotSequence uint64
+	provider               *provider.Store
+	runTask                func(sandbox.Task, context.Context) error
+	documents              *documentsState
+	documentsMu            sync.Mutex
+	db                     *sql.DB
+	schedules              *schedule.Store
+	scheduleRunner         *schedule.Runner
+	dir                    string
+	pickWorkspace          func() (string, error)
+	pickSkill              func() (string, error)
+	mu                     sync.Mutex
+	admission              sync.Mutex
+	files                  sync.Mutex
+	running                map[string]context.CancelFunc
+	workers                sync.WaitGroup
+	closeOnce              sync.Once
+	closed                 chan struct{}
+	closeErrMu             sync.Mutex
+	closeErr               error
+	stop                   func()
+	stopping               atomic.Bool
 }
 
 func Open(dir string, stop func()) (*App, error) {
@@ -471,6 +477,15 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	if t.Intent == "ask" && (t.WorkspaceWriteback || t.Skill != "" || t.RepeatOf != "" || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) > 0) {
 		return Task{}, errors.New("ask tasks cannot select a skill, repeat, use tools, write back, or attach files")
 	}
+	if a.devLoopbackAITest {
+		if t.Intent != "ask" || t.Workspace != a.devAITestWorkspace || t.Parent != "" || t.Skill != "" || t.RepeatOf != "" || t.WorkspaceWriteback || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) != 0 {
+			return Task{}, errors.New("isolated AI test accepts only an Ask task in its bound workspace, without tools, attachments, skills, history, or writeback")
+		}
+		cfg, err := a.provider.Active()
+		if err != nil || !validLoopbackAITestConfig(cfg) {
+			return Task{}, errors.New("isolated AI test requires a credential-free OpenAI Chat endpoint on 127.0.0.1")
+		}
+	}
 	if t.LiteIO != nil {
 		return Task{}, errors.New("legacy Lite IO task requests are no longer supported")
 	}
@@ -544,6 +559,9 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	}
 	if len(a.running) >= 3 || a.stopping.Load() {
 		return Task{}, errors.New("host busy, try again later")
+	}
+	if a.devLoopbackAITest && len(a.running) != 0 {
+		return Task{}, errors.New("an isolated AI test turn is already running; stop it or wait for completion")
 	}
 	t.ChatOnly = false // Only the host selects a task runner.
 	t.Status = "queued"
