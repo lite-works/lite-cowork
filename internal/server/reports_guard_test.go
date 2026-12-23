@@ -168,7 +168,7 @@ func TestReportsSnapshotRetentionIsBounded(t *testing.T) {
 
 func TestReportsSnapshotRetentionUsesInsertionOrderForEqualTimestamps(t *testing.T) {
 	a, _, _ := testApp(t)
-	created := time.Unix(1_800_000_000, 0).UTC()
+	created := time.Now().UTC()
 	for i := 0; i <= reportMaxSnapshots; i++ {
 		a.storeReportSnapshot(reportSnapshot{ID: fmt.Sprintf("snapshot-%02d", i), Created: created})
 	}

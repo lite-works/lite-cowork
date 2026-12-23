@@ -368,10 +368,9 @@ func (a *App) storeReportSnapshot(snap reportSnapshot) {
 	for len(a.reportSnapshots) >= reportMaxSnapshots {
 		oldest := ""
 		for id, held := range a.reportSnapshots {
-			current, ok := a.reportSnapshots[oldest]
+			current := a.reportSnapshots[oldest]
 			if oldest == "" || held.Created.Before(current.Created) ||
-				(held.Created.Equal(current.Created) && held.Sequence < current.Sequence) ||
-				(!ok && oldest != "") {
+				(held.Created.Equal(current.Created) && held.Sequence < current.Sequence) {
 				oldest = id
 			}
 		}
