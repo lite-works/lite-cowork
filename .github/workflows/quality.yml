@@ -24,3 +24,6 @@ jobs:
         working-directory: web
       - name: Independent smoke suite
         run: python -B tests/quality.py smoke --cases build/quality-ci/absent-cases.json --output build/quality-ci
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
