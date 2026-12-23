@@ -76,7 +76,7 @@ func TestNaturalFileDirectivesBindsEachFileToNearestOperation(t *testing.T) {
 		t.Fatalf("directives = %#v, missing = %#v", got, want)
 	}
 	got, err = naturalFileDirectives("请读取总库存.csv。", root)
-	if err != nil || len(got) != 0 {
+	if len(got) != 0 {
 		t.Fatalf("partial basename match granted access: %#v, %v", got, err)
 	}
 	for _, prompt := range []string{"读取库存.csv.bak", "读取库存.csv2"} {
@@ -120,6 +120,14 @@ func TestNaturalFileDirectivesNegativeQuotedPronounAndMissingDoNotGrant(t *testi
 		if err == nil && len(got) != 0 {
 			t.Fatalf("request gained access: %q => %#v", prompt, got)
 		}
+	}
+}
+
+func TestNaturalFileDirectivesBlockMissingReadBeforeGeneration(t *testing.T) {
+	root := t.TempDir()
+	got, err := naturalFileDirectives("读取不存在.csv，生成报告.md", root)
+	if err == nil || len(got) != 0 {
+		t.Fatalf("missing source did not block output: %#v, %v", got, err)
 	}
 }
 
@@ -303,5 +311,22 @@ func TestBuiltinWorkWithoutAStagedRequestedWriteReturnsError(t *testing.T) {
 	task := sandbox.Task{Base: base, Stage: filepath.Join(t.TempDir(), "stage"), Request: "/edit 新文件.md\n创建新文件.md", Conversation: "创建新文件.md", Provider: provider.Config{Provider: provider.ProviderOpenAI, Protocol: provider.ProtocolChat, BaseURL: server.URL + "/v1/chat/completions", Model: "loopback-test", NoAuth: true}, Emit: func(string, string) {}}
 	if err := runBuiltinTask(task, context.Background()); err == nil || !strings.Contains(err.Error(), "requested file change was not prepared") {
 		t.Fatalf("missing staged change reported success: %v", err)
+	}
+}
+
+func TestWorkBlocksMissingNamedInputWithoutProviderRequest(t *testing.T) {
+	t.Setenv("LILE_TASK_RUNTIME", "builtin")
+	a, _, _ := testApp(t)
+	root := t.TempDir()
+	requests := 0
+	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { requests++; _, _ = w.Write([]byte(`{"choices":[]}`)) }))
+	defer providerServer.Close()
+	cfg := provider.Config{Provider: provider.ProviderOpenAI, Protocol: provider.ProtocolChat, BaseURL: providerServer.URL + "/v1/chat/completions", Model: "loopback-test", NoAuth: true}
+	err := a.work(context.Background(), &Task{Intent: "work", ID: "missing-input", Prompt: "读取不存在.csv，生成报告.md"}, root, cfg, nil)
+	if err == nil || !strings.Contains(err.Error(), "找不到指定的工作区文件") {
+		t.Fatalf("missing input not blocked: %v", err)
+	}
+	if requests != 0 {
+		t.Fatalf("provider requests = %d, want zero", requests)
 	}
 }

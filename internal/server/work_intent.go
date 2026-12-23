@@ -10,6 +10,7 @@ import (
 )
 
 var newWorkspaceFile = regexp.MustCompile(`(?i)(?:创建|生成|写入|修改|编辑|更新|另存为|保存|create|write|edit|update|save)\s*([\pL\pN_.-]+\.(?:txt|md|tsv|csv|json))([^A-Za-z0-9_.-]|$)`)
+var requestedReadFile = regexp.MustCompile(`(?i)(?:读取|查看|分析|根据|read|open|inspect)\s*([\pL\pN_.-]+\.(?:txt|md|tsv|csv|json))([^A-Za-z0-9_.-]|$)`)
 
 // naturalFileDirectives recognizes only filenames explicitly named in the
 // current request. It never resolves pronouns from conversation history.
@@ -45,6 +46,9 @@ func naturalFileDirectives(request, root string) ([]string, error) {
 		}
 	}
 	for _, match := range newWorkspaceFile.FindAllStringSubmatch(request, -1) {
+		add(match[1])
+	}
+	for _, match := range requestedReadFile.FindAllStringSubmatch(request, -1) {
 		add(match[1])
 	}
 	if len(names) == 0 {
