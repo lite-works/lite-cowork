@@ -165,9 +165,18 @@ func runBuiltinTask(t sandbox.Task, ctx context.Context) error {
 				delete(files, name)
 			}
 		}
+		requestedWrites := make([]string, 0, len(editable))
+		for name := range editable {
+			requestedWrites = append(requestedWrites, name)
+		}
 		answer, err = stageBuiltinAnswer(t.Stage, files, answer)
 		if err != nil {
 			return err
+		}
+		for _, name := range requestedWrites {
+			if _, stillPending := files[name]; stillPending {
+				return errors.New("requested file change was not prepared; no files were changed")
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -190,6 +199,16 @@ func stageBuiltinAnswer(stage string, files map[string]*string, answer string) (
 	}
 	if strings.TrimSpace(result.Answer) == "" {
 		return "", errors.New("missing file change summary")
+	}
+	// Validate the complete response before creating or replacing any staged
+	// file, so a rejected later item cannot leave a partial proposed change.
+	seen := make(map[string]bool, len(result.Writes))
+	for _, write := range result.Writes {
+		_, ok := files[write.Path]
+		if !ok || seen[write.Path] || write.Content == nil || strings.ContainsRune(*write.Content, 0) || !workspace.Allowed(write.Path) {
+			return "", errors.New("invalid or unrequested file change")
+		}
+		seen[write.Path] = true
 	}
 	for _, write := range result.Writes {
 		before, ok := files[write.Path]

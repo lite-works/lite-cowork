@@ -701,6 +701,7 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 		return errors.New("Configure the AI service in Settings on this PC.")
 	}
 	runner := a.runTask
+	request := t.Prompt
 	if !t.NativeTools.Empty() {
 		if os.Getenv("LILE_TASK_RUNTIME") == "builtin" {
 			return errors.New("native tools require the isolated task runtime")
@@ -716,9 +717,19 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 	if runner == nil {
 		// Choose once, before any provider calls. File directives always stay
 		// in the constrained runner, even when a Docker image exists.
-		first, _, _ := strings.Cut(t.Prompt, "\n")
+		first, _, _ := strings.Cut(request, "\n")
 		action, _, _ := strings.Cut(strings.TrimSpace(first), " ")
 		directive := action == "/read" || action == "/edit"
+		if t.Intent == "work" && !directive && t.Skill == "" && len(attachments) == 0 && t.RepeatOf == "" && t.NativeTools.Empty() {
+			directives, resolveErr := naturalFileDirectives(request, root)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			if len(directives) > 0 {
+				request = strings.Join(directives, "\n") + "\n" + request
+				directive = true
+			}
+		}
 		runtime := os.Getenv("LILE_TASK_RUNTIME")
 		switch {
 		case !directive && (runtime == "docker" || (runtime != "builtin" && sandbox.ImageReady(ctx))):
@@ -794,7 +805,7 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 		}
 		defer native.Close()
 	}
-	run := sandbox.Task{Base: base, Stage: stage, Skill: skillPath, Engine: t.Engine, Model: Model, Prompt: prompt, Conversation: conversation, Request: t.Prompt, Key: key, Provider: cfg, Emit: emit, Attachments: attachments}
+	run := sandbox.Task{Base: base, Stage: stage, Skill: skillPath, Engine: t.Engine, Model: Model, Prompt: prompt, Conversation: conversation, Request: request, Key: key, Provider: cfg, Emit: emit, Attachments: attachments}
 	if native != nil {
 		run.NativeTools = native
 	}
