@@ -341,6 +341,7 @@ func command() (resultErr error) {
 	packageFile := flags.String("liteapp", "", "signed application package")
 	launch := flags.Bool("open", false, "open the desktop window")
 	devMCPWorkspace := flags.String("dev-mcp-workspace", "", "explicitly enable the development app MCP for one registered workspace")
+	devLoopbackAITest := flags.Bool("dev-loopback-ai-test", false, "enable the credential-free loopback AI test path in one isolated case profile")
 	workspaceID := flags.String("workspace-id", "", "registered workspace ID for app-mcp")
 	folder := flags.String("workspace", ".", "workspace folder")
 	engine := flags.String("engine", "claude", "claude or codex")
@@ -355,6 +356,17 @@ func command() (resultErr error) {
 	}
 	if *devMCPWorkspace != "" && command != "serve" {
 		return errors.New("--dev-mcp-workspace is only valid with serve")
+	}
+	if *devLoopbackAITest {
+		if command == "serve" && (!flagSet(flags, "workspace") || *devMCPWorkspace != "") {
+			return errors.New("--dev-loopback-ai-test on serve requires an explicit synthetic --workspace and must not reuse --dev-mcp-workspace")
+		}
+		if command != "serve" && command != "app-mcp" {
+			return errors.New("--dev-loopback-ai-test is only valid with serve or app-mcp")
+		}
+		if command == "app-mcp" && *workspaceID == "" {
+			return errors.New("--dev-loopback-ai-test requires --workspace-id on app-mcp")
+		}
 	}
 	dir, err := dataDir()
 	if err != nil {
@@ -406,10 +418,16 @@ func command() (resultErr error) {
 			if *workspaceID == "" {
 				return errors.New("app-mcp requires --workspace-id")
 			}
-			if err := c.call("state", nil, nil); err != nil {
+			var hostState struct {
+				LoopbackAITest bool `json:"loopbackAITest"`
+			}
+			if err := c.call("state", nil, &hostState); err != nil {
 				return errors.New("app MCP host is unavailable")
 			}
-			return (appmcp.Server{Workspace: *workspaceID, Controller: appmcp.HTTPController{BaseURL: c.url, Token: c.token}, In: os.Stdin, Out: os.Stdout}).Run(context.Background())
+			if *devLoopbackAITest && !hostState.LoopbackAITest {
+				return errors.New("--dev-loopback-ai-test requires a host started with the same isolated test mode")
+			}
+			return (appmcp.Server{Workspace: *workspaceID, Controller: appmcp.HTTPController{BaseURL: c.url, Token: c.token}, LoopbackAITest: *devLoopbackAITest, In: os.Stdin, Out: os.Stdout}).Run(context.Background())
 		}
 	} else {
 		defer listener.Close()
@@ -418,6 +436,14 @@ func command() (resultErr error) {
 		}
 		if command == "stop" {
 			return nil
+		}
+		if *devLoopbackAITest && command == "serve" {
+			if os.Getenv("LILE_DATA_DIR") == "" {
+				return errors.New("--dev-loopback-ai-test requires an explicit isolated LILE_DATA_DIR")
+			}
+			if err := server.PrepareDevAITestProfile(dir); err != nil {
+				return err
+			}
 		}
 		auth, err := pairing.New(dir, *port)
 		if err != nil {
@@ -430,7 +456,18 @@ func command() (resultErr error) {
 		if err != nil {
 			return err
 		}
-		if *devMCPWorkspace != "" {
+		if *devLoopbackAITest && command == "serve" {
+			project, addErr := app.AddDevAITestWorkspace(*folder)
+			if addErr != nil {
+				return addErr
+			}
+			if err := app.EnableDebugMCP(project.ID); err != nil {
+				return err
+			}
+			if err := app.EnableLoopbackAITest(project.ID); err != nil {
+				return err
+			}
+		} else if *devMCPWorkspace != "" {
 			if err := app.EnableDebugMCP(*devMCPWorkspace); err != nil {
 				return err
 			}
@@ -471,7 +508,7 @@ func command() (resultErr error) {
 					return err
 				}
 			} else if *launch {
-				if err := openWindow(c, *devMCPWorkspace != ""); err != nil {
+				if err := openWindow(c, *devMCPWorkspace != "" || *devLoopbackAITest); err != nil {
 					return err
 				}
 			}

@@ -1253,6 +1253,9 @@ function App() {
     scrollAtTop: true,
     scrollAtBottom: true,
     refreshFailed: !!refreshFailure,
+    loopbackAITest: Boolean(state?.loopbackAITest),
+    intentMode: document.querySelector<HTMLElement>('[data-testid="intent-ask"]')?.getAttribute("aria-pressed") === "true" ? "ask" : "work",
+    askModePressed: document.querySelector<HTMLElement>('[data-testid="intent-ask"]')?.getAttribute("aria-pressed") === "true",
     draftPresent: prompt.length > 0,
     draftLength: prompt.length,
     settingsPanel: modal === "settings" ? (() => {
@@ -1281,6 +1284,9 @@ function App() {
       return toolsVisible && permissionsVisible ? "both" : toolsVisible ? "tools" : permissionsVisible ? "permissions" : "none";
     })() : "",
     providerReady: Boolean(state?.settings?.ready ?? state?.ready),
+    selectedModelLabel: state?.loopbackAITest
+      ? (document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.title || document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.textContent?.trim() || "")
+      : undefined,
     taskRunning: Boolean(current && !isTerminal(current.status)),
     taskStopping: Boolean(document.querySelector(".stop-button:disabled")),
     accessMode: ["ask", "auto", "full"].includes(accessMode) ? accessMode : "unknown",
@@ -1389,7 +1395,12 @@ function App() {
       const scrollTop = docxEditor ? docxEditor.scrollTop : fileList?.scrollTop || 0;
       const scrollHeight = docxEditor ? docxEditor.scrollHeight : fileList?.scrollHeight || 0;
       const clientHeight = docxEditor ? docxEditor.clientHeight : fileList?.clientHeight || 0;
-      return {...state, page, dialog, dialogOpen: deliveriesOpen || !!activeDebugDialog, settingsArea: settingsDialog ? visibleSettingsArea : "", settingsPanel: settingsDialog ? (state.section === "model" ? "model" : state.section === "submit" ? "submit" : visibleSettingsArea || "general") : "", settingsTarget: settingsDialog ? visibleSettingsTarget : "", savedDraftCount: document.querySelectorAll('[data-testid="saved-project-draft"]').length, focus: {region:focusRegion,kind:focused?.tagName.toLowerCase()||"none",testId:focusTestId}, fileListCount, fileListScrollTop: fileList?.scrollTop || 0, activeCellAddress: address, selectionPresent: !!address || !!state.selectionPresent, selectionKind: address ? "spreadsheet-cell" : state.selectionKind, selectionInViewport: visible, activeDocumentParagraph: activeParagraph, suggestionOpen: !!suggestion, suggestionPending: suggestion?.dataset.suggestPending === "true", suggestionRequestAvailable: !!suggestion?.querySelector('[data-testid="suggest-send"]'), scrollRegion, scrollAtTop: scrollTop <= 1, scrollAtBottom: scrollTop >= Math.max(0, scrollHeight - clientHeight) - 1, workspace: controlWorkspace};
+      const askModeButton = document.querySelector<HTMLElement>('[data-testid="intent-ask"]');
+      const askModePressed = askModeButton?.getAttribute("aria-pressed") === "true";
+      const availableActions = state.loopbackAITest === true && Array.isArray(state.availableActions)
+        ? [...state.availableActions, "set_ask_mode", "submit_ask", "stop_ask"]
+        : state.availableActions;
+      return {...state, page, dialog, dialogOpen: deliveriesOpen || !!activeDebugDialog, settingsArea: settingsDialog ? visibleSettingsArea : "", settingsPanel: settingsDialog ? (state.section === "model" ? "model" : state.section === "submit" ? "submit" : visibleSettingsArea || "general") : "", settingsTarget: settingsDialog ? visibleSettingsTarget : "", savedDraftCount: document.querySelectorAll('[data-testid="saved-project-draft"]').length, intentMode: askModeButton ? (askModePressed ? "ask" : "work") : "unknown", askModePressed, availableActions, focus: {region:focusRegion,kind:focused?.tagName.toLowerCase()||"none",testId:focusTestId}, fileListCount, fileListScrollTop: fileList?.scrollTop || 0, activeCellAddress: address, selectionPresent: !!address || !!state.selectionPresent, selectionKind: address ? "spreadsheet-cell" : state.selectionKind, selectionInViewport: visible, activeDocumentParagraph: activeParagraph, suggestionOpen: !!suggestion, suggestionPending: suggestion?.dataset.suggestPending === "true", suggestionRequestAvailable: !!suggestion?.querySelector('[data-testid="suggest-send"]'), scrollRegion, scrollAtTop: scrollTop <= 1, scrollAtBottom: scrollTop >= Math.max(0, scrollHeight - clientHeight) - 1, workspace: controlWorkspace};
     };
     const syncState = async () => {
       try { await api.debugMcpState(controlWorkspace, statePayload()); } catch { /* Opt-in endpoint remains unavailable outside the enabled host. */ }
@@ -1780,6 +1791,66 @@ function App() {
           textarea.dispatchEvent(new Event("input",{bubbles:true}));
           await settle();
           if (textarea.value !== next) throw new Error("the task composer did not retain the requested draft");
+        } else if (command.action === "new_task") {
+          const start = document.querySelector<HTMLButtonElement>('[data-testid="new-task"]');
+          if (!start || start.disabled || busy) throw new Error("the normal New task control is unavailable");
+          start.click();
+          await settle();
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const afterNewTask = debugStateRef.current;
+          if (afterNewTask.page !== "workspace" || afterNewTask.documentOpen === true || afterNewTask.dialogOpen === true || afterNewTask.selectionPresent === true) {
+            throw new Error("the normal New task action did not open an independent draft");
+          }
+        } else if (command.action === "set_ask_mode") {
+          const ask = document.querySelector<HTMLButtonElement>('[data-testid="intent-ask"]');
+          if (!ask || ask.disabled) throw new Error("the normal Ask mode control is unavailable");
+          if (ask.getAttribute("aria-pressed") !== "true") ask.click();
+          const started = performance.now();
+          while (performance.now() - started < 3000 && ask.getAttribute("aria-pressed") !== "true") {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          }
+          if (ask.getAttribute("aria-pressed") !== "true") throw new Error("Ask mode did not become selected");
+        } else if (command.action === "submit_ask") {
+          const ask = document.querySelector<HTMLButtonElement>('[data-testid="intent-ask"]');
+          const textarea = input.current;
+          const send = document.querySelector<HTMLButtonElement>('.composer-right button.send-button:not(.stop-button)');
+          if (ask?.getAttribute("aria-pressed") !== "true") throw new Error("select Ask mode before sending");
+          if (!textarea || !textarea.value.trim()) throw new Error("enter a question before sending");
+          if (busy || uploads > 0 || files.length > 0 || skill || repeatOf || modal || (current && !isTerminal(current.status))) {
+            throw new Error("the isolated Ask composer must be idle, with no dialog, attachment, skill, history repeat, or active task");
+          }
+          if (io.selection.desktop || io.selection.browser || !send || send.disabled) throw new Error("the normal Ask send control is unavailable or a tool target is selected");
+          const before = await api.state(true);
+          const previousTaskIds = new Set(before.tasks.map(task => task.id));
+          send.click();
+          const started = performance.now();
+          let accepted = false;
+          while (performance.now() - started < 10000) {
+            const observed = await api.state(true);
+            const submitted = observed.tasks.find(task => !previousTaskIds.has(task.id) && task.intent === "ask" && task.workspace === controlWorkspace);
+            if (submitted) {
+              accepted = true;
+              break;
+            }
+            if (document.querySelector('[role="alert"],.error-banner') && textarea.value.trim()) {
+              throw new Error("the normal Ask send path reported an error before creating a task");
+            }
+            if (document.querySelector('.modal-card[role="dialog"][data-debug-dialog="settings"] .setup-return')) {
+              throw new Error("AI setup is required; the normal send path kept the draft and opened setup");
+            }
+            await new Promise(resolve => window.setTimeout(resolve, 75));
+          }
+          if (!accepted) throw new Error("the normal Ask send path did not create a new bound Ask task");
+        } else if (command.action === "stop_ask") {
+          const stop = document.querySelector<HTMLButtonElement>('.composer-right button.stop-button');
+          if (!stop || stop.disabled || !(current && !isTerminal(current.status))) throw new Error("there is no active Ask task to stop");
+          stop.click();
+          const started = performance.now();
+          while (performance.now() - started < 10000) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            if (!document.querySelector('.composer-right button.stop-button')) break;
+          }
+          if (document.querySelector('.composer-right button.stop-button')) throw new Error("the normal Stop control did not finish cancelling the Ask task");
         } else if (command.action === "set_panel") {
           const panel = command.args?.panel;
           const requested = command.args?.state;
@@ -1871,7 +1942,7 @@ function App() {
     void syncState();
     timer = window.setTimeout(poll,120);
     return () => { cancelled=true; window.clearTimeout(timer); };
-  }, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,savedDrafts,showFile,closeDrawer]);
+  }, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,state?.loopbackAITest,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,savedDrafts,showFile,closeDrawer,intent,files,skill,repeatOf,current?.status]);
 
   if (loading)
     return (
@@ -2018,11 +2089,11 @@ function App() {
   const isTaskHome = !current && !nativeDocument && activePanel === "workspace";
   const modePicker = (
     <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
-      <button disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
+      <button data-testid="intent-ask" disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
         onClick={()=>{setIntent("ask"); setWriteFolder(""); io.select({}); setSkill(""); setSuggestions(null); input.current?.focus()}}>
         {lang==="zh"?"问一问":"Ask"}
       </button>
-      <button disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
+      <button data-testid="intent-work" disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
         {lang==="zh"?"帮我干活":"Work"}
       </button>
       {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
@@ -2053,7 +2124,7 @@ function App() {
         {state.local && <button className="nav-row" data-testid="nav-schedules" onClick={()=>{setScheduledRecipe(undefined);setModal("schedules")}}>
           <History size={16}/>{lang==="zh"?"定时任务":"Schedules"}
         </button>}
-        <button className="new-task-button" data-testid="new-task" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
+        <button className={`new-task-button ${selected === null ? "current" : ""}`} aria-current={selected === null ? "page" : undefined} data-testid="new-task" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
           <MessageSquarePlus size={16} />
           <span>{c.new}</span>
           <kbd>Ctrl K</kbd>
@@ -2362,7 +2433,7 @@ function App() {
                       <b>
                         {current.engine === "local" ? "Lite Cowork" : current.engine === "claude" ? "Claude Code" : "Codex"}
                       </b>
-                      <span>
+                      <span role="status" aria-live="polite" aria-atomic="true">
                         <i className={`status-dot ${current.status}`} />
                         {c[current.status] || current.status}
                       </span>
@@ -2376,17 +2447,6 @@ function App() {
                     </button>
 
                   </div>
-                  {current.status === "running" ||
-                  current.status === "queued" ? (
-                    <div className="live-line">
-                      <span className="typing-dots">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      {current.status === "queued" ? c.queued : c.running}
-                    </div>
-                  ) : null}
                   {tools.length > 0 && (
                     <div className="tool-events">
                       <button
@@ -3181,13 +3241,13 @@ function Composer({
             onClick={() => {input.current?.focus({preventScroll:true}); setVoiceHint(true);}}>
             <Mic size={19}/>
           </button>
-          {onStop ? <button className="send-button stop-button" title={c.stop} aria-label={c.stop}
+          {onStop ? <button data-testid="composer-stop" className="send-button stop-button" title={c.stop} aria-label={c.stop}
             disabled={stopping} onClick={async () => {
               if (stopping) return;
               setStopping(true);
               try { await onStop(); } finally { setStopping(false); }
             }}><Square size={16} fill="currentColor" aria-hidden="true" /></button> :
-            <button className="send-button" aria-label={c.run} title={hint}
+            <button data-testid="composer-submit" className="send-button" aria-label={c.run} title={hint}
               disabled={!prompt.trim() || (!asking && !hasWorkspace) || busy || uploading} onClick={onSubmit}>
               {busy || uploading ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
             </button>}

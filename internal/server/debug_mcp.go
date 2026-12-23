@@ -19,12 +19,13 @@ import (
 )
 
 type debugMCPControl struct {
-	mu        sync.Mutex
-	workspace string
-	state     map[string]any
-	version   uint64
-	frameSeq  uint64
-	pending   *debugMCPPending
+	mu             sync.Mutex
+	workspace      string
+	loopbackAITest bool
+	state          map[string]any
+	version        uint64
+	frameSeq       uint64
+	pending        *debugMCPPending
 }
 
 type debugMCPPending struct {
@@ -69,6 +70,7 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 	case "GET /api/dev-mcp/state":
 		c.mu.Lock()
 		state := cloneObject(c.state)
+		state["loopbackAITest"] = c.loopbackAITest
 		c.mu.Unlock()
 		respond(w, state, nil)
 		return nil
@@ -81,6 +83,7 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("app state belongs to another workspace")
 		}
 		c.mu.Lock()
+		state["loopbackAITest"] = c.loopbackAITest
 		c.version++
 		state["stateVersion"] = c.version
 		state["timestamp"] = time.Now().UTC().Format(time.RFC3339Nano)
@@ -166,9 +169,12 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("invalid debug MCP command")
 		}
 		switch body.Action {
-		case "navigate", "navigate_page", "back", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel":
+		case "navigate", "navigate_page", "back", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "new_task", "set_ask_mode", "submit_ask", "stop_ask":
 		default:
 			return errors.New("debug MCP action is not allowlisted")
+		}
+		if (body.Action == "new_task" || body.Action == "set_ask_mode" || body.Action == "submit_ask" || body.Action == "stop_ask") && !c.loopbackAITest {
+			return errors.New("AI send controls require the isolated loopback AI test mode")
 		}
 		if len(body.Path) > 512 || strings.ContainsRune(body.Path, 0) {
 			return errors.New("invalid workspace path")
@@ -195,6 +201,10 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil || body.Target != nil
 		case "set_panel":
 			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.Paragraph != nil || body.Target != nil
+		case "new_task":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil || body.Target != nil || body.Panel != "" || body.Text != nil
+		case "set_ask_mode", "submit_ask", "stop_ask":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil || body.Target != nil || body.Panel != ""
 		case "edit_cell":
 			extra = body.Query != "" || body.Choice != "" || body.Name != ""
 		case "search":

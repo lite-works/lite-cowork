@@ -74,6 +74,8 @@ type Event struct {
 }
 type App struct {
 	devMCP             *debugMCPControl
+	devLoopbackAITest  bool
+	devAITestWorkspace string
 	liteio             *liteio.Manager
 	nativeStatusMu     sync.Mutex
 	nativeStatus       liteio.NativeStatus
@@ -471,6 +473,15 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	if t.Intent == "ask" && (t.WorkspaceWriteback || t.Skill != "" || t.RepeatOf != "" || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) > 0) {
 		return Task{}, errors.New("ask tasks cannot select a skill, repeat, use tools, write back, or attach files")
 	}
+	if a.devLoopbackAITest {
+		if t.Intent != "ask" || t.Workspace != a.devAITestWorkspace || t.Parent != "" || t.Skill != "" || t.RepeatOf != "" || t.WorkspaceWriteback || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) != 0 {
+			return Task{}, errors.New("isolated AI test accepts only an Ask task in its bound workspace, without tools, attachments, skills, history, or writeback")
+		}
+		cfg, err := a.provider.Active()
+		if err != nil || !validLoopbackAITestConfig(cfg) {
+			return Task{}, errors.New("isolated AI test requires a credential-free OpenAI Chat endpoint on 127.0.0.1")
+		}
+	}
 	if t.LiteIO != nil {
 		return Task{}, errors.New("legacy Lite IO task requests are no longer supported")
 	}
@@ -544,6 +555,9 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	}
 	if len(a.running) >= 3 || a.stopping.Load() {
 		return Task{}, errors.New("host busy, try again later")
+	}
+	if a.devLoopbackAITest && len(a.running) != 0 {
+		return Task{}, errors.New("an isolated AI test turn is already running; stop it or wait for completion")
 	}
 	t.ChatOnly = false // Only the host selects a task runner.
 	t.Status = "queued"

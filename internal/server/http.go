@@ -389,7 +389,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if a.devMCP != nil {
 			debugMCPWorkspace = a.devMCP.workspace
 		}
-		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects, "debugMCP": debugMCPWorkspace != "", "debugMCPWorkspace": debugMCPWorkspace}, nil)
+		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects, "debugMCP": debugMCPWorkspace != "", "debugMCPWorkspace": debugMCPWorkspace, "loopbackAITest": a.devLoopbackAITest}, nil)
 	case "POST /api/tasks":
 		t, attachments, err := taskRequest(w, r)
 		if err != nil {
@@ -516,6 +516,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 			if r.Method == "POST" && (action == "apply" || action == "cancel" || action == "reject") {
+				if a.devLoopbackAITest && action != "cancel" {
+					return errors.New("isolated AI test tasks cannot be applied or rejected")
+				}
+				if a.devLoopbackAITest && action == "cancel" {
+					task, err := a.task(id)
+					if err != nil {
+						return err
+					}
+					if task.Intent != "ask" || task.Workspace != a.devAITestWorkspace {
+						return errors.New("only the isolated AI test task can be stopped")
+					}
+				}
 				if !local {
 					task, err := a.task(id)
 					if err != nil {

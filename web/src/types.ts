@@ -30,6 +30,7 @@ export type AppState = {
   local: boolean;
   debugMCP?: boolean;
   debugMCPWorkspace?: string;
+  loopbackAITest?: boolean;
   appsAvailable?: boolean;
   ready: boolean;
   docker: boolean;
@@ -48,6 +49,6 @@ export type AppState = {
 };
 export type EventItem = {
   seq: number;
-  type: "status" | "text" | "tool" | "error" | "billing";
+  type: "status" | "text" | "tool" | "info" | "error" | "billing";
   text: string;
 };

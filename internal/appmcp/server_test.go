@@ -206,6 +206,32 @@ func TestStdioMCPRefusesUnboundServer(t *testing.T) {
 	}
 }
 
+func TestLoopbackAITestToolsAreExplicitAndTyped(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"set_ask_mode","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"submit_ask","arguments":{"prompt":"unexpected"}}}`,
+	}, "\n")
+	var disabled bytes.Buffer
+	if err := (Server{Workspace: "synthetic-workspace", Controller: &fakeController{}, In: strings.NewReader(input), Out: &disabled}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(disabled.String(), `"name":"submit_ask"`) || !strings.Contains(disabled.String(), `"isError":true`) {
+		t.Fatalf("test-only tools were exposed or accepted while disabled: %s", disabled.String())
+	}
+
+	var enabled bytes.Buffer
+	if err := (Server{Workspace: "synthetic-workspace", Controller: &fakeController{}, LoopbackAITest: true, In: strings.NewReader(input), Out: &enabled}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(enabled.String(), `"name":"new_task"`) || !strings.Contains(enabled.String(), `"name":"submit_ask"`) || !strings.Contains(enabled.String(), `"name":"stop_ask"`) {
+		t.Fatalf("explicit loopback mode did not expose the typed tools: %s", enabled.String())
+	}
+	if strings.Count(enabled.String(), `"isError":true`) != 1 {
+		t.Fatalf("unexpected arguments were not rejected exactly once: %s", enabled.String())
+	}
+}
+
 func TestTypedActionArgsRejectUnsafeAndUnexpectedFields(t *testing.T) {
 	cases := []struct {
 		name string
@@ -271,6 +297,17 @@ func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
 	}
 	if _, ok := state["workspace"]; ok {
 		t.Fatalf("workspace leaked through semantic state: %#v", state)
+	}
+}
+
+func TestPrivacyStateExposesSelectedModelOnlyInLoopbackFixture(t *testing.T) {
+	private := privacyState(map[string]any{"providerReady": true, "selectedModelLabel": "synthetic-local"})
+	if _, ok := private["selectedModelLabel"]; ok {
+		t.Fatalf("model label leaked outside the isolated fixture: %#v", private)
+	}
+	fixture := privacyState(map[string]any{"loopbackAITest": true, "providerReady": true, "selectedModelLabel": "synthetic-local"})
+	if fixture["selectedModelLabel"] != "synthetic-local" || fixture["providerReady"] != true {
+		t.Fatalf("fixture model readiness was not reported: %#v", fixture)
 	}
 }
 

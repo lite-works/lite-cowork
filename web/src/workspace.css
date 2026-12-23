@@ -27,6 +27,14 @@
   color: var(--ink-action);
   font-weight: 600;
 }
+.app-shell .sidebar .new-task-button:not(.current) {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.app-shell .sidebar .new-task-button:not(.current):hover {
+  background: color-mix(in srgb, var(--ink-action) 10%, transparent);
+}
 .app-shell .sidebar .new-task-button svg { color: inherit; }
 .app-shell .sidebar .new-task-button:hover {
   background: color-mix(in srgb, var(--ink-action) 10%, var(--ink-wash));
