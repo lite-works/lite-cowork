@@ -1,15 +1,93 @@
 package main
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"lile/internal/appmcp"
 	"lile/internal/provider"
 	"lile/internal/server"
 )
+
+func TestRevokeMCPAllSafeCases(t *testing.T) {
+	// A missing database and a pre-MCP database with no authorization table are
+	// valid uninstall states; the latter's business data must remain untouched.
+	if err := revokeMCPAll(t.TempDir(), unusedPort(t)); err != nil {
+		t.Fatalf("missing database: %v", err)
+	}
+	legacyDir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(legacyDir, "lile.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE drafts (id TEXT PRIMARY KEY); INSERT INTO drafts VALUES ('keep')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := revokeMCPAll(legacyDir, unusedPort(t)); err != nil {
+		t.Fatalf("legacy database without MCP table: %v", err)
+	}
+	db, err = sql.Open("sqlite", filepath.Join(legacyDir, "lile.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var retained int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM drafts WHERE id='keep'`).Scan(&retained); err != nil || retained != 1 {
+		t.Fatalf("business data not preserved: count=%d err=%v", retained, err)
+	}
+	_ = db.Close()
+
+	dir := t.TempDir()
+	db, err = sql.Open("sqlite", filepath.Join(dir, "lile.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE liteapp_mcp_authorizations (app_id TEXT); CREATE TABLE drafts (id TEXT PRIMARY KEY); INSERT INTO liteapp_mcp_authorizations VALUES ('news'); INSERT INTO drafts VALUES ('keep')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	if err := revokeMCPAll(dir, unusedPort(t)); err != nil {
+		t.Fatal(err)
+	}
+	db, err = sql.Open("sqlite", filepath.Join(dir, "lile.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var auths, drafts int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM liteapp_mcp_authorizations`).Scan(&auths); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT COUNT(*) FROM drafts`).Scan(&drafts); err != nil {
+		t.Fatal(err)
+	}
+	if auths != 0 || drafts != 1 {
+		t.Fatalf("revocation result auths=%d drafts=%d", auths, drafts)
+	}
+}
+
+func TestRevokeMCPAllRefusesWhileHostPortIsOpen(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	port := listener.Addr().(*net.TCPAddr).Port
+	err = revokeMCPAll(t.TempDir(), port)
+	if err == nil || !strings.Contains(err.Error(), "close its windows") {
+		t.Fatalf("active host should block revocation: %v", err)
+	}
+}
 
 // unusedPort returns a port that no host answers on, so the doctor does not
 // read the state of a running host.
@@ -246,5 +324,73 @@ func TestDefaultWorkspaceStaysInsideLileDataDirSandbox(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(got, "lile.sqlite")); err != nil {
 		t.Fatalf("app state was not stored under LILE_DATA_DIR: %v", err)
+	}
+}
+
+func TestLiteAppsCLIRequiresExplicitAppMCPOptInAndAllowlist(t *testing.T) {
+	oldArgs := os.Args
+	t.Cleanup(func() { os.Args = oldArgs })
+	t.Setenv("LILE_MCP_APPS", "")
+	os.Args = []string{"lile", "serve", "--liteapps"}
+	if err := command(); err == nil || !strings.Contains(err.Error(), "only valid with app-mcp") {
+		t.Fatalf("serve accepted app-mcp-only flag: %v", err)
+	}
+	os.Args = []string{"lile", "app-mcp", "--workspace-id", "synthetic", "--liteapps"}
+	if err := command(); err == nil || !strings.Contains(err.Error(), "explicit nonempty app allowlist") {
+		t.Fatalf("missing authorization allowlist was accepted: %v", err)
+	}
+	os.Args = []string{"lile", "app-mcp", "--workspace-id", "synthetic", "--liteapp-windows", "--port", "1"}
+	t.Setenv("LILE_DATA_DIR", t.TempDir())
+	if err := command(); err == nil || strings.Contains(err.Error(), "app allowlist") {
+		t.Fatalf("window-only opt-in unexpectedly required business tokens: %v", err)
+	}
+}
+
+func TestLiteAppCallerTokenAllowlistHasNoImplicitApps(t *testing.T) {
+	lookup := func(name string) (string, bool) {
+		if name == "LILE_MCP_APP_CALLER_ORDERING" {
+			return strings.Repeat("a", 64), true
+		}
+		return "", false
+	}
+	if _, err := appmcp.ParseLiteAppCallerTokens("", lookup); err == nil {
+		t.Fatal("empty app allowlist was accepted")
+	}
+	if _, err := appmcp.ParseLiteAppCallerTokens("news", lookup); err == nil {
+		t.Fatal("app without its own caller token was authorized")
+	}
+	got, err := appmcp.ParseLiteAppCallerTokens("ordering", lookup)
+	if err != nil || len(got) != 1 || got["ordering"] != strings.Repeat("a", 64) {
+		t.Fatalf("explicit app authorization failed: %#v %v", got, err)
+	}
+}
+
+type liteAppWorkspaceStub struct{}
+
+func (liteAppWorkspaceStub) ScreenState(_ context.Context, workspace string) (map[string]any, error) {
+	if workspace != "registered-synthetic" {
+		return nil, errors.New("workspace denied")
+	}
+	return map[string]any{"stateVersion": 1}, nil
+}
+func (liteAppWorkspaceStub) Navigate(context.Context, string, string, bool) (map[string]any, error) {
+	return nil, errors.New("not used")
+}
+func (liteAppWorkspaceStub) Screenshot(context.Context, string, string) (appmcp.Screenshot, error) {
+	return appmcp.Screenshot{}, errors.New("not used")
+}
+
+func TestInstalledLiteAppBridgeUsesCurrentCLIAndRejectsUninstalledApp(t *testing.T) {
+	root := t.TempDir()
+	exe := filepath.Join(root, "lile.exe")
+	build := exec.Command("go", "build", "-o", exe, ".")
+	build.Dir = "."
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build isolated CLI: %v: %s", err, output)
+	}
+	controller := appmcp.InstalledLiteApps{WorkspaceController: liteAppWorkspaceStub{}, Executable: exe, DataDir: filepath.Join(root, "core"), LocalAppData: filepath.Join(root, "local"), CallerTokens: map[string]string{"ordering": strings.Repeat("a", 64)}}
+	result, err := controller.Call(context.Background(), "registered-synthetic", "ordering", "cellar_state", json.RawMessage(`{}`))
+	if err == nil || len(result) != 0 {
+		t.Fatalf("uninstalled/unauthorized app produced business data: result=%s err=%v", result, err)
 	}
 }

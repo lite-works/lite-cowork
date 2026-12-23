@@ -46,6 +46,8 @@ type ActionController interface {
 type Server struct {
 	Workspace      string
 	Controller     Controller
+	LiteApps       LiteAppsController
+	LiteAppWindows LiteAppWindowController
 	LoopbackAITest bool
 	In             io.Reader
 	Out            io.Writer
@@ -149,6 +151,20 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 				map[string]any{"name": "stop_ask", "description": "Stop the active Ask task through the normal composer Stop control in the isolated loopback AI test profile.", "inputSchema": objectSchema(map[string]any{})},
 			)
 		}
+		if s.LiteAppWindows != nil {
+			tools = append(tools,
+				map[string]any{"name": "liteapps_open_manager", "description": "Open the LiteApp manager through the authorized workspace's one-use launch ticket.", "inputSchema": objectSchema(map[string]any{})},
+				map[string]any{"name": "liteapp_windows", "description": "List LiteApp windows opened through this authorized workspace's manager ticket.", "inputSchema": objectSchema(map[string]any{})},
+				map[string]any{"name": "liteapp_window", "description": "Read or perform one fixed safe operation on an opaque LiteApp window handle.", "inputSchema": objectSchema(map[string]any{"windowId": map[string]any{"type": "string", "minLength": 16, "maxLength": 128}, "action": map[string]any{"type": "string", "enum": []string{"state", "screenshot", "language_toggle", "back_to_library", "close", "window_state", "open_app"}}, "appId": map[string]any{"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 64}, "standalone": map[string]any{"type": "boolean"}}, "windowId", "action")},
+			)
+		}
+		if s.LiteApps != nil {
+			tools = append(tools,
+				map[string]any{"name": "liteapps_authorized", "description": "List signed LiteApps authorized for this app MCP caller and the current authorized workspace.", "inputSchema": objectSchema(map[string]any{})},
+				map[string]any{"name": "liteapp_tools", "description": "List declared tools from one explicitly configured and authorized LiteApp.", "inputSchema": objectSchema(map[string]any{"appId": map[string]any{"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 64}})},
+				map[string]any{"name": "liteapp_call", "description": "Call one tool declared by an authorized LiteApp. The installed app host validates its signed schema and preserves its native confirmation flow.", "inputSchema": objectSchema(map[string]any{"appId": map[string]any{"type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 64}, "tool": map[string]any{"type": "string", "minLength": 1, "maxLength": 128}, "arguments": map[string]any{"type": "object"}}, "appId", "tool", "arguments")},
+			)
+		}
 		return map[string]any{"tools": tools}, nil
 	case "tools/call":
 		var name string
@@ -158,6 +174,91 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 		}
 		if args == nil {
 			args = map[string]any{}
+		}
+		if name == "liteapps_open_manager" {
+			controller := s.LiteAppWindows
+			if controller == nil || len(args) != 0 {
+				return toolError(errors.New("LiteApp manager operation is unavailable or invalid")), nil
+			}
+			if err := controller.OpenManager(ctx, s.Workspace); err != nil {
+				return toolError(err), nil
+			}
+			return toolResult(map[string]any{"opened": true}, false), nil
+		}
+		if name == "liteapp_windows" || name == "liteapp_window" {
+			controller := s.LiteAppWindows
+			if controller == nil {
+				return toolError(errors.New("LiteApp window control is unavailable")), nil
+			}
+			if err := validateLiteAppWindowArgs(name, args); err != nil {
+				return toolError(err), nil
+			}
+			if name == "liteapp_windows" {
+				windows, err := controller.Windows(ctx, s.Workspace)
+				if err != nil {
+					return toolError(err), nil
+				}
+				return rawToolResult(windows)
+			}
+			appID, _ := args["appId"].(string)
+			windowID := args["windowId"].(string)
+			action := args["action"].(string)
+			standalone, _ := args["standalone"].(bool)
+			result, err := controller.WindowAction(ctx, s.Workspace, windowID, action, appID, standalone)
+			if err != nil {
+				return toolError(err), nil
+			}
+			if action == "screenshot" {
+				var encoded string
+				imageData := result["png"]
+				if len(imageData) == 0 {
+					imageData = result["screenshot"]
+				}
+				if json.Unmarshal(imageData, &encoded) != nil {
+					return toolError(errors.New("window screenshot is missing")), nil
+				}
+				png, err := base64.StdEncoding.DecodeString(encoded)
+				if err != nil || len(png) > 10<<20 {
+					return toolError(errors.New("window screenshot is invalid")), nil
+				}
+				delete(result, "screenshot")
+				delete(result, "png")
+				metadata, _ := json.Marshal(result)
+				return map[string]any{"content": []any{map[string]any{"type": "text", "text": string(metadata)}, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(png)}}, "isError": false}, nil
+			}
+			return rawToolResult(result)
+		}
+		if name == "liteapps_authorized" || name == "liteapp_tools" || name == "liteapp_call" {
+			if s.LiteApps == nil {
+				return toolError(errors.New("LiteApp MCP is disabled")), nil
+			}
+			if err := validateLiteAppToolArgs(name, args); err != nil {
+				return toolError(err), nil
+			}
+			switch name {
+			case "liteapps_authorized":
+				apps, err := s.LiteApps.AuthorizedApps(ctx, s.Workspace)
+				if err != nil {
+					return toolError(err), nil
+				}
+				return rawToolResult(apps)
+			case "liteapp_tools":
+				appID := args["appId"].(string)
+				tools, err := s.LiteApps.Tools(ctx, s.Workspace, appID)
+				if err != nil {
+					return toolError(err), nil
+				}
+				return rawToolResult(tools)
+			case "liteapp_call":
+				appID := args["appId"].(string)
+				tool := args["tool"].(string)
+				arguments, _ := json.Marshal(args["arguments"])
+				result, err := s.LiteApps.Call(ctx, s.Workspace, appID, tool, arguments)
+				if err != nil {
+					return toolError(err), nil
+				}
+				return map[string]any{"content": []any{map[string]any{"type": "text", "text": string(result)}}, "isError": false}, nil
+			}
 		}
 		switch name {
 		case "screen_state":
@@ -242,6 +343,107 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 	default:
 		return nil, fmt.Errorf("unsupported method %q", req.Method)
 	}
+}
+
+func validateLiteAppWindowArgs(name string, args map[string]any) error {
+	if name == "liteapp_windows" {
+		if len(args) != 0 {
+			return errors.New("unexpected LiteApp window field")
+		}
+		return nil
+	}
+	if name != "liteapp_window" {
+		return errors.New("unsupported LiteApp window tool")
+	}
+	for key := range args {
+		if key != "windowId" && key != "action" && key != "appId" && key != "standalone" {
+			return errors.New("unexpected LiteApp window field")
+		}
+	}
+	id, idOK := args["windowId"].(string)
+	action, actionOK := args["action"].(string)
+	if !idOK || !validWindowID(id) || !actionOK {
+		return errors.New("invalid LiteApp window request")
+	}
+	switch action {
+	case "state", "screenshot", "language_toggle", "back_to_library", "close", "window_state":
+		if _, ok := args["appId"]; ok {
+			return errors.New("unexpected appId")
+		}
+		if _, ok := args["standalone"]; ok {
+			return errors.New("unexpected standalone")
+		}
+	case "open_app":
+		app, ok := args["appId"].(string)
+		if !ok || !safeLiteAppID.MatchString(app) {
+			return errors.New("open_app requires a safe app ID")
+		}
+		if _, ok := args["standalone"].(bool); !ok {
+			return errors.New("open_app requires standalone boolean")
+		}
+	default:
+		return errors.New("window action is outside the fixed allowlist")
+	}
+	for key, value := range args {
+		if key == "appId" {
+			if _, ok := value.(string); !ok {
+				return errors.New("invalid appId")
+			}
+		}
+	}
+	return nil
+}
+
+func validateLiteAppToolArgs(name string, args map[string]any) error {
+	allowed := map[string][]string{
+		"liteapps_authorized": {},
+		"liteapp_tools":       {"appId"},
+		"liteapp_call":        {"appId", "tool", "arguments"},
+	}
+	fields, ok := allowed[name]
+	if !ok {
+		return errors.New("unsupported LiteApp MCP tool")
+	}
+	for key := range args {
+		found := false
+		for _, field := range fields {
+			if key == field {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("unexpected LiteApp MCP field")
+		}
+	}
+	if len(args) != len(fields) {
+		return errors.New("required LiteApp MCP fields are missing")
+	}
+	if name == "liteapps_authorized" {
+		return nil
+	}
+	appID, ok := args["appId"].(string)
+	if !ok || !safeLiteAppID.MatchString(appID) || len(appID) > 64 {
+		return errors.New("invalid LiteApp ID")
+	}
+	if name == "liteapp_call" {
+		tool, ok := args["tool"].(string)
+		if !ok || tool == "" || len(tool) > 128 {
+			return errors.New("invalid LiteApp tool name")
+		}
+		if _, ok := args["arguments"].(map[string]any); !ok {
+			return errors.New("LiteApp tool arguments must be an object")
+		}
+	}
+	return nil
+}
+
+func rawToolResult(value any) (any, error) {
+	b, err := json.Marshal(value)
+	if err != nil || len(b) > maxLiteAppMCPOutput {
+		return toolError(errors.New("LiteApp result is unavailable")), nil
+	}
+	return map[string]any{"content": []any{map[string]any{"type": "text", "text": string(b)}}, "isError": false}, nil
 }
 
 func validateNavigateArgs(path, destination, section string, args map[string]any) error {
@@ -429,8 +631,12 @@ func validCellAddress(address string) bool {
 	return column <= 16384
 }
 
-func objectSchema(properties map[string]any) map[string]any {
-	return map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+func objectSchema(properties map[string]any, required ...string) map[string]any {
+	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) != 0 {
+		schema["required"] = required
+	}
+	return schema
 }
 func toolError(err error) map[string]any {
 	return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}

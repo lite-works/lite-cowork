@@ -8,6 +8,26 @@ import (
 	"testing"
 )
 
+type fakeLiteAppsController struct {
+	workspace string
+	appID     string
+	name      string
+	args      json.RawMessage
+}
+
+func (f *fakeLiteAppsController) AuthorizedApps(_ context.Context, workspace string) ([]AuthorizedLiteApp, error) {
+	f.workspace = workspace
+	return []AuthorizedLiteApp{{AppID: "ordering", Tools: []string{"cellar_calculate"}}}, nil
+}
+func (f *fakeLiteAppsController) Tools(_ context.Context, workspace, appID string) ([]LiteAppTool, error) {
+	f.workspace, f.appID = workspace, appID
+	return []LiteAppTool{{Name: "cellar_calculate", InputSchema: json.RawMessage(`{"type":"object"}`)}}, nil
+}
+func (f *fakeLiteAppsController) Call(_ context.Context, workspace, appID, name string, args json.RawMessage) (json.RawMessage, error) {
+	f.workspace, f.appID, f.name, f.args = workspace, appID, name, append(json.RawMessage(nil), args...)
+	return json.RawMessage(`{"reviewedDraftCount":2}`), nil
+}
+
 type fakeController struct {
 	calls     []string
 	workspace string
@@ -215,6 +235,58 @@ func TestStdioMCPRefusesUnboundServer(t *testing.T) {
 	}
 }
 
+func TestLiteAppToolsAreExplicitlyOptedInAndWorkspaceBound(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"liteapps_authorized","arguments":{}}}`,
+	}, "\n")
+	var disabled bytes.Buffer
+	if err := (Server{Workspace: "ws-synthetic", Controller: &fakeController{}, In: strings.NewReader(input), Out: &disabled}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(disabled.String(), "liteapps_authorized") || strings.Contains(disabled.String(), "cellar_calculate") || strings.Contains(disabled.String(), "liteapp_windows") {
+		t.Fatalf("LiteApp tools appeared without explicit opt-in: %s", disabled.String())
+	}
+
+	controller := &fakeLiteAppsController{}
+	enabledInput := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"liteapps_authorized","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"liteapp_tools","arguments":{"appId":"../ordering"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"liteapp_call","arguments":{"appId":"ordering","tool":"cellar_calculate","arguments":{"itemId":"x"}}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"liteapp_call","arguments":{"appId":"ordering","tool":"cellar_calculate","arguments":{"itemId":"x"},"callerToken":"secret"}}}`,
+	}, "\n")
+	var enabled bytes.Buffer
+	if err := (Server{Workspace: "ws-synthetic", Controller: &fakeController{}, LiteApps: controller, In: strings.NewReader(enabledInput), Out: &enabled}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(enabled.String(), "liteapps_authorized") || !strings.Contains(enabled.String(), "liteapp_call") {
+		t.Fatalf("opt-in tools were not listed: %s", enabled.String())
+	}
+	if controller.workspace != "ws-synthetic" || controller.appID != "ordering" || controller.name != "cellar_calculate" || string(controller.args) != `{"itemId":"x"}` {
+		t.Fatalf("LiteApp call lost binding or args: %#v", controller)
+	}
+	var responses []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(enabled.String()), "\n") {
+		var response map[string]any
+		if err := json.Unmarshal([]byte(line), &response); err != nil {
+			t.Fatal(err)
+		}
+		responses = append(responses, response)
+	}
+	for _, id := range []float64{3, 5} {
+		found := false
+		for _, response := range responses {
+			if response["id"] == id && response["result"].(map[string]any)["isError"] == true {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("unsafe LiteApp tool request %v was not rejected: %s", id, enabled.String())
+		}
+	}
+}
+
 func TestLoopbackAITestToolsAreExplicitAndTyped(t *testing.T) {
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
@@ -348,5 +420,98 @@ func TestDeliveriesIsAnAllowlistedRealAppRoute(t *testing.T) {
 	}
 	if err := validateNavigateArgs("", "deliveries-elsewhere", "", map[string]any{"destination": "deliveries-elsewhere"}); err == nil {
 		t.Fatal("unknown route was accepted")
+	}
+}
+
+type fakeWindowController struct {
+	fakeController
+	calls  []string
+	handle string
+}
+
+func (f *fakeWindowController) OpenManager(_ context.Context, workspace string) error {
+	f.workspace = workspace
+	f.calls = append(f.calls, "open-manager")
+	return nil
+}
+func (f *fakeWindowController) Windows(_ context.Context, workspace string) ([]LiteAppWindow, error) {
+	f.workspace = workspace
+	f.calls = append(f.calls, "windows")
+	return []LiteAppWindow{{WindowID: f.handle, AppID: "ordering", Standalone: true}}, nil
+}
+func (f *fakeWindowController) WindowAction(_ context.Context, workspace, id, action, appID string, standalone bool) (map[string]json.RawMessage, error) {
+	f.workspace = workspace
+	f.calls = append(f.calls, action)
+	if id != f.handle {
+		return nil, errDenied{}
+	}
+	shot := json.RawMessage(nil)
+	if action == "screenshot" {
+		shot = json.RawMessage(`"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/2ioAAAAASUVORK5CYII="`)
+	}
+	if action == "open_app" && (!standalone || appID != "news") {
+		return nil, errDenied{}
+	}
+	return map[string]json.RawMessage{"windowId": json.RawMessage(`"` + id + `"`), "appId": json.RawMessage(`"ordering"`), "state": json.RawMessage(`{"visible":true}`), "screenshot": shot}, nil
+}
+
+func TestLiteAppWindowToolsAreWorkspaceBoundAndTyped(t *testing.T) {
+	controller := &fakeWindowController{handle: "opaque_window_handle_123"}
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"liteapps_open_manager","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"liteapp_windows","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"liteapp_window","arguments":{"windowId":"opaque_window_handle_123","action":"state"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"liteapp_window","arguments":{"windowId":"opaque_window_handle_123","action":"screenshot"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"liteapp_window","arguments":{"windowId":"opaque_window_handle_123","action":"open_app","appId":"news","standalone":true}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"liteapp_window","arguments":{"windowId":"opaque_window_handle_123","action":"open_app","appId":"../x"}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"liteapp_window","arguments":{"windowId":"opaque_window_handle_123","action":"open_app","appId":"news"}}}`,
+	}, "\n")
+	var out bytes.Buffer
+	if err := (Server{Workspace: "bound-workspace", Controller: controller, LiteAppWindows: controller, In: strings.NewReader(input), Out: &out}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "liteapps_open_manager") || !strings.Contains(out.String(), "liteapp_windows") || !strings.Contains(out.String(), "liteapp_window") {
+		t.Fatalf("window MCP methods missing: %s", out.String())
+	}
+	if controller.workspace != "bound-workspace" || strings.Join(controller.calls[0:5], ",") != "open-manager,windows,state,screenshot,open_app" {
+		t.Fatalf("window calls lost workspace or sequence: %#v", controller)
+	}
+	if strings.Count(out.String(), `"isError":true`) < 2 {
+		t.Fatalf("unsafe app ID or missing standalone was accepted: %s", out.String())
+	}
+	if !strings.Contains(out.String(), `"type":"image"`) || !strings.Contains(out.String(), `"mimeType":"image/png"`) {
+		t.Fatalf("screenshot was not a standard MCP image block: %s", out.String())
+	}
+}
+
+func TestLiteAppMCPInvalidInitializeStopsBeforeToolsOrCall(t *testing.T) {
+	var sent []string
+	write := func(message map[string]any) error {
+		method, _ := message["method"].(string)
+		sent = append(sent, method)
+		return nil
+	}
+	read := func(id int) (json.RawMessage, error) {
+		return json.RawMessage(`{"protocolVersion":"2025-03-26","serverInfo":{"name":"liteapp-ordering"}}`), nil
+	}
+	_, err := runLiteAppMCPSequence(write, read, "ordering", "cellar_calculate", json.RawMessage(`{"itemId":"x"}`))
+	if err == nil {
+		t.Fatal("incompatible initialize response was accepted")
+	}
+	if len(sent) != 1 || sent[0] != "initialize" {
+		t.Fatalf("tools/list or call continued after invalid initialize: %#v", sent)
+	}
+}
+
+func TestSafeLiteAppFailurePreservesBusinessErrorsWithoutPathsOrTokens(t *testing.T) {
+	if got := safeLiteAppFailure("app storage changed; refresh before retrying"); got != "app storage changed; refresh before retrying" {
+		t.Fatalf("business error was lost: %q", got)
+	}
+	if got := safeLiteAppFailure(`failed at C:\private\data`); got != "tool failed" {
+		t.Fatalf("path leaked through error: %q", got)
+	}
+	if got := safeLiteAppFailure(strings.Repeat("a", 64)); got != "tool failed" {
+		t.Fatalf("token-like value leaked through error: %q", got)
 	}
 }

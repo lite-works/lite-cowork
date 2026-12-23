@@ -91,6 +91,10 @@ type App struct {
 	// live application sessions live in memory only, so a restart cannot
 	// reuse an earlier authorisation.
 	appLaunches, windows, pendingPackages, sessions sync.Map
+	// devMCPLaunches and devMCPWindows bind opt-in development tickets and
+	// claimed LiteApp windows to the single explicitly enabled workspace.
+	devMCPLaunches, devMCPWindows sync.Map
+	devMCPWindowCommands          sync.Map
 	// Live report scans are held in memory only, so a restart cannot reuse an
 	// earlier authorisation.
 	reportMu               sync.Mutex
@@ -133,6 +137,8 @@ func Open(dir string, stop func()) (*App, error) {
  CREATE TABLE IF NOT EXISTS task_owners(id TEXT PRIMARY KEY,pid INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,info TEXT);
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT, type TEXT, text TEXT);
+ CREATE TABLE IF NOT EXISTS liteapp_mcp_authorizations(app_id TEXT NOT NULL, caller TEXT NOT NULL, token_hash TEXT NOT NULL, instance_id TEXT NOT NULL, package_sha256 TEXT NOT NULL, access TEXT NOT NULL, PRIMARY KEY(app_id,caller));
+ CREATE TABLE IF NOT EXISTS miniapp_storage(app_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app_id,key));
  CREATE INDEX IF NOT EXISTS by_task ON events(task,seq);`)
 	if err != nil {
 		db.Close()

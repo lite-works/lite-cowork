@@ -138,3 +138,74 @@ func (c HTTPController) Screenshot(ctx context.Context, workspace, action string
 	stamp, _ := out.State["timestamp"].(string)
 	return Screenshot{PNG: data, ActionID: action, FrameIndex: out.FrameIndex, StateVersion: uint64(version), Timestamp: stamp}, nil
 }
+
+func (c HTTPController) Windows(ctx context.Context, workspace string) ([]LiteAppWindow, error) {
+	var out struct {
+		Windows []LiteAppWindow `json:"windows"`
+	}
+	err := c.request(ctx, http.MethodGet, "/api/dev-mcp/liteapps/windows?workspace="+url.QueryEscape(workspace), nil, &out)
+	if err != nil {
+		return nil, err
+	}
+	if out.Windows == nil || len(out.Windows) > 64 {
+		return nil, errors.New("invalid LiteApp window list")
+	}
+	seen := map[string]bool{}
+	for _, w := range out.Windows {
+		if !validWindowID(w.WindowID) || (w.AppID != "" && !safeLiteAppID.MatchString(w.AppID)) || seen[w.WindowID] {
+			return nil, errors.New("invalid LiteApp window metadata")
+		}
+		seen[w.WindowID] = true
+	}
+	return out.Windows, nil
+}
+
+func (c HTTPController) WindowAction(ctx context.Context, workspace, windowID, action, appID string, standalone bool) (map[string]json.RawMessage, error) {
+	if !validWindowID(windowID) {
+		return nil, errors.New("invalid opaque LiteApp window ID")
+	}
+	allowed := map[string]bool{"state": true, "screenshot": true, "language_toggle": true, "back_to_library": true, "close": true, "window_state": true, "open_app": true}
+	if !allowed[action] || (action == "open_app" && !safeLiteAppID.MatchString(appID)) || (action != "open_app" && appID != "") {
+		return nil, errors.New("LiteApp window action is outside the fixed allowlist")
+	}
+	body := map[string]any{"windowId": windowID, "action": action}
+	if action == "open_app" {
+		body["appId"] = appID
+		body["standalone"] = standalone
+	}
+	out := map[string]json.RawMessage{}
+	err := c.request(ctx, http.MethodPost, "/api/dev-mcp/liteapps/window?workspace="+url.QueryEscape(workspace), body, &out)
+	if err != nil {
+		return nil, err
+	}
+	var got string
+	if json.Unmarshal(out["windowId"], &got) != nil || got != windowID {
+		return nil, errors.New("LiteApp window response did not match its handle")
+	}
+	return out, nil
+}
+
+func validWindowID(id string) bool {
+	if len(id) < 16 || len(id) > 128 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func (c HTTPController) OpenManager(ctx context.Context, workspace string) error {
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	if err := c.request(ctx, http.MethodPost, "/api/dev-mcp/liteapps/open-manager?workspace="+url.QueryEscape(workspace), map[string]any{}, &out); err != nil {
+		return err
+	}
+	if !out.OK {
+		return errors.New("LiteApp manager launch was not acknowledged")
+	}
+	return nil
+}

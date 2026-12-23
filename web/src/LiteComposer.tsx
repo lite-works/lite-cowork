@@ -14,8 +14,8 @@ type Plan = {tools:Tool[]; steps:Step[]; context:string; revision:string};
 type Result = {text:string; revision:string};
 type Message = {role:"user"|"assistant"|"tool"|"error"; text:string};
 
-export function LiteComposer({frame, launch, lang, openRequest}:{
-  openRequest:number; frame:React.RefObject<HTMLIFrameElement>; launch:Launch; lang:Lang
+export function LiteComposer({frame, launch, lang, openRequest, initialPrompt}:{
+  openRequest:number; initialPrompt?:string; frame:React.RefObject<HTMLIFrameElement>; launch:Launch; lang:Lang
 }) {
   const zh = lang === "zh";
   const t = (en:string, cn:string) => zh ? cn : en;
@@ -32,7 +32,7 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
   const {app} = launch;
   const name = app.name[lang] || app.name.en;
   useEffect(() => () => run.current?.abort(),[]);
-  useEffect(() => { if (openRequest) { setOpen(true); input.current?.focus(); } },[openRequest]);
+  useEffect(() => { if (openRequest) { if (initialPrompt?.trim()) setPrompt(current => current || initialPrompt.slice(0,4000)); setOpen(true); input.current?.focus(); } },[openRequest,initialPrompt]);
   useEffect(() => {
     if (open) {
       setUnread(false);
@@ -99,7 +99,6 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
     try {
       await api.session(launch.session,"check");
       const plan = await call<Plan>("plan",{command,lang:commandLang},signal);
-      if (!app.permissions?.includes("ai")) throw new Error(t("This app has no AI permission.","此应用未授权 AI。"));
       const allowed = await new Promise<boolean>(resolve => {
         signal.throwIfAborted();
         const stop = () => decide(false);
@@ -126,16 +125,6 @@ export function LiteComposer({frame, launch, lang, openRequest}:{
           throw new Error(t("Could not verify the filtered list.","无法确认筛选结果。"));
         const count = filtered.products.length;
         const answer = t(`Showing ${count} blocked products in the current list.`,`当前列表中有 ${count} 件暂时无法订货的商品。`);
-        report(answer);
-        conversation.current.push({user:command, assistant:answer});
-        return;
-      }
-      const draftLanguage = ["draft a chinese article from this source", "根据所选素材撰写中文报道"].includes(normalized)
-        ? "zh-CN" : ["draft an english article from this source", "根据所选素材撰写英文报道"].includes(normalized) ? "en" : undefined;
-      if (app.id === "news" && draftLanguage && plan.tools.some(tool => tool.name === "draft_story" && tool.writes)) {
-        const step = {name:"draft_story", args:{language:draftLanguage}};
-        const result = await call<Result>("execute", {step,revision:plan.revision,lang:commandLang}, signal);
-        const answer = t("Saved to My drafts","已保存至我的稿件") + " · " + result.text;
         report(answer);
         conversation.current.push({user:command, assistant:answer});
         return;

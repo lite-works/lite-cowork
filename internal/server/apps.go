@@ -103,6 +103,10 @@ func (a *App) openManager(target string) error {
 // opens the library, an application id opens that application and a package
 // path opens the review of that signed package.
 func managerTarget(appID, pkg string) (string, error) {
+	return managerTargetMode(appID, pkg, false)
+}
+
+func managerTargetMode(appID, pkg string, standalone bool) (string, error) {
 	if pkg != "" {
 		if !validPackagePath(pkg) {
 			return "", errors.New("invalid LiteApp package")
@@ -115,6 +119,9 @@ func managerTarget(appID, pkg string) (string, error) {
 		}
 		if appHash(appID) == "" {
 			return "", errors.New("reinstall this app from its signed package")
+		}
+		if standalone {
+			return "standalone:" + appID, nil
 		}
 		return appID, nil
 	}

@@ -328,19 +328,31 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("open the Lite App Manager on the Windows host only")
 		}
 		var launch struct {
-			AppID   string `json:"appId"`
-			Package string `json:"package"`
+			AppID      string `json:"appId"`
+			Package    string `json:"package"`
+			Standalone bool   `json:"standalone"`
 		}
 		if r.ContentLength != 0 {
 			if err := decode(&launch); err != nil {
 				return err
 			}
 		}
-		target, err := managerTarget(launch.AppID, launch.Package)
+		target, err := managerTargetMode(launch.AppID, launch.Package, launch.Standalone)
 		if err != nil {
 			return err
 		}
-		if err = a.openManager(target); err != nil {
+		if a.OpenManager == nil {
+			if launch.Standalone {
+				err = openApps("standalone:" + launch.AppID)
+			} else if launch.Package != "" {
+				err = openApps(target)
+			} else {
+				err = a.openInstalledApp(launch.AppID)
+			}
+		} else {
+			err = a.openManager(target)
+		}
+		if err != nil {
 			return err
 		}
 		ok()
