@@ -88,6 +88,10 @@ textarea,
 select {
   font: inherit;
 }
+:where(button, a, input, textarea, select):focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
+}
 button {
   color: inherit;
   cursor: pointer;
@@ -2413,7 +2417,7 @@ kbd {
 }
 @media (max-width: 540px) {
   .topbar {
-    height: 51px;
+    height: var(--layout-toolbar-height-compact);
   }
   .breadcrumbs {
     font-size: 10px;
@@ -3178,8 +3182,8 @@ kbd {
     flex-basis: min(288px, 88vw);
   }
   .topbar {
-    height: 58px;
-    padding: 0 16px;
+    height: var(--layout-toolbar-height-compact);
+    padding: 0 13px;
   }
   .home-view {
     padding: 28px 22px 48px;
@@ -3195,7 +3199,7 @@ kbd {
   }
   .artifact-drawer.expanded {
     left: 0;
-    top: 58px;
+    top: var(--layout-toolbar-height-compact);
   }
   .internal-panel {
     padding: 16px;

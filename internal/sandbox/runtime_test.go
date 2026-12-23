@@ -14,7 +14,15 @@ import (
 	"time"
 
 	"lile/internal/gateway"
+	runtimeassets "lile/runtime"
 )
+
+func TestClaudeRuntimeUsesTwentyTurnLimit(t *testing.T) {
+	relay := string(runtimeassets.Relay)
+	if !strings.Contains(relay, "'--max-turns','20'") || strings.Contains(relay, "'--max-turns','14'") {
+		t.Fatal("embedded Claude relay does not use the bounded 20-turn limit")
+	}
+}
 
 // This opt-in test exercises the prebuilt runtime image and its real relay
 // without starting either supported agent CLI or making model requests.

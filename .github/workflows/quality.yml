@@ -1,0 +1,24 @@
+name: Quality smoke
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - name: Quality gate regression tests
+        run: python -B -m unittest discover -s tests -p 'test_quality.py'
+      - name: Install web dependencies
+        run: npm ci
+        working-directory: web
+      - name: Build web assets
+        run: npm run build
+        working-directory: web
+      - name: Independent smoke suite
+        run: python -B tests/quality.py smoke --cases build/quality-ci/absent-cases.json --output build/quality-ci

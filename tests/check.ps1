@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 function Invoke-Native {
-    param([Parameter(Mandatory)][string]$Exe,[Parameter(ValueFromRemainingArguments)][string[]]$NativeArgumentList)
-    & $Exe @NativeArgumentList
+    param([Parameter(Mandatory)][string]$Exe,[Parameter(ValueFromRemainingArguments)][string[]]$NativeArgs)
+    & $Exe @NativeArgs
     $code = $LASTEXITCODE
     if ($code -ne 0) { throw "Native command '$Exe' failed with exit code $code." }
 }
