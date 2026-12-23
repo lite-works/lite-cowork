@@ -52,6 +52,9 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return response.json() as Promise<T>;
 }
 export const api = {
+  debugMcpState: (workspace: string, state: Record<string, unknown>) => request<{ok:boolean;stateVersion:number}>(`/api/dev-mcp/state?workspace=${encodeURIComponent(workspace)}`, {method:"POST",body:JSON.stringify(state)}),
+  debugMcpPending: (workspace: string) => request<{command?:{id:string;action:string;path?:string;args?:Record<string,string>}|null}>(`/api/dev-mcp/pending?workspace=${encodeURIComponent(workspace)}`),
+  debugMcpAck: (workspace: string, input: {id:string;state:Record<string,unknown>;png?:string;error?:string}) => request<{ok:boolean}>(`/api/dev-mcp/ack?workspace=${encodeURIComponent(workspace)}`, {method:"POST",body:JSON.stringify(input)}),
   planReportEdits: (prompt: string, context: string, signal: AbortSignal) =>
     request<{ edits: ReportEdit[] }>("/api/reports/edit", { method: "POST", body: JSON.stringify({ prompt, context }), signal }),
   askReport: (prompt: string, context: string, signal: AbortSignal) =>

@@ -22,6 +22,7 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
   const explain = kind === 'explain';
   const [uncertain, setUncertain] = useState<{ requestId: string; revision: string } | null>(null);
   const request = useRef<AbortController | null>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     setUncertain(null);
     setProposal(null);
@@ -42,6 +43,9 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
     setError('');
     setProposal(null);
     setOpen(false);
+    requestAnimationFrame(() => {
+      if (returnFocus.current?.isConnected) returnFocus.current.focus();
+    });
   }
 
   async function send() {
@@ -93,10 +97,14 @@ export function Suggest({ documentId, selection, kind, onAccept }: Selection) {
   }
 
   if (!selection.trim()) return null;
-  return <div className="selection-assist" onKeyDown={event => {
+  return <div className="selection-assist" data-suggest-open={open} data-suggest-pending={pending} onKeyDown={event => {
     if (open && event.key === 'Escape') { event.stopPropagation(); close(); }
   }}>
-    {!open ? <button data-testid="suggest-open" type="button" onClick={() => setOpen(true)}>
+    {!open ? <button data-testid="suggest-open" type="button" onClick={event => {
+      const paragraph = event.currentTarget.closest<HTMLElement>('.office-text-run')?.querySelector<HTMLElement>('textarea[data-testid="office-text-run"]');
+      returnFocus.current = paragraph || event.currentTarget;
+      setOpen(true);
+    }}>
       <Sparkles size={14}/>{explain ? t('Explain formula', '解释公式') : t('Suggest an edit', 'AI 修改建议')}
     </button> : <>
       <div className="selection-compare">

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"lile/internal/appmcp"
 	"lile/internal/pairing"
 	"lile/internal/provider"
 	"lile/internal/sandbox"
@@ -241,7 +242,7 @@ func doctorReport(dir string, port int) map[string]any {
 	}
 	return report
 }
-func openWindow(c client) error {
+func openWindow(c client, requireNative bool) error {
 	var bootstrap struct{ Token string }
 	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
 		return err
@@ -249,14 +250,38 @@ func openWindow(c client) error {
 	// The 0.2.0 offline shell intercepts root navigations, but excludes /api/.
 	// Enter through a local, uncached document even on the first upgraded launch.
 	target := c.url + "/api/desktop#local=" + bootstrap.Token
+	nativeExe := ""
 	if self, err := os.Executable(); err == nil {
-		exe := filepath.Join(filepath.Dir(self), "browser", "lile-browser.exe")
-		if _, err = os.Stat(exe); err == nil {
-			cmd := exec.Command(exe, "--app", target)
-			if cmd.Start() == nil {
+		nativeExe = filepath.Join(filepath.Dir(self), "browser", "lile-browser.exe")
+	}
+	return launchDesktopWindow(nativeExe, target, requireNative)
+}
+
+func launchDesktopWindow(nativeExe, target string, requireNative bool) error {
+	if nativeExe != "" {
+		if _, err := os.Stat(nativeExe); err == nil {
+			cmd := exec.Command(nativeExe, "--app", target)
+			if startErr := cmd.Start(); startErr == nil {
+				if requireNative {
+					finished := make(chan error, 1)
+					go func() { finished <- cmd.Wait() }()
+					select {
+					case err := <-finished:
+						return fmt.Errorf("native WebView2 host exited during startup: %w", err)
+					case <-time.After(500 * time.Millisecond):
+						return nil
+					}
+				}
 				return nil
+			} else if requireNative {
+				return fmt.Errorf("native WebView2 host could not start: %w", startErr)
 			}
+		} else if requireNative {
+			return fmt.Errorf("native WebView2 host is required for development MCP but is missing: %s", nativeExe)
 		}
+	}
+	if requireNative {
+		return errors.New("native WebView2 host is required for development MCP; browser fallback is disabled")
 	}
 	for _, dir := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("PROGRAMFILES"), os.Getenv("LOCALAPPDATA")} {
 		if dir == "" {
@@ -315,6 +340,8 @@ func command() (resultErr error) {
 	port := flags.Int("port", defaultPort, "local host port")
 	packageFile := flags.String("liteapp", "", "signed application package")
 	launch := flags.Bool("open", false, "open the desktop window")
+	devMCPWorkspace := flags.String("dev-mcp-workspace", "", "explicitly enable the development app MCP for one registered workspace")
+	workspaceID := flags.String("workspace-id", "", "registered workspace ID for app-mcp")
 	folder := flags.String("workspace", ".", "workspace folder")
 	engine := flags.String("engine", "claude", "claude or codex")
 	skill := flags.String("skill", "", "skill name")
@@ -325,6 +352,9 @@ func command() (resultErr error) {
 	flags.Bool("json", true, "structured output")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
+	}
+	if *devMCPWorkspace != "" && command != "serve" {
+		return errors.New("--dev-mcp-workspace is only valid with serve")
 	}
 	dir, err := dataDir()
 	if err != nil {
@@ -341,7 +371,7 @@ func command() (resultErr error) {
 	switch command {
 	case "doctor":
 		return printJSON(doctorReport(dir, *port))
-	case "serve", "run", "stop", "status", "apply", "cancel", "preview", "check", "list", "apps":
+	case "serve", "app-mcp", "run", "stop", "status", "apply", "cancel", "preview", "check", "list", "apps":
 	default:
 		return fmt.Errorf("Lite Cowork usage: %s serve --open | doctor | check | apps | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop", filepath.Base(os.Args[0]))
 	}
@@ -358,6 +388,9 @@ func command() (resultErr error) {
 		}
 		c.token = strings.TrimSpace(string(token))
 		if command == "serve" {
+			if *devMCPWorkspace != "" {
+				return errors.New("development MCP cannot be enabled on an already running host; start an isolated host")
+			}
 			if err := c.call("state", nil, nil); err != nil {
 				return err
 			}
@@ -365,12 +398,24 @@ func command() (resultErr error) {
 				return c.call("apps/package", map[string]string{"path": *packageFile}, nil)
 			}
 			if *launch {
-				return openWindow(c)
+				return openWindow(c, false)
 			}
 			return nil
 		}
+		if command == "app-mcp" {
+			if *workspaceID == "" {
+				return errors.New("app-mcp requires --workspace-id")
+			}
+			if err := c.call("state", nil, nil); err != nil {
+				return errors.New("app MCP host is unavailable")
+			}
+			return (appmcp.Server{Workspace: *workspaceID, Controller: appmcp.HTTPController{BaseURL: c.url, Token: c.token}, In: os.Stdin, Out: os.Stdout}).Run(context.Background())
+		}
 	} else {
 		defer listener.Close()
+		if command == "app-mcp" {
+			return errors.New("app MCP requires an already running development host")
+		}
 		if command == "stop" {
 			return nil
 		}
@@ -384,6 +429,11 @@ func command() (resultErr error) {
 		app, err := server.Open(dir, stop)
 		if err != nil {
 			return err
+		}
+		if *devMCPWorkspace != "" {
+			if err := app.EnableDebugMCP(*devMCPWorkspace); err != nil {
+				return err
+			}
 		}
 		defer func() { resultErr = errors.Join(resultErr, app.Close()) }()
 		static, err := fs.Sub(web.FS, "dist")
@@ -421,7 +471,7 @@ func command() (resultErr error) {
 					return err
 				}
 			} else if *launch {
-				if err := openWindow(c); err != nil {
+				if err := openWindow(c, *devMCPWorkspace != ""); err != nil {
 					return err
 				}
 			}

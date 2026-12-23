@@ -4,6 +4,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"lile/internal/provider"
@@ -23,6 +24,15 @@ func unusedPort(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return port
+}
+
+func TestDevelopmentMCPRefusesBrowserFallbackWithoutNativeHost(t *testing.T) {
+	for _, executable := range []string{"", t.TempDir() + `\missing-lile-browser.exe`} {
+		err := launchDesktopWindow(executable, "http://127.0.0.1:17841/api/desktop", true)
+		if err == nil || !strings.Contains(err.Error(), "native WebView2 host") || !strings.Contains(err.Error(), "fallback is disabled") && !strings.Contains(err.Error(), "is missing") {
+			t.Fatalf("missing native host must fail before any browser fallback, executable=%q error=%v", executable, err)
+		}
+	}
 }
 
 func TestPreferredEngineFollowsTheSavedDestination(t *testing.T) {

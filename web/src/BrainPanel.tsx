@@ -338,7 +338,7 @@ export function BrainPanel({ workspace, skills, onClose, backToSettings }: Brain
   return (
     <section className="brain-panel" aria-label={t("Second Brain", "第二大脑")}>
       <header className="brain-header">
-        <button className="brain-back" onClick={onClose}>
+        <button className="brain-back" data-testid="brain-back" onClick={onClose}>
           <ArrowLeft size={16} />
           <span>{backToSettings ? t("Back to settings", "返回设置") : t("Back to workspace", "返回工作区")}</span>
         </button>
