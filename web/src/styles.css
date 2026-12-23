@@ -24,9 +24,52 @@
   --soft: #8a929d;
   --accent: #0a84ff;
   --accent-soft: #edf6ff;
+  --danger: #a33b34;
+  --warning: #8a5a16;
   --hover: #eff3f7;
   --mono: "DM Mono", Consolas, monospace;
   --shadow: 0 16px 48px #17191c14;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --layout-content-width: 820px;
+  --layout-page-gutter: clamp(12px, 2.4vw, 24px);
+  --layout-toolbar-height: 64px;
+  --layout-toolbar-height-compact: 52px;
+  --panel-padding: var(--space-4);
+  --control-height-compact: 36px;
+  --control-height: 40px;
+  --control-height-touch: 44px;
+  --control-padding-block: 8px;
+  --control-padding-inline: 12px;
+  --radius-control: 10px;
+  --radius-panel: 14px;
+  --radius-pill: 999px;
+  --text-caption: 11px;
+  --text-small: 12px;
+  --text-body: 14px;
+  --text-title: 20px;
+  --line-height-ui: 1.25;
+  --line-height-body: 1.5;
+  --surface-page: var(--bg);
+  --surface-raised: var(--paper);
+  --surface-subtle: var(--side);
+  --surface-hover: var(--hover);
+  --border-subtle: var(--line);
+  --border-strong: var(--line-strong);
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-tertiary: var(--soft);
+  --state-danger: var(--danger);
+  --state-warning: var(--warning);
+  --focus-color: var(--accent);
+  --focus-outline: 2px solid var(--focus-color);
+  --focus-outline-offset: 2px;
+  --disabled-opacity: 0.48;
   color-scheme: light;
 }
 * {
@@ -49,9 +92,16 @@ button {
   color: inherit;
   cursor: pointer;
 }
-button:disabled {
-  opacity: 0.43;
+button:disabled,
+input:disabled,
+textarea:disabled,
+select:disabled {
+  opacity: var(--disabled-opacity);
   cursor: not-allowed;
+}
+:where(button, a, input, textarea, select):focus-visible {
+  outline: var(--focus-outline);
+  outline-offset: var(--focus-outline-offset);
 }
 ::selection {
   background: #dce5d4;
@@ -81,8 +131,23 @@ button:disabled {
   --soft: #808895;
   --accent: #4aa3ff;
   --accent-soft: #172b41;
+  --danger: #ff8c82;
+  --warning: #e4b35d;
   --hover: #232831;
   --shadow: 0 16px 48px #0005;
+  --surface-page: var(--bg);
+  --surface-raised: var(--paper);
+  --surface-subtle: var(--side);
+  --surface-hover: var(--hover);
+  --border-subtle: var(--line);
+  --border-strong: var(--line-strong);
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --text-tertiary: var(--soft);
+  --state-danger: var(--danger);
+  --state-warning: var(--warning);
+  --focus-color: var(--accent);
+  --focus-outline: 2px solid var(--focus-color);
   color-scheme: dark;
 }
 .app-shell {
@@ -404,12 +469,12 @@ kbd {
   position: relative;
 }
 .topbar {
-  height: 57px;
+  height: var(--layout-toolbar-height);
   flex: none;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
-  padding: 0 25px;
+  padding-inline: var(--layout-page-gutter);
   gap: 12px;
   background: color-mix(in srgb, var(--bg) 91%, transparent);
   z-index: 3;
@@ -1137,10 +1202,12 @@ kbd {
 .thread-composer {
   border-top: 1px solid var(--line);
   background: var(--bg);
-  padding: 12px 20px 7px;
+  padding: var(--space-3) 0 var(--space-1);
 }
 .thread-composer > .composer-card {
-  max-width: 760px;
+  width: min(var(--layout-content-width), calc(100% - var(--layout-page-gutter) - var(--layout-page-gutter)));
+  max-width: var(--layout-content-width);
+  margin-inline: auto;
 }
 .composer-card.compact .composer-input-wrap {
   padding: 11px 14px 2px;
@@ -1339,7 +1406,7 @@ kbd {
   min-height: 360px;
 }
 .file-viewer-header {
-  height: 35px;
+  height: var(--control-height);
   flex: none;
   display: flex;
   align-items: center;
@@ -2153,10 +2220,11 @@ kbd {
   }
 }
 @media (max-width: 850px) {
+  .app-shell { --layout-toolbar-height: var(--layout-toolbar-height-compact); }
   .artifact-drawer {
     position: absolute;
     right: 0;
-    top: 57px;
+    top: var(--layout-toolbar-height);
     bottom: 0;
     width: 100vw;
     min-width: 0;
@@ -2190,6 +2258,7 @@ kbd {
     display: flex;
   }
   .topbar {
+    height: var(--layout-toolbar-height-compact);
     padding: 0 13px;
   }
   .mobile-hide {
@@ -2202,7 +2271,7 @@ kbd {
     padding: 25px 20px;
   }
   .thread-composer {
-    padding: 10px 13px 6px;
+    padding: var(--space-2) 0 var(--space-1);
   }
 }
 @media (max-width: 540px) {

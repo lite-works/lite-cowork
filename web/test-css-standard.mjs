@@ -5,10 +5,11 @@ import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFile(resolve(repositoryRoot, path), 'utf8');
-const [styles, startStyles, reportStyles, appSource, documentation, checkScript] = await Promise.all([
+const [styles, startStyles, reportStyles, workspaceStyles, appSource, documentation, checkScript] = await Promise.all([
   read('web/src/styles.css'),
   read('web/src/start.css'),
   read('web/src/reports/reports.css'),
+  read('web/src/workspace.css'),
   read('web/src/App.tsx'),
   read('docs/css-standard.zh-CN.md'),
   read('tests/check.ps1'),
@@ -50,9 +51,10 @@ for (const token of ['surface-page', 'surface-raised', 'surface-subtle', 'border
 assert.match(cssBlock(styles, ':where(button, a, input, textarea, select):focus-visible'), /var\(--focus-outline\)/);
 assert.match(cssBlock(styles, 'button:disabled,'), /var\(--disabled-opacity\)/);
 assert.match(cssBlock(styles, '.thread-composer > .composer-card'), /var\(--layout-page-gutter\)/);
-assert.match(cssBlock(styles, '.settings-nav button'), /var\(--control-height-touch\)/);
+assert.match(cssBlock(workspaceStyles, '& nav button'), /var\(--control-height-touch\)/);
 assert.match(cssBlock(styles, '.file-viewer-header'), /var\(--control-height\)/);
-assert.match(startStyles, /\.workspace-content \.file-first-home\s*\{[^}]*var\(--layout-content-width\)[^}]*var\(--layout-page-gutter\)/s);
+assert.match(cssBlock(startStyles, '.workspace-content .home-content'), /var\(--layout-content-width\)/);
+assert.match(cssBlock(startStyles, '.workspace-content .home-content'), /var\(--layout-page-gutter\)/);
 assert.match(cssBlock(reportStyles, '.task-entry-input'), /var\(--control-height-touch\)/);
 assert.match(cssBlock(reportStyles, '.task-entry-input'), /var\(--line-height-body\)/);
 assert.match(cssBlock(reportStyles, '.task-chip'), /var\(--radius-pill\)/);
@@ -83,7 +85,10 @@ const appShell = cssBlock(styles, '.app-shell');
 assert.match(appShell, /height:\s*100vh/);
 assert.match(appShell, /height:\s*100dvh/);
 assert.doesNotMatch(appShell, /min-height:\s*[1-9]\d*px/, 'the native minimum must not force root scrolling');
-assert.match(styles, /\.workspace-explorer\s*\{[^}]*position:\s*absolute;[^}]*top:\s*var\(--layout-toolbar-height\)/);
+assert.match(appSource, /className=\{`artifact-drawer /, 'the file drawer component must be present in the rendered shell');
+const compactDrawer = cssBlock(cssBlock(styles, '@media (max-width: 850px)'), '.artifact-drawer');
+assert.match(compactDrawer, /position:\s*absolute/);
+assert.match(compactDrawer, /top:\s*var\(--layout-toolbar-height\)/);
 
 assert.match(documentation, /共享 UI CSS 标准/);
 assert.doesNotMatch(documentation, /\.thread-report-bar/, 'the standard must not document the removed report bar');
@@ -91,6 +96,6 @@ assert.match(documentation, /--layout-toolbar-height-compact/);
 assert.match(documentation, /100dvh/);
 assert.match(documentation, /open-report-thread/);
 assert.match(documentation, /`open-report`/);
-assert.match(checkScript, /node web\/test-css-standard\.mjs/);
+assert.ok(checkScript.includes("Invoke-Native 'node' 'web/test-css-standard.mjs'"));
 
 console.log('PASS: shared CSS tokens, themes, surfaces, states, composer sizing, report removal, toolbar and viewport, docs and check integration');

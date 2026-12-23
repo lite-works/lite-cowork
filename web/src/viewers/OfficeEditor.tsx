@@ -1,8 +1,9 @@
 import { ChevronDown, ChevronUp, Search } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useEditorText } from './language';
 import JSZip from 'jszip';
 import { Suggest } from './Suggest';
+import { DevMcpOperation, respondDevMcpOperation } from '../devMcp';
 import './office-editor.css';
 
 export type OfficeKind = 'docx' | 'pptx' | 'xlsx';
@@ -35,6 +36,8 @@ export function OfficeDocumentEditor({
   documentId,
   saving = false,
   readOnly = false,
+  debugMCP = false,
+  documentPath,
 }: {
   kind: OfficeKind;
   bytes: Uint8Array;
@@ -44,6 +47,8 @@ export function OfficeDocumentEditor({
   documentId?: string;
   saving?: boolean;
   readOnly?: boolean;
+  debugMCP?: boolean;
+  documentPath?: string;
 }) {
   const t = useEditorText();
   const [model, setModel] = useState<OfficeModel | null>(null);
@@ -106,9 +111,10 @@ export function OfficeDocumentEditor({
     pendingRef.current = false;
   }, []);
 
-  const commitXml = useCallback((path: string, mutate: (document: XMLDocument) => void) => {
+  const commitXml = useCallback((path: string, mutate: (document: XMLDocument) => void, signal?: AbortSignal) => {
     if (readOnly || !onChange) return Promise.resolve();
     const operation = queueRef.current.then(async () => {
+      if (signal?.aborted) throw new DOMException('debug MCP edit cancelled', 'AbortError');
       const zip = zipRef.current;
       const entry = zip?.file(path);
       if (!zip || !entry) throw new Error('找不到需要更新的 Office XML 内容');
@@ -119,19 +125,28 @@ export function OfficeDocumentEditor({
         ? { type: 'workbook', sheets: await loadWorkbook(zip, true) }
         : await loadOfficeModel(zip, kind);
       const updatedBytes = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', compressionOptions: { level: 3 } });
+      if (signal?.aborted) {
+        // No bytes have been emitted. Restore the in-memory ZIP so a timed-out
+        // debug operation cannot leak into a later edit or save.
+        zipRef.current = await JSZip.loadAsync(currentBytesRef.current.slice());
+        throw new DOMException('debug MCP edit cancelled', 'AbortError');
+      }
       if (zipRef.current !== zip) return; // The draft was closed or discarded.
       lastEmittedRef.current = updatedBytes;
       currentBytesRef.current = updatedBytes;
       setModel(updatedModel);
       onChange(updatedBytes);
     });
-    const settled = operation.catch((cause) => {
+    const tracked = operation.catch((cause) => {
       const failure = cause instanceof Error ? cause : new Error('保存编辑失败');
       failureRef.current = failure;
       setError(failure.message);
+      throw failure;
     });
-    queueRef.current = settled;
-    return settled.finally(() => setWorking(false));
+    // Keep the queue usable after one failed edit, while returning the failure
+    // to callers that need to acknowledge the actual result (including MCP).
+    queueRef.current = tracked.catch(() => undefined);
+    return tracked.finally(() => setWorking(false));
   }, [kind, onChange, readOnly]);
 
   const commitTextRun = useCallback((path: string, id: string, text: string) => {
@@ -148,9 +163,9 @@ export function OfficeDocumentEditor({
     });
   }, [commitXml]);
 
-  const commitCell = useCallback((sheetPath: string, address: string, text: string, formulaEntry = false) => {
+  const commitCell = useCallback((sheetPath: string, address: string, text: string, formulaEntry = false, signal?: AbortSignal) => {
     setWorking(true);
-    return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry));
+    return commitXml(sheetPath, (document) => updateCellXml(document, address, text, formulaEntry), signal);
   }, [commitXml]);
 
   const scheduleEdit = useCallback((key: string, edit: () => Promise<void>) => {
@@ -181,7 +196,7 @@ export function OfficeDocumentEditor({
     </div>
     {error && <div className="office-editor-error" role="alert">{officeError(error, t)}</div>}
       {kind === 'xlsx' && model.type === 'workbook'
-      ? <WorkbookEditor model={model} readOnly={readOnly || saving} commitCell={commitCell} scheduleEdit={scheduleEdit} documentId={documentId}/>
+      ? <WorkbookEditor model={model} readOnly={readOnly || saving} debugMCP={debugMCP} documentPath={documentPath} commitCell={commitCell} scheduleEdit={scheduleEdit} documentId={documentId}/>
       : model.type === 'texts' && kind !== 'xlsx'
         ? <TextDocumentEditor kind={kind} blocks={model.blocks} readOnly={readOnly || saving} commitTextRun={commitTextRun} scheduleEdit={scheduleEdit} documentId={documentId}/>
         : <div className="office-editor-empty">{t('No editable text found.', '没有找到可编辑的文本内容。')}</div>}
@@ -384,6 +399,43 @@ function parseAddress(address: string) {
   return { col, row: Number(match[2]) };
 }
 
+function isElementFullyVisible(element: HTMLElement | null | undefined) {
+  if (!element) return false;
+  const box = element.getBoundingClientRect();
+  let left = Math.max(0, box.left), top = Math.max(0, box.top);
+  let right = Math.min(window.innerWidth, box.right), bottom = Math.min(window.innerHeight, box.bottom);
+  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    const clipX = style.overflowX !== 'visible';
+    const clipY = style.overflowY !== 'visible';
+    if (!clipX && !clipY) continue;
+    const rect = parent.getBoundingClientRect();
+    if (clipX) { left = Math.max(left, rect.left); right = Math.min(right, rect.right); }
+    if (clipY) { top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom); }
+  }
+  return right - left >= box.width - 1 && bottom - top >= box.height - 1;
+}
+
+function revealElementFully(element: HTMLElement | null | undefined) {
+  if (!element) return;
+  const parent = element.closest<HTMLElement>('.office-sheet-grid-wrap');
+  if (!parent) return;
+  const inset = 24;
+  // Keep workbook tabs, formula controls and the surrounding preview in place;
+  // only the sheet grid itself should scroll to reveal a selected cell.
+  const rect = parent.getBoundingClientRect();
+  const innerLeft = rect.left + parent.clientLeft;
+  const innerTop = rect.top + parent.clientTop;
+  const innerRight = innerLeft + parent.clientWidth;
+  const innerBottom = innerTop + parent.clientHeight;
+  const target = element.getBoundingClientRect();
+  if (target.top < innerTop + inset) parent.scrollTop -= innerTop + inset - target.top;
+  else if (target.bottom > innerBottom - inset) parent.scrollTop += target.bottom - (innerBottom - inset);
+  const moved = element.getBoundingClientRect();
+  if (moved.left < innerLeft + inset) parent.scrollLeft -= innerLeft + inset - moved.left;
+  else if (moved.right > innerRight - inset) parent.scrollLeft += moved.right - (innerRight - inset);
+}
+
 function columnLabel(col: number) {
   let output = '';
   while (col > 0) {
@@ -541,6 +593,7 @@ function TextDocumentEditor({
               aria-label={`${block.title(t)} ${t('Text', '文字')} ${runIndex + 1}`}
               value={drafts[run.id] ?? run.value}
               onFocus={() => setActiveRun(run.id)}
+              onClick={() => setActiveRun(run.id)}
               readOnly={readOnly}
               rows={Math.min(4, Math.max(1, Math.ceil((run.value.length || 1) / 54)))}
               placeholder={t('Enter text', '空白文字片段')}
@@ -569,13 +622,17 @@ function TextDocumentEditor({
 function WorkbookEditor({
   model,
   readOnly,
+  debugMCP,
+  documentPath,
   commitCell,
   scheduleEdit,
   documentId,
 }: {
   model: WorkbookModel;
   readOnly: boolean;
-  commitCell: (path: string, address: string, text: string, formulaEntry?: boolean) => Promise<void>;
+  debugMCP: boolean;
+  documentPath?: string;
+  commitCell: (path: string, address: string, text: string, formulaEntry?: boolean, signal?: AbortSignal) => Promise<void>;
   scheduleEdit: (key: string, edit: () => Promise<void>) => void;
   documentId?: string;
 }) {
@@ -591,13 +648,82 @@ function WorkbookEditor({
   const [columnPage, setColumnPage] = useState(0);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCursor, setSearchCursor] = useState(-1);
+  const workbook = useRef<HTMLDivElement>(null);
   const sheet = model.sheets[Math.min(activeIndex, model.sheets.length - 1)];
   const selectedCell = sheet.cells.get(selected);
   const selectionKey = `${activeIndex}:${selected}`;
   useEffect(() => {
+    if (!debugMCP) return;
+    const receive = (event: Event) => {
+      const operation = (event as CustomEvent<DevMcpOperation>).detail;
+      if (!operation || operation.action !== 'edit_cell' || !operation.path || !operation.address || operation.value === undefined) return;
+      const respond = (result: {ok:boolean;error?:string}) => respondDevMcpOperation({id:operation.id,...result});
+      if (readOnly) return respond({ok:false,error:'the workbook is read-only'});
+      if (!documentPath || operation.path !== documentPath) return respond({ok:false,error:'file path does not match the open workbook'});
+      const coords = parseAddress(operation.address);
+      if (!coords) return respond({ok:false,error:'cell address is invalid'});
+      const address = operation.address;
+      const targetSheet = activeIndex;
+      setActiveIndex(targetSheet);
+      setSelected(operation.address);
+      setRowPage(Math.floor((coords.row - 1) / 30));
+      setColumnPage(Math.floor((coords.col - 1) / 16));
+      const selectionStarted = performance.now();
+      const waitForVisibleSelection = () => new Promise<HTMLInputElement>((resolve, reject) => {
+        const signal = operation.signal;
+        if (signal?.aborted) { reject(new DOMException('debug MCP edit cancelled', 'AbortError')); return; }
+        const check = () => {
+          if (signal?.aborted) { reject(new DOMException('debug MCP edit cancelled', 'AbortError')); return; }
+          const input = workbook.current?.querySelector<HTMLInputElement>(`[data-testid="office-cell-${address}"]`);
+          const cell = input?.closest('td');
+          if (cell) revealElementFully(cell);
+          if (input && cell?.classList.contains('selected') && isElementFullyVisible(cell)) {
+            input.focus({ preventScroll: true });
+            resolve(input);
+          } else if (performance.now() - selectionStarted > 10000) {
+            reject(new Error(`cell ${address} did not become selected and visible`));
+          } else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      });
+      void selectionStarted;
+      const target = model.sheets[targetSheet];
+      const existing = target.cells.get(address);
+      const formulaEntry = existing?.formula != null;
+      const value = operation.value;
+      void waitForVisibleSelection().then(() => {
+        setFormulaDraft(value);
+        setCellDrafts(drafts => ({...drafts,[`${targetSheet}:${address}`]:value}));
+        setRevision(current => current + 1);
+        return commitCell(target.path,address,value,formulaEntry,operation.signal);
+      }).then(() => respond({ok:true}),cause => respond({ok:false,error:cause instanceof Error ? cause.message : 'cell edit failed'}));
+    };
+    window.addEventListener('lile-dev-mcp-operation',receive);
+    const root = document.querySelector<HTMLElement>('[data-testid="office-document-editor"]');
+    root?.setAttribute('data-dev-mcp-ready', 'true');
+    return () => {
+      window.removeEventListener('lile-dev-mcp-operation',receive);
+      root?.removeAttribute('data-dev-mcp-ready');
+    };
+  }, [debugMCP,documentPath,readOnly,model,activeIndex,commitCell]);
+  useEffect(() => {
     setActiveIndex((index) => Math.min(index, model.sheets.length - 1));
     // Retain newer cell drafts across asynchronous serialization.
   }, [model]);
+  useLayoutEffect(() => {
+    const root = workbook.current;
+    const grid = root?.querySelector<HTMLElement>('.office-sheet-grid-wrap');
+    const cell = root?.querySelector<HTMLInputElement>(`[data-testid="office-cell-${selected}"]`);
+    if (!grid || !cell) return;
+    const cellRect = cell.getBoundingClientRect();
+    const gridRect = grid.getBoundingClientRect();
+    const inset = 24;
+    if (cellRect.top < gridRect.top + inset) grid.scrollTop -= gridRect.top + inset - cellRect.top;
+    else if (cellRect.bottom > gridRect.bottom - inset) grid.scrollTop += cellRect.bottom - (gridRect.bottom - inset);
+    if (cellRect.left < gridRect.left + inset) grid.scrollLeft -= gridRect.left + inset - cellRect.left;
+    else if (cellRect.right > gridRect.right - inset) grid.scrollLeft += cellRect.right - (gridRect.right - inset);
+    cell.focus({ preventScroll: true });
+  }, [activeIndex, selected, rowPage, columnPage, revision]);
   useEffect(() => {
     const cell = sheet.cells.get(selected);
     setFormulaDraft(cellDrafts[selectionKey] ?? (cell?.formula != null ? '=' + cell.formula : cell?.value || ''));
@@ -618,7 +744,6 @@ function WorkbookEditor({
     }));
     return results;
   }, [model, searchQuery, cellDrafts]);
-  const workbook = useRef<HTMLDivElement>(null);
   const revealCell = () => requestAnimationFrame(() => {
     const root = workbook.current;
     root?.querySelector('[role=tab][aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

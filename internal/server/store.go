@@ -73,6 +73,7 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
+	devMCP             *debugMCPControl
 	liteio             *liteio.Manager
 	nativeStatusMu     sync.Mutex
 	nativeStatus       liteio.NativeStatus

@@ -28,6 +28,8 @@ export type Task = {
 };
 export type AppState = {
   local: boolean;
+  debugMCP?: boolean;
+  debugMCPWorkspace?: string;
   appsAvailable?: boolean;
   ready: boolean;
   docker: boolean;

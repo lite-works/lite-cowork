@@ -40,6 +40,22 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def assert_cell_fully_inside_grid(page, cell, label: str) -> dict[str, float]:
+    cell_box = cell.bounding_box()
+    grid_box = page.locator(".office-sheet-grid-wrap").bounding_box()
+    assert cell_box is not None and grid_box is not None, f"{label}: selected cell or grid is not rendered"
+    viewport = page.evaluate("({width: window.innerWidth, height: window.innerHeight})")
+    tolerance = 0.5
+    assert cell_box["x"] >= grid_box["x"] - tolerance, f"{label}: selected cell is left of the visible grid"
+    assert cell_box["y"] >= grid_box["y"] - tolerance, f"{label}: selected cell is above the visible grid"
+    assert cell_box["x"] + cell_box["width"] <= grid_box["x"] + grid_box["width"] + tolerance, f"{label}: selected cell is right of the visible grid"
+    assert cell_box["y"] + cell_box["height"] <= grid_box["y"] + grid_box["height"] + tolerance, f"{label}: selected cell is below the visible grid"
+    assert cell_box["x"] >= -tolerance and cell_box["y"] >= -tolerance, f"{label}: selected cell is outside the app viewport"
+    assert cell_box["x"] + cell_box["width"] <= viewport["width"] + tolerance, f"{label}: selected cell is beyond the app viewport right edge"
+    assert cell_box["y"] + cell_box["height"] <= viewport["height"] + tolerance, f"{label}: selected cell is beyond the app viewport bottom edge"
+    return {"cell_x": cell_box["x"], "cell_y": cell_box["y"], "cell_width": cell_box["width"], "cell_height": cell_box["height"], "grid_x": grid_box["x"], "grid_y": grid_box["y"], "grid_width": grid_box["width"], "grid_height": grid_box["height"], "viewport_width": viewport["width"], "viewport_height": viewport["height"]}
+
+
 def archive_member_hashes(path: Path, prefix: str) -> dict[str, str]:
     with zipfile.ZipFile(path) as archive:
         return {name: sha256(archive.read(name)) for name in archive.namelist() if name.startswith(prefix)}
@@ -250,7 +266,16 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 page.on("pageerror", lambda err: errors.append(str(err))
                         if "sandboxed and lacks the 'allow-same-origin' flag" not in str(err) else None)
                 page.goto(f"{base}/#local={bootstrap['token']}", wait_until="networkidle", timeout=25_000)
-                page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
+                try:
+                    page.locator(".app-shell").wait_for(state="visible", timeout=10_000)
+                except Exception:
+                    page.screenshot(path=str(output / "startup-failure.png"))
+                    (output / "startup-failure.html").write_text(page.content(), encoding="utf-8")
+                    (output / "startup-failure.json").write_text(json.dumps({
+                        "url": page.url, "title": page.title(), "errors": errors,
+                        "body": page.locator("body").inner_text() if page.locator("body").count() else "",
+                    }, indent=2), encoding="utf-8")
+                    raise
 
                 open_cancel = True
                 page.get_by_test_id("open-native-file").first.click()
@@ -262,6 +287,13 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 page.get_by_test_id("open-native-file").first.click()
                 page.get_by_test_id("edit-document").click()
                 page.locator('[data-testid="office-document-editor"][data-office-kind="xlsx"]').wait_for(state="visible")
+                page.set_viewport_size({"width": 727, "height": 464})
+                page.locator(".office-name-box").fill("D6")
+                page.locator(".office-name-box").press("Enter")
+                d6_cell = page.get_by_test_id("office-cell-D6")
+                expect(d6_cell).to_be_focused()
+                report["xlsx_D6_visible_bounds"] = assert_cell_fully_inside_grid(page, d6_cell, "D6")
+                page.screenshot(path=str(output / "xlsx-D6-visible.png"))
                 if not baseline:
                     page.get_by_test_id("office-sheet-tab").nth(1).click()
                     name_box = page.locator(".office-name-box")
@@ -269,7 +301,8 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                     name_box.press("Enter")
                     distant_cell = page.get_by_test_id("office-cell-AA101")
                     expect(distant_cell).to_have_value("sentinel")
-                    report["xlsx_name_box"] = {"address": "Other!AA101", "value": distant_cell.input_value()}
+                    report["xlsx_name_box"] = {"address": "Other!AA101", "value": distant_cell.input_value(), "visible_bounds": assert_cell_fully_inside_grid(page, distant_cell, "Other!AA101")}
+                    page.screenshot(path=str(output / "xlsx-AA101-visible.png"))
                     page.get_by_test_id("office-sheet-tab").first.click()
                 cell = page.get_by_test_id("office-cell-B2")
                 cell.fill("25")
@@ -336,6 +369,75 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                                  for i in range(page.get_by_test_id("office-text-run").count())
                                  if page.get_by_test_id("office-text-run").nth(i).input_value() == DOCX_ORIGINAL_TEXT)
                 paragraph.click()
+                suggest_hit = page.evaluate("""() => {
+                  const button = document.querySelector('[data-testid="suggest-open"]');
+                  if (!button) return { error: 'suggest-open missing' };
+                  const box = button.getBoundingClientRect();
+                  const x = box.left + box.width / 2;
+                  const y = box.top + box.height / 2;
+                  const hit = document.elementFromPoint(x, y);
+                  const ancestors = [];
+                  for (let node = button; node instanceof HTMLElement; node = node.parentElement) {
+                    const style = getComputedStyle(node);
+                    if (node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth) {
+                      ancestors.push({ tag: node.tagName, className: String(node.className),
+                        scrollTop: node.scrollTop, scrollLeft: node.scrollLeft,
+                        clientWidth: node.clientWidth, clientHeight: node.clientHeight,
+                        scrollWidth: node.scrollWidth, scrollHeight: node.scrollHeight,
+                        overflowX: style.overflowX, overflowY: style.overflowY });
+                    }
+                  }
+                  const dock = document.querySelector('.composer-dock');
+                  const drawer = document.querySelector('.artifact-drawer');
+                  const shell = document.querySelector('.app-shell');
+                  const main = document.querySelector('.main-column');
+                  const workspace = document.querySelector('.workspace-content');
+                  const topbar = document.querySelector('.topbar');
+                  const describe = element => element ? { tag: element.tagName, id: element.id,
+                    className: String(element.className), testId: element.getAttribute('data-testid'),
+                    text: (element.innerText || '').slice(0, 100) } : null;
+                  const rect = element => {
+                    if (!element) return null;
+                    const r = element.getBoundingClientRect();
+                    return { x: r.x, y: r.y, width: r.width, height: r.height,
+                      top: r.top, right: r.right, bottom: r.bottom, left: r.left };
+                  };
+                  const layout = element => element ? { className: String(element.className), rect: rect(element),
+                    clientHeight: element.clientHeight, scrollHeight: element.scrollHeight,
+                    display: getComputedStyle(element).display, flex: getComputedStyle(element).flex,
+                    height: getComputedStyle(element).height, minHeight: getComputedStyle(element).minHeight,
+                    overflowY: getComputedStyle(element).overflowY } : null;
+                  return { viewport: { width: innerWidth, height: innerHeight },
+                    button: describe(button), buttonRect: rect(button), hit: describe(hit),
+                    hitIsButton: hit === button || button.contains(hit),
+                    dock: { className: dock?.className, rect: rect(dock), display: dock && getComputedStyle(dock).display },
+                    drawer: { className: drawer?.className, rect: rect(drawer) },
+                    layout: { shell: layout(shell), main: layout(main), topbar: layout(topbar), workspace: layout(workspace), dock: layout(dock) },
+                    ancestors };
+                }""")
+                (output / "docx-suggest-hit-test.json").write_text(json.dumps(suggest_hit, indent=2), encoding="utf-8")
+                page.screenshot(path=str(output / "docx-suggest-hit-test.png"))
+                assert suggest_hit.get("hitIsButton"), f"Suggest an edit button is covered at its center: {suggest_hit}"
+                page.get_by_test_id("suggest-open").click()
+                suggestion_input = page.get_by_test_id("suggest-instruction")
+                suggestion_send = page.get_by_test_id("suggest-send")
+                suggestion_cancel = page.get_by_test_id("suggest-cancel")
+                suggestion_input.fill("Keyboard focus check only; do not send this instruction.")
+                suggestion_input.press("Tab")
+                expect(suggestion_send).to_be_focused()
+                suggestion_send.press("Tab")
+                expect(suggestion_cancel).to_be_focused()
+                expect(suggestion_input).to_be_visible()
+                suggestion_cancel.press("Escape")
+                expect(suggestion_input).to_be_hidden()
+                expect(paragraph).to_be_focused()
+                report["docx_suggestion_keyboard"] = {
+                    "tab_order": ["instruction", "send", "cancel"],
+                    "tab_kept_panel_open": True,
+                    "escape_closed_panel": True,
+                    "focus_returned_to_paragraph": True,
+                    "request_sent_during_keyboard_check": False,
+                }
                 page.get_by_test_id("suggest-open").click()
                 page.get_by_test_id("suggest-instruction").fill("Keep the bilingual sentence, but add the required external QA marker.")
                 page.get_by_test_id("suggest-send").click()
@@ -410,6 +512,8 @@ def run(exe: Path, output: Path, baseline: bool = False) -> dict[str, object]:
                 search.press("Enter")
                 distant = page.get_by_test_id("office-cell-XFD1048576")
                 expect(distant).to_have_value("last record")
+                report["sparse_xlsx_visible_bounds"] = assert_cell_fully_inside_grid(page, distant, "XFD1048576")
+                page.screenshot(path=str(output / "xlsx-XFD1048576-visible.png"))
                 controls = page.locator(".office-sheet-grid input").count()
                 assert 0 < controls <= 480
                 distant.fill("00042")

@@ -114,26 +114,33 @@ def ensure_english_home(page: Page) -> None:
     label.wait_for(state="visible", timeout=10_000)
 
 
+def task_composer_input(page: Page):
+    """Select the task composer, excluding the independent voice-dictation draft."""
+    locator = page.locator(".task-home .composer-dock textarea[data-voice-draft][rows=\"2\"]")
+    count = locator.count()
+    assert count == 1, f"expected one task composer textarea, found {count}"
+    return locator
+
 def check_task_first_regressions(page: Page, output: Path) -> dict[str, object]:
     """Cover the task-first regressions: cold composer, search Escape, memory return."""
     results: dict[str, object] = {}
     io_calls: list[str] = []
-    page.on("request", lambda request: io_calls.append(request.url) if "/api/lite-io" in request.url else None)
+    page.on("request", lambda request: io_calls.append(request.url) if "/api/native-tools" in request.url else None)
 
     # Cold start: the composer is present and editable without any reveal step.
     page.reload(wait_until="networkidle", timeout=30_000)
     io_calls.clear()
     task_home = page.locator(".task-home")
     task_home.wait_for(state="visible", timeout=15_000)
-    composer_input = task_home.locator("textarea")
+    composer_input = task_composer_input(page)
     composer_input.wait_for(state="visible", timeout=15_000)
     # The lazy IO capability stays dormant until the composer is engaged.
-    assert not io_calls, f"the IO capability was requested before engagement: {io_calls}"
+    assert not io_calls, f"the native-tools capability was requested before engagement: {io_calls}"
     composer_input.click()
     deadline = time.monotonic() + 10
     while not io_calls and time.monotonic() < deadline:
         page.wait_for_timeout(200)
-    assert io_calls, "the IO capability was not requested after the composer was engaged"
+    assert io_calls, "the native-tools capability was not requested after the composer was engaged"
     composer_input.fill("cold start probe")
     assert composer_input.input_value() == "cold start probe", "the cold composer did not accept input"
     original_size = page.viewport_size
@@ -142,7 +149,7 @@ def check_task_first_regressions(page: Page, output: Path) -> dict[str, object]:
         page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))")
         assert composer_input.input_value() == "cold start probe"
         for selector in ("textarea", ".attach-button", ".voice-button", ".send-button"):
-            control = page.locator(".composer-dock").locator(selector)
+            control = task_composer_input(page) if selector == "textarea" else page.locator(".composer-dock").locator(selector)
             assert control.evaluate("""el => {
                 const r = el.getBoundingClientRect()
                 return r.width > 0 && r.height > 0 && r.left >= 0 && r.top >= 0 &&
@@ -155,7 +162,7 @@ def check_task_first_regressions(page: Page, output: Path) -> dict[str, object]:
     composer_input.fill("")
     page.screenshot(path=str(output / "task-home-cold-composer.png"), full_page=True)
     results["cold_composer"] = "the composer is visible and editable on a cold task-first home"
-    results["lazy_io"] = "the IO capability loads only after the composer is engaged"
+    results["lazy_native_tools"] = "the native-tools capability loads only after the composer is engaged"
 
     # Search opens with the shortcut and closes with Escape.
     page.locator(".task-home h1").click()
@@ -217,7 +224,7 @@ def run_ui(base_url: str, ephemeral_token: str, local_bearer: str, fixtures: Pat
         task_home = page.locator(".task-home")
         task_home.wait_for(state="visible", timeout=15_000)
         ensure_english_home(page)
-        task_home.locator("textarea").wait_for(state="visible", timeout=15_000)
+        task_composer_input(page).wait_for(state="visible", timeout=15_000)
         assert page.get_by_test_id("show-ai-task").count() == 0, "the composer must not sit behind a reveal button"
         assert page.locator(".ai-task-reveal").count() == 0, "the obsolete reveal container must be gone"
         assert page.get_by_test_id("open-native-file").count() == 1

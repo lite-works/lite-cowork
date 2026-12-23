@@ -194,6 +194,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		return a.nativeToolsHTTP(w, r)
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/dev-mcp/") {
+		if !local {
+			return errors.New("debug MCP is available on the local host only")
+		}
+		return a.debugMCPHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/checkpoints") {
 		if !local {
 			return errors.New("checkpoints are available on the local host only")
@@ -379,7 +385,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if strings.TrimSpace(cfg.Model) != "" {
 			model = cfg.Model
 		}
-		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
+		debugMCPWorkspace := ""
+		if a.devMCP != nil {
+			debugMCPWorkspace = a.devMCP.workspace
+		}
+		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects, "debugMCP": debugMCPWorkspace != "", "debugMCPWorkspace": debugMCPWorkspace}, nil)
 	case "POST /api/tasks":
 		t, attachments, err := taskRequest(w, r)
 		if err != nil {

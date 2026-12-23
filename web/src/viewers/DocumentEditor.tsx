@@ -3,6 +3,7 @@ import { AlertCircle, Check, FileText, LoaderCircle, Save, X } from 'lucide-reac
 import { api } from '../api';
 import { useEditorText } from './language';
 import { DiscardDialog } from './DiscardDialog';
+import { DevMcpOperation, respondDevMcpOperation } from '../devMcp';
 import './editor-toolbar.css';
 
 const OfficeDocumentEditor = lazy(() => import('./OfficeEditor').then(module => ({ default: module.OfficeDocumentEditor })));
@@ -98,6 +99,7 @@ export function DocumentEditor({
   onInPlaceSaved,
   onDirtyChange,
   documentId,
+  debugMCP = false,
 }: {
   onClose?: () => void;
   draft?: boolean;
@@ -113,6 +115,7 @@ export function DocumentEditor({
   onInPlaceSaved: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   documentId?: string;
+  debugMCP?: boolean;
 }) {
   const t = useEditorText();
   const [editing, setEditing] = useState(draft);
@@ -220,8 +223,8 @@ export function DocumentEditor({
     return () => window.removeEventListener('beforeunload', preventClose);
   }, [dirty, editing]);
 
-  const saveCopy = useCallback(async () => {
-    if (saving) return;
+  const saveCopy = useCallback(async (requestedName?: string): Promise<{ok:boolean;path?:string;error?:string}> => {
+    if (saving) return {ok:false,error:'save is already in progress'};
     setSaving(true);
     setError('');
     try {
@@ -230,10 +233,10 @@ export function DocumentEditor({
         : editing ? savedBytes(value, source) : source;
       if (saveAs) {
         await saveAs(editing && dirty ? finalValue : source);
-        return;
+        return {ok:true};
       }
       const { files } = await api.files(workspace);
-      const desired = copyFilename(copyName, kind);
+      const desired = copyFilename(requestedName ?? copyName, kind);
       const dot = desired.lastIndexOf('.');
       const fileStem = desired.slice(0, dot);
       const ext = desired.slice(dot);
@@ -242,12 +245,48 @@ export function DocumentEditor({
       for (let number = 2; occupied.has(unique.toLowerCase()); number++) unique = `${fileStem}-${number}${ext}`;
       const result = await api.upload(workspace, new File([fileData(finalValue, kind)], unique, { type: mimeFor(kind) }));
       onSaved(result.path, true);
+      return {ok:true,path:result.path};
     } catch (e) {
-      setError(e instanceof Error ? t('Could not save copy', '另存失败') + ' · ' + e.message : t('Could not save copy', '文件副本保存失败。'));
+      const message = e instanceof Error ? t('Could not save copy', '另存失败') + ' · ' + e.message : t('Could not save copy', '文件副本保存失败。');
+      setError(message);
+      return {ok:false,error:message};
     } finally {
       setSaving(false);
     }
   }, [saving, workspace, copyName, kind, value, baseValue, editing, onSaved, t, saveAs, source, dirty]);
+
+  useEffect(() => {
+    if (!debugMCP) return;
+    const receive = (event: Event) => {
+      const operation = (event as CustomEvent<DevMcpOperation>).detail;
+      if (!operation || operation.path !== path) return;
+      const respond = (result: {ok:boolean;error?:string;path?:string;dialog?:string|null}) =>
+        respondDevMcpOperation({id:operation.id,...result});
+      if (operation.action === 'start_edit') {
+        if (readOnly) return respond({ok:false,error:'this document is read-only'});
+        if (!editing) onEdit();
+        requestAnimationFrame(() => respond({ok:true}));
+      } else if (operation.action === 'save_copy') {
+        void saveCopy(operation.name).then(respond);
+      } else if (operation.action === 'discard') {
+        if (!editing) return respond({ok:false,error:'the document is not being edited'});
+        setDiscarding(true);
+        requestAnimationFrame(() => respond({ok:true,dialog:'discard'}));
+      } else if (operation.action === 'resolve_discard') {
+        if (!discarding || !operation.choice) return respond({ok:false,error:'no discard dialog is open'});
+        if (operation.choice === 'confirm') onDiscard();
+        else setDiscarding(false);
+        requestAnimationFrame(() => respond({ok:true,dialog:null}));
+      }
+    };
+    window.addEventListener('lile-dev-mcp-operation', receive);
+    const root = document.querySelector<HTMLElement>('[data-testid="document-editor"]');
+    root?.setAttribute('data-dev-mcp-ready', 'true');
+    return () => {
+      window.removeEventListener('lile-dev-mcp-operation', receive);
+      root?.removeAttribute('data-dev-mcp-ready');
+    };
+  }, [debugMCP,path,readOnly,editing,discarding,saveCopy,onEdit,onDiscard]);
 
   useEffect(() => {
     if (!editing || readOnly) return;
@@ -265,10 +304,10 @@ export function DocumentEditor({
     const update = (next: EditorValue) => setValue(next);
     if (textKind(kind)) return <WritingEditor documentId={documentId} value={typeof value === 'string' ? value : ''} path={path} onChange={text => update(text)}/>;
     if (kind === 'pdf') return <PdfEditor registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} bytes={value instanceof Uint8Array ? value : source} onChange={bytes => update(bytes)}/>;
-    return <OfficeDocumentEditor kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} saving={saving} onChange={bytes => update(bytes)} registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} documentId={documentId}/>;
+    return <OfficeDocumentEditor debugMCP={debugMCP} documentPath={path} kind={kind as 'docx' | 'pptx' | 'xlsx'} bytes={value instanceof Uint8Array ? value : source} readOnly={false} saving={saving} onChange={bytes => update(bytes)} registerFlush={registerOfficeFlush} onPendingChange={setOfficePending} documentId={documentId}/>;
   };
 
-  return <div className={`document-editor${saving ? ' is-saving' : ''}`}>
+  return <div data-testid="document-editor" className={`document-editor${saving ? ' is-saving' : ''}`}>
     {discarding && <DiscardDialog path={path} closing={false} cancel={() => setDiscarding(false)} discard={onDiscard}/>}
     <div className="document-editor-toolbar">
       <div className="document-editor-file">

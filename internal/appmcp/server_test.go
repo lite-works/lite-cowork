@@ -1,0 +1,253 @@
+package appmcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+type fakeController struct {
+	calls     []string
+	workspace string
+}
+
+func (f *fakeController) ScreenState(_ context.Context, workspace string) (map[string]any, error) {
+	f.workspace = workspace
+	f.calls = append(f.calls, "state")
+	return map[string]any{"page": "workspace", "workspace": workspace, "selected": "stock.csv", "stateVersion": 3}, nil
+}
+func (f *fakeController) Navigate(_ context.Context, workspace, path string, back bool) (map[string]any, error) {
+	f.workspace = workspace
+	if strings.Contains(path, "..") || strings.ContainsAny(path, "/\\:") {
+		return nil, errDenied{}
+	}
+	if back {
+		f.calls = append(f.calls, "back")
+	} else {
+		f.calls = append(f.calls, "navigate:"+path)
+	}
+	return map[string]any{"page": "file", "workspace": workspace, "selected": path, "stateVersion": 4}, nil
+}
+func (f *fakeController) Screenshot(_ context.Context, workspace, action string) (Screenshot, error) {
+	f.workspace = workspace
+	f.calls = append(f.calls, "screenshot:"+action)
+	return Screenshot{PNG: []byte("\x89PNG\r\n\x1a\nsynthetic"), ActionID: action, StateVersion: 4, Timestamp: "2026-12-23T00:00:00Z"}, nil
+}
+func (f *fakeController) Action(_ context.Context, workspace, action string, args map[string]any) (map[string]any, error) {
+	f.workspace = workspace
+	f.calls = append(f.calls, action)
+	return map[string]any{"page": action, "workspace": workspace, "args": args, "stateVersion": 5}, nil
+}
+
+type errDenied struct{}
+
+func (errDenied) Error() string { return "path is outside authorized workspace" }
+
+func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"screen_state","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"navigate","arguments":{"path":"stock.csv"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"back","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"screenshot","arguments":{"actionId":"frame-004"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"navigate","arguments":{"path":"..\\private.txt"}}}`,
+		`{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"run_shell","arguments":{"command":"whoami"}}}`,
+		`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"edit_cell","arguments":{"path":"stock.xlsx","address":"F3","value":"12"}}}`,
+		`{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"save_copy","arguments":{"name":"..\\escape.xlsx"}}}`,
+		`{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"save_copy","arguments":{"name":"stock-copy.xlsx"}}}`,
+		`{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"edit_cell","arguments":{"path":"stock.xlsx","address":"XFE1","value":"12"}}}`,
+		`{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"list_files","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"search","arguments":{"query":"sku"}}}`,
+		`{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"cancel","arguments":{"command":"delete"}}}`,
+		`{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"navigate","arguments":{"destination":"settings","section":"model"}}}`,
+		`{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"navigate","arguments":{"path":"stock.csv","destination":"files"}}}`,
+		`{"jsonrpc":"2.0","id":18,"method":"tools/call","params":{"name":"navigate","arguments":{"destination":"arbitrary"}}}`,
+		`{"jsonrpc":"2.0","id":19,"method":"tools/call","params":{"name":"set_zoom","arguments":{"percent":125}}}`,
+		`{"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"set_zoom","arguments":{"percent":201}}}`,
+		`{"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"set_window_state","arguments":{"state":"maximized"}}}`,
+		`{"jsonrpc":"2.0","id":22,"method":"tools/call","params":{"name":"open_suggestion","arguments":{"paragraph":2}}}`,
+		`{"jsonrpc":"2.0","id":23,"method":"tools/call","params":{"name":"cancel_suggestion","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":24,"method":"tools/call","params":{"name":"scroll_to","arguments":{"target":"document-bottom"}}}`,
+		`{"jsonrpc":"2.0","id":25,"method":"tools/call","params":{"name":"open_suggestion","arguments":{"paragraph":0}}}`,
+		`{"jsonrpc":"2.0","id":26,"method":"tools/call","params":{"name":"open_suggestion","arguments":{"paragraph":1.5}}}`,
+		`{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"scroll_to","arguments":{"target":"arbitrary"}}}`,
+		`{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"cancel_suggestion","arguments":{"path":"../outside"}}}`,
+		`{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"scroll_to","arguments":{"target":"file-list-bottom"}}}`,
+	}, "\n")
+	controller := &fakeController{}
+	var output bytes.Buffer
+	if err := (Server{Workspace: "synthetic-workspace", Controller: controller, In: strings.NewReader(input), Out: &output}).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+	if len(lines) != 29 {
+		t.Fatalf("responses=%d, want 29 (notifications have no response): %s", len(lines), output.String())
+	}
+	responses := map[int]map[string]any{}
+	for _, line := range lines {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(line), &v); err != nil {
+			t.Fatal(err)
+		}
+		id := int(v["id"].(float64))
+		responses[id] = v
+	}
+	init := responses[1]["result"].(map[string]any)
+	if init["protocolVersion"] != protocolVersion {
+		t.Fatalf("initialize result: %#v", init)
+	}
+	list := responses[2]["result"].(map[string]any)["tools"].([]any)
+	if len(list) != 17 {
+		t.Fatalf("tools/list returned %d tools", len(list))
+	}
+	for _, id := range []int{3, 4, 5} {
+		result := responses[id]["result"].(map[string]any)
+		if result["isError"] != false {
+			t.Fatalf("success call %d: %#v", id, result)
+		}
+	}
+	shot := responses[6]["result"].(map[string]any)["content"].([]any)
+	if len(shot) != 2 || shot[1].(map[string]any)["mimeType"] != "image/png" {
+		t.Fatalf("screenshot did not return MCP image content: %#v", shot)
+	}
+	var frame map[string]any
+	if err := json.Unmarshal([]byte(shot[0].(map[string]any)["text"].(string)), &frame); err != nil {
+		t.Fatal(err)
+	}
+	if frame["frameIndex"] != float64(1) || frame["actionId"] != "frame-004" || frame["stateVersion"] != float64(4) || frame["timestamp"] == "" {
+		t.Fatalf("screenshot chronology metadata is incomplete: %#v", frame)
+	}
+	if responses[7]["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("workspace escape was not denied: %#v", responses[7])
+	}
+	if responses[8]["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("unknown tool was not denied: %#v", responses[8])
+	}
+	if responses[9]["result"].(map[string]any)["isError"] != false {
+		t.Fatalf("typed XLSX edit was rejected: %#v", responses[9])
+	}
+	if responses[10]["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("copy path escape was not rejected: %#v", responses[10])
+	}
+	if responses[11]["result"].(map[string]any)["isError"] != false {
+		t.Fatalf("valid save-copy call was rejected: %#v", responses[11])
+	}
+	if responses[12]["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("out-of-range XLSX cell was not rejected: %#v", responses[12])
+	}
+	for _, id := range []int{13, 14} {
+		if responses[id]["result"].(map[string]any)["isError"] != false {
+			t.Fatalf("allowed action %d was rejected: %#v", id, responses[id])
+		}
+	}
+	if responses[15]["result"].(map[string]any)["isError"] != true {
+		t.Fatalf("unexpected action field was not rejected: %#v", responses[15])
+	}
+	if responses[16]["result"].(map[string]any)["isError"] != false || !strings.Contains(strings.Join(controller.calls, ","), "navigate_page") {
+		t.Fatalf("settings route was rejected or not sent through the typed app controller: %#v", responses[16])
+	}
+	for _, id := range []int{17, 18, 20} {
+		if responses[id]["result"].(map[string]any)["isError"] != true {
+			t.Fatalf("unsafe/invalid request %d was not rejected: %#v", id, responses[id])
+		}
+	}
+	for _, id := range []int{19, 21} {
+		if responses[id]["result"].(map[string]any)["isError"] != false {
+			t.Fatalf("allowlisted window action %d was rejected: %#v", id, responses[id])
+		}
+	}
+	for _, id := range []int{22, 23, 24, 29} {
+		if responses[id]["result"].(map[string]any)["isError"] != false {
+			t.Fatalf("allowlisted DOCX action %d was rejected: %#v", id, responses[id])
+		}
+	}
+	for _, id := range []int{25, 26, 27, 28} {
+		if responses[id]["result"].(map[string]any)["isError"] != true {
+			t.Fatalf("invalid DOCX action %d was accepted: %#v", id, responses[id])
+		}
+	}
+	state := responses[3]["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if strings.Contains(state, "synthetic-workspace") || strings.Contains(state, "stock.csv") {
+		t.Fatalf("private workspace or selection identity leaked in semantic state: %s", state)
+	}
+	if controller.workspace != "synthetic-workspace" {
+		t.Fatalf("workspace binding was not passed on every call: %q", controller.workspace)
+	}
+}
+
+func TestStdioMCPRefusesUnboundServer(t *testing.T) {
+	var output bytes.Buffer
+	err := (Server{Controller: &fakeController{}, In: strings.NewReader(""), Out: &output}).Run(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "one workspace") {
+		t.Fatalf("unbound server must fail closed, got %v", err)
+	}
+}
+
+func TestTypedActionArgsRejectUnsafeAndUnexpectedFields(t *testing.T) {
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{"edit_cell", map[string]any{"path": "../outside.xlsx", "address": "B2", "value": "9"}},
+		{"edit_cell", map[string]any{"path": "stock.xlsx", "address": "XFE1", "value": "9"}},
+		{"save_copy", map[string]any{"name": "CON.xlsx"}},
+		{"save_copy", map[string]any{"name": "restock-copy.xlsx", "path": "../outside.xlsx"}},
+		{"resolve_discard", map[string]any{"choice": "confirm", "force": true}},
+		{"open_suggestion", map[string]any{"paragraph": float64(0)}},
+		{"open_suggestion", map[string]any{"paragraph": float64(1.5)}},
+		{"open_suggestion", map[string]any{"paragraph": float64(2), "path": "../outside.docx"}},
+		{"scroll_to", map[string]any{"target": "arbitrary"}},
+	}
+	for _, test := range cases {
+		if err := validateActionArgs(test.name, test.args); err == nil {
+			t.Errorf("%s accepted unsafe arguments %#v", test.name, test.args)
+		}
+	}
+	for _, test := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"edit_cell", map[string]any{"path": "stock.xlsx", "address": "B2", "value": "9"}},
+		{"save_copy", map[string]any{"name": "restock-copy.xlsx"}},
+		{"reopen", map[string]any{"path": "stock.xlsx"}},
+		{"scroll_to", map[string]any{"target": "file-list-top"}},
+		{"scroll_to", map[string]any{"target": "file-list-middle"}},
+		{"scroll_to", map[string]any{"target": "file-list-bottom"}},
+	} {
+		if err := validateActionArgs(test.name, test.args); err != nil {
+			t.Errorf("valid %s rejected: %v", test.name, err)
+		}
+	}
+}
+
+func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
+	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "cellValue": "private content", "workspace": "private path"})
+	if state["activeCellAddress"] != "D6" || state["selectionInViewport"] != true {
+		t.Fatalf("spreadsheet selection was not reported accurately: %#v", state)
+	}
+	if state["refreshFailed"] != true {
+		t.Fatalf("workspace refresh failure was omitted from semantic state: %#v", state)
+	}
+	if state["fileListScrollTop"] != 432 {
+		t.Fatalf("file-list scroll position was omitted from semantic state: %#v", state)
+	}
+	if _, ok := state["cellValue"]; ok {
+		t.Fatalf("cell contents leaked through semantic state: %#v", state)
+	}
+	if _, ok := state["workspace"]; ok {
+		t.Fatalf("workspace leaked through semantic state: %#v", state)
+	}
+}
+
+func TestDeliveriesIsAnAllowlistedRealAppRoute(t *testing.T) {
+	if err := validateNavigateArgs("", "deliveries", "", map[string]any{"destination": "deliveries"}); err != nil {
+		t.Fatalf("Deliveries route was rejected: %v", err)
+	}
+	if err := validateNavigateArgs("", "deliveries-elsewhere", "", map[string]any{"destination": "deliveries-elsewhere"}); err == nil {
+		t.Fatal("unknown route was accepted")
+	}
+}

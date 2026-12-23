@@ -305,6 +305,33 @@ namespace LileBrowser
                         || !TryHttpUri(e.Source, out messageSource) || !SameOrigin(messageSource, appOrigin)) return;
                     string command;
                     try { command = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
+                    const string mcpCapturePrefix = "lc:mcp-capture:";
+                    if (command.StartsWith(mcpCapturePrefix, StringComparison.Ordinal))
+                    {
+                        string frameId = command.Substring(mcpCapturePrefix.Length);
+                        if (frameId.Length > 96 || frameId.Length == 0 || frameId.Any(ch => !(char.IsLetterOrDigit(ch) || ch == '-' || ch == '_'))) return;
+                        CaptureMcpFrame(tab, frameId);
+                        return;
+                    }
+                    const string mcpZoomPrefix = "lc:mcp-zoom:";
+                    if (command.StartsWith(mcpZoomPrefix, StringComparison.Ordinal))
+                    {
+                        int percent;
+                        if (int.TryParse(command.Substring(mcpZoomPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out percent)
+                            && percent >= 50 && percent <= 200)
+                        {
+                            tab.View.ZoomFactor = percent / 100.0;
+                            NotifyHost(tab, "lc:zoom:" + percent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        }
+                        return;
+                    }
+                    if (command == "lc:mcp-window:normal" || command == "lc:mcp-window:maximized")
+                    {
+                        FormWindowState requested = command == "lc:mcp-window:maximized" ? FormWindowState.Maximized : FormWindowState.Normal;
+                        if (WindowState != requested) WindowState = requested;
+                        PostCaptionState(tab);
+                        return;
+                    }
                     if (command == "lc:ready")
                     {
                         SetCaptionReady(true);
@@ -736,6 +763,26 @@ namespace LileBrowser
             if (!IsTrustedCaptionPage(tab, tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)) return;
             try { tab.View.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "lc:maximized" : "lc:normal"); }
             catch (InvalidOperationException) { }
+            try { tab.View.CoreWebView2.PostWebMessageAsString("lc:zoom:" + Math.Round(tab.View.ZoomFactor * 100.0).ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+            catch (InvalidOperationException) { }
+        }
+
+        private async void CaptureMcpFrame(BrowserTab tab, string frameId)
+        {
+            if (tab == null || tab.Kind != ViewKind.App || tab != CurrentView() || tab.View.CoreWebView2 == null) return;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream())
+                {
+                    await tab.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+                    string data = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+                    NotifyHost(tab, "lc:mcp-frame:" + frameId + ":" + data);
+                }
+            }
+            catch (Exception ex)
+            {
+                NotifyHost(tab, "lc:mcp-frame:" + frameId + ":error:" + ex.GetType().Name);
+            }
         }
 
         private void HandleCaptionMessage(BrowserTab tab, string command)

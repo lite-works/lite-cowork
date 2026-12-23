@@ -1,0 +1,179 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestDebugMCPIsExplicitlyEnabledAndWorkspaceBound(t *testing.T) {
+	a, _, h := testApp(t)
+	project, err := a.add(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(project.Path, "stock.csv")
+	if err = os.WriteFile(path, []byte("sku,qty\nA1,2\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodGet, "/api/dev-mcp/state?workspace="+url.QueryEscape(project.ID), nil); w.Code != http.StatusNotFound {
+		t.Fatalf("default-off endpoint status=%d body=%s", w.Code, w.Body)
+	}
+	if err = a.EnableDebugMCP(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(t, h, http.MethodGet, "/api/dev-mcp/state?workspace=other", nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("wrong workspace status=%d body=%s", w.Code, w.Body)
+	}
+	for _, path := range []string{`..\outside.txt`, `../outside.txt`, `%2e%2e/outside.txt`} {
+		w := request(t, h, http.MethodPost, "/api/dev-mcp/command?workspace="+url.QueryEscape(project.ID), map[string]string{"action": "navigate", "path": path})
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("path %q status=%d body=%s", path, w.Code, w.Body)
+		}
+	}
+
+	response := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		response <- request(t, h, http.MethodPost, "/api/dev-mcp/command?workspace="+url.QueryEscape(project.ID), map[string]string{"action": "screenshot"})
+	}()
+	var command map[string]any
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		w := request(t, h, http.MethodGet, "/api/dev-mcp/pending?workspace="+url.QueryEscape(project.ID), nil)
+		if w.Code == http.StatusOK {
+			_ = json.Unmarshal(w.Body.Bytes(), &command)
+		}
+		if command["command"] != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	item, ok := command["command"].(map[string]any)
+	if !ok {
+		t.Fatal("MCP command was not delivered to the app UI poll")
+	}
+	id, _ := item["id"].(string)
+	if id == "" || item["action"] != "screenshot" {
+		t.Fatalf("pending command=%#v", item)
+	}
+	png := []byte("\x89PNG\r\n\x1a\nsynthetic")
+	ack := map[string]any{"id": id, "state": map[string]any{"workspace": project.ID, "page": "file-preview", "stateVersion": 5, "timestamp": "2026-12-23T00:00:00Z"}, "png": base64.StdEncoding.EncodeToString(png)}
+	if w := request(t, h, http.MethodPost, "/api/dev-mcp/ack?workspace="+url.QueryEscape(project.ID), ack); w.Code != http.StatusOK {
+		t.Fatalf("ack status=%d body=%s", w.Code, w.Body)
+	}
+	select {
+	case w := <-response:
+		if w.Code != http.StatusOK {
+			t.Fatalf("command status=%d body=%s", w.Code, w.Body)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["png"] != base64.StdEncoding.EncodeToString(png) {
+			t.Fatalf("PNG response mismatch: %#v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("MCP command did not receive UI acknowledgement")
+	}
+}
+
+func TestDebugMCPRequestCancellationClearsPendingAndRejectsLateAck(t *testing.T) {
+	a, _, h := testApp(t)
+	project, err := a.add(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.EnableDebugMCP(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(h)
+	defer ts.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	body := []byte(`{"action":"navigate_page","destination":"deliveries"}`)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/dev-mcp/command?workspace="+url.QueryEscape(project.ID), bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = http.DefaultClient.Do(req)
+	}()
+
+	var item map[string]any
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		w := request(t, h, http.MethodGet, "/api/dev-mcp/pending?workspace="+url.QueryEscape(project.ID), nil)
+		if w.Code == http.StatusOK {
+			_ = json.Unmarshal(w.Body.Bytes(), &item)
+		}
+		if command, ok := item["command"].(map[string]any); ok && command["id"] != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	command, ok := item["command"].(map[string]any)
+	if !ok {
+		cancel()
+		t.Fatal("command was not queued before request cancellation")
+	}
+	id, _ := command["id"].(string)
+	cancel()
+	select {
+	case <-finished:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancelled command request did not finish")
+	}
+
+	for time.Now().Before(deadline.Add(2 * time.Second)) {
+		w := request(t, h, http.MethodGet, "/api/dev-mcp/pending?workspace="+url.QueryEscape(project.ID), nil)
+		var pending map[string]any
+		_ = json.Unmarshal(w.Body.Bytes(), &pending)
+		if pending["command"] == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	late := map[string]any{"id": id, "state": map[string]any{"workspace": project.ID, "page": "deliveries"}}
+	if w := request(t, h, http.MethodPost, "/api/dev-mcp/ack?workspace="+url.QueryEscape(project.ID), late); w.Code != http.StatusBadRequest {
+		t.Fatalf("late acknowledgement status=%d body=%s", w.Code, w.Body)
+	}
+}
+
+func TestDebugMCPRejectsMisplacedAndUnsafeActionFields(t *testing.T) {
+	a, _, h := testApp(t)
+	project, err := a.add(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.EnableDebugMCP(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	cases := []map[string]string{
+		{"action": "reopen", "path": "stock.xlsx", "query": "ignore safety"},
+		{"action": "save_copy", "name": "CON.xlsx"},
+		{"action": "edit_cell", "path": "../outside.xlsx", "address": "B2", "value": "9"},
+		{"action": "open_suggestion", "paragraph": "0"},
+		{"action": "open_suggestion", "paragraph": "1", "address": "B2"},
+		{"action": "scroll_to", "target": "arbitrary"},
+		{"action": "scroll_to", "target": "file-list-bottom", "query": "unexpected"},
+		{"action": "cancel_suggestion", "path": "stock.docx"},
+	}
+	for _, body := range cases {
+		w := request(t, h, http.MethodPost, "/api/dev-mcp/command?workspace="+url.QueryEscape(project.ID), body)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("unsafe command accepted: body=%#v status=%d response=%s", body, w.Code, w.Body)
+		}
+	}
+}

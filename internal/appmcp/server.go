@@ -1,0 +1,397 @@
+// Package appmcp implements the development-only MCP interface for the
+// Lite Cowork application itself. It intentionally exposes a fixed tool set.
+package appmcp
+
+import (
+	"bufio"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"lile/internal/workspace"
+)
+
+const protocolVersion = "2025-06-18"
+
+type Screenshot struct {
+	PNG          []byte
+	ActionID     string
+	FrameIndex   uint64
+	StateVersion uint64
+	Timestamp    string
+}
+
+// Controller is implemented by the local app bridge. Implementations must
+// enforce the bound workspace again for every call.
+type Controller interface {
+	ScreenState(context.Context, string) (map[string]any, error)
+	Navigate(context.Context, string, string, bool) (map[string]any, error)
+	Screenshot(context.Context, string, string) (Screenshot, error)
+}
+
+// ActionController handles the additional typed test actions through the
+// application UI. The MCP server does not accept scripts or arbitrary routes.
+type ActionController interface {
+	Action(context.Context, string, string, map[string]any) (map[string]any, error)
+}
+
+type Server struct {
+	Workspace  string
+	Controller Controller
+	In         io.Reader
+	Out        io.Writer
+	frameSeq   *atomic.Uint64
+}
+
+type request struct {
+	JSONRPC string                     `json:"jsonrpc"`
+	ID      json.RawMessage            `json:"id"`
+	Method  string                     `json:"method"`
+	Params  map[string]json.RawMessage `json:"params"`
+}
+
+func (s Server) Run(ctx context.Context) error {
+	if s.Workspace == "" || s.Controller == nil || s.In == nil || s.Out == nil {
+		return errors.New("app MCP requires one workspace, controller, and stdio")
+	}
+	if s.frameSeq == nil {
+		s.frameSeq = &atomic.Uint64{}
+	}
+	reader := bufio.NewReaderSize(s.In, 4<<20)
+	writer := bufio.NewWriter(s.Out)
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil && !(errors.Is(err, io.EOF) && len(line) > 0) {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		var req request
+		if json.Unmarshal(line, &req) != nil || req.JSONRPC != "2.0" {
+			if err := writeMessage(writer, map[string]any{"jsonrpc": "2.0", "id": nil, "error": map[string]any{"code": -32700, "message": "parse error"}}); err != nil {
+				return err
+			}
+			continue
+		}
+		if len(req.ID) == 0 {
+			continue
+		}
+		result, rpcErr := s.dispatch(ctx, req)
+		response := map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(req.ID)}
+		if rpcErr != nil {
+			response["error"] = map[string]any{"code": -32000, "message": rpcErr.Error()}
+		} else {
+			response["result"] = result
+		}
+		if err := writeMessage(writer, response); err != nil {
+			return err
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+	}
+}
+
+func (s Server) dispatch(ctx context.Context, req request) (any, error) {
+	switch req.Method {
+	case "initialize":
+		return map[string]any{"protocolVersion": protocolVersion, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "lite-cowork-app-debug", "version": "1"}}, nil
+	case "ping":
+		return map[string]any{}, nil
+	case "tools/list":
+		return map[string]any{"tools": []any{
+			map[string]any{"name": "screen_state", "description": "Read privacy-filtered semantic state of the authorized Lite Cowork app window.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "navigate", "description": "Use a fixed app route or a relative file path in the authorized workspace. Do not provide both.", "inputSchema": objectSchema(map[string]any{"path": map[string]any{"type": "string", "maxLength": 512}, "destination": map[string]any{"type": "string", "enum": []string{"home", "files", "search", "settings", "skills", "schedules", "brain", "deliveries"}}, "section": map[string]any{"type": "string", "enum": []string{"general", "model", "submit"}}})},
+			map[string]any{"name": "back", "description": "Return to the previous app view.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "screenshot", "description": "Capture the app's own WebView2 window as an ordered PNG frame.", "inputSchema": objectSchema(map[string]any{"actionId": map[string]any{"type": "string", "maxLength": 96}})},
+			map[string]any{"name": "list_files", "description": "Show the files in the authorized workspace using the app's file drawer.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "search", "description": "Filter the authorized workspace file drawer by a plain text query.", "inputSchema": objectSchema(map[string]any{"query": map[string]any{"type": "string", "maxLength": 256}})},
+			map[string]any{"name": "edit_cell", "description": "Edit one cell in the open or selected XLSX through the app's Office editor.", "inputSchema": objectSchema(map[string]any{"path": map[string]any{"type": "string", "maxLength": 512}, "address": map[string]any{"type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]{0,6}$"}, "value": map[string]any{"type": "string", "maxLength": 512}})},
+			map[string]any{"name": "cancel", "description": "Cancel the current file search and return the file drawer to its unfiltered state.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "discard", "description": "Open the app's normal discard confirmation for the active document edit.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "resolve_discard", "description": "Resolve the active discard dialog with an explicit confirm or cancel choice.", "inputSchema": objectSchema(map[string]any{"choice": map[string]any{"type": "string", "enum": []string{"confirm", "cancel"}}})},
+			map[string]any{"name": "save_copy", "description": "Save the current document edit as a new file through the app's save-copy flow.", "inputSchema": objectSchema(map[string]any{"name": map[string]any{"type": "string", "maxLength": 240}})},
+			map[string]any{"name": "reopen", "description": "Close and reopen a workspace file through the app's file preview.", "inputSchema": objectSchema(map[string]any{"path": map[string]any{"type": "string", "maxLength": 512}})},
+			map[string]any{"name": "set_zoom", "description": "Set the authorized app WebView zoom from 50% to 200% through its native host.", "inputSchema": objectSchema(map[string]any{"percent": map[string]any{"type": "integer", "minimum": 50, "maximum": 200}})},
+			map[string]any{"name": "set_window_state", "description": "Set the authorized app window to normal or maximized through its native host.", "inputSchema": objectSchema(map[string]any{"state": map[string]any{"type": "string", "enum": []string{"normal", "maximized"}}})},
+			map[string]any{"name": "open_suggestion", "description": "Open the existing suggestion panel for a 1-based semantic text run in the currently open editable DOCX. This does not send a request.", "inputSchema": objectSchema(map[string]any{"paragraph": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}})},
+			map[string]any{"name": "cancel_suggestion", "description": "Close the current DOCX suggestion panel through its Cancel control and return focus to its paragraph.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "scroll_to", "description": "Scroll the open file list or current DOCX editor to an allowlisted semantic target.", "inputSchema": objectSchema(map[string]any{"target": map[string]any{"type": "string", "enum": []string{"document-top", "document-bottom", "suggestion-panel", "file-list-top", "file-list-middle", "file-list-bottom"}}})},
+		}}, nil
+	case "tools/call":
+		var name string
+		var args map[string]any
+		if json.Unmarshal(req.Params["name"], &name) != nil || json.Unmarshal(req.Params["arguments"], &args) != nil {
+			return nil, errors.New("invalid tool call")
+		}
+		if args == nil {
+			args = map[string]any{}
+		}
+		switch name {
+		case "screen_state":
+			state, err := s.Controller.ScreenState(ctx, s.Workspace)
+			if err != nil {
+				return toolError(err), nil
+			}
+			return toolResult(privacyState(state), false), nil
+		case "navigate":
+			path, _ := args["path"].(string)
+			destination, _ := args["destination"].(string)
+			section, _ := args["section"].(string)
+			if err := validateNavigateArgs(path, destination, section, args); err != nil {
+				return toolError(err), nil
+			}
+			if destination != "" {
+				controller, ok := s.Controller.(ActionController)
+				if !ok {
+					return toolError(errors.New("typed UI navigation is unavailable on this controller")), nil
+				}
+				navArgs := map[string]any{"destination": destination}
+				if section != "" {
+					navArgs["section"] = section
+				}
+				state, err := controller.Action(ctx, s.Workspace, "navigate_page", navArgs)
+				if err != nil {
+					return toolError(err), nil
+				}
+				return toolResult(privacyState(state), false), nil
+			}
+			if path != "" && (len(path) > 512 || !workspace.Allowed(path)) {
+				return toolError(errors.New("invalid workspace path")), nil
+			}
+			state, err := s.Controller.Navigate(ctx, s.Workspace, path, false)
+			if err != nil {
+				return toolError(err), nil
+			}
+			return toolResult(privacyState(state), false), nil
+		case "back":
+			state, err := s.Controller.Navigate(ctx, s.Workspace, "", true)
+			if err != nil {
+				return toolError(err), nil
+			}
+			return toolResult(privacyState(state), false), nil
+		case "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to":
+			controller, ok := s.Controller.(ActionController)
+			if !ok {
+				return toolError(errors.New("typed UI actions are unavailable on this controller")), nil
+			}
+			if err := validateActionArgs(name, args); err != nil {
+				return toolError(err), nil
+			}
+			state, err := controller.Action(ctx, s.Workspace, name, args)
+			if err != nil {
+				return toolError(err), nil
+			}
+			return toolResult(privacyState(state), false), nil
+		case "screenshot":
+			action, _ := args["actionId"].(string)
+			if len(action) == 0 || len(action) > 96 || strings.ContainsAny(action, "\r\n") {
+				return toolError(errors.New("invalid actionId")), nil
+			}
+			frame, err := s.Controller.Screenshot(ctx, s.Workspace, action)
+			if err != nil {
+				return toolError(err), nil
+			}
+			if len(frame.PNG) < 8 || string(frame.PNG[:8]) != "\x89PNG\r\n\x1a\n" {
+				return toolError(errors.New("host returned invalid PNG frame")), nil
+			}
+			frameIndex := frame.FrameIndex
+			if frameIndex == 0 {
+				frameIndex = s.frameSeq.Add(1)
+			}
+			metadata, _ := json.Marshal(map[string]any{"actionId": frame.ActionID, "frameIndex": frameIndex, "stateVersion": frame.StateVersion, "timestamp": frame.Timestamp, "mimeType": "image/png"})
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": string(metadata)}, map[string]any{"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(frame.PNG)}}, "isError": false}, nil
+		default:
+			return toolError(errors.New("tool is outside the app MCP allowlist")), nil
+		}
+	default:
+		return nil, fmt.Errorf("unsupported method %q", req.Method)
+	}
+}
+
+func validateNavigateArgs(path, destination, section string, args map[string]any) error {
+	for key := range args {
+		if key != "path" && key != "destination" && key != "section" {
+			return errors.New("unexpected field in navigation")
+		}
+	}
+	if path != "" && destination != "" {
+		return errors.New("path and destination cannot be combined")
+	}
+	if destination == "" && section != "" {
+		return errors.New("settings section requires the settings destination")
+	}
+	if path == "" && destination == "" && len(args) != 0 {
+		return errors.New("choose a fixed destination or workspace path")
+	}
+	switch destination {
+	case "", "home", "files", "search", "settings", "skills", "schedules", "brain", "deliveries":
+	default:
+		return errors.New("destination is outside the app navigation allowlist")
+	}
+	if section != "" && destination == "settings" && section != "general" && section != "model" && section != "submit" {
+		return errors.New("settings section is outside the allowlist")
+	}
+	if path != "" && (len(path) > 512 || !workspace.Allowed(path)) {
+		return errors.New("invalid workspace path")
+	}
+	return nil
+}
+
+// privacyState keeps only fixed semantic values. It intentionally drops file
+// names, workspace/task IDs, query text, input values and arbitrary errors.
+func privacyState(input map[string]any) map[string]any {
+	allowed := []string{"page", "activePanel", "section", "dialog", "dialogOpen", "busy", "dirty", "selectionPresent", "selectionKind", "selectionInViewport", "activeCellAddress", "documentOpen", "documentKind", "drawerOpen", "fileListCount", "fileListScrollTop", "searchActive", "searchResultCount", "availableActions", "focus", "refreshFailed", "zoomPercent", "windowState", "viewportWidth", "viewportHeight", "activeDocumentParagraph", "suggestionOpen", "suggestionPending", "suggestionRequestAvailable", "scrollRegion", "scrollAtTop", "scrollAtBottom", "stateVersion", "timestamp"}
+	out := make(map[string]any, len(allowed))
+	for _, key := range allowed {
+		if value, ok := input[key]; ok {
+			out[key] = value
+		}
+	}
+	if input["error"] != nil && input["error"] != "" {
+		out["error"] = "operation failed"
+	} else {
+		out["error"] = ""
+	}
+	return out
+}
+
+func validateActionArgs(name string, args map[string]any) error {
+	allowed := map[string][]string{
+		"list_files": {}, "cancel": {}, "discard": {},
+		"search": {"query"}, "edit_cell": {"path", "address", "value"},
+		"resolve_discard": {"choice"}, "save_copy": {"name"}, "reopen": {"path"},
+		"navigate_page": {"destination", "section"}, "set_zoom": {"percent"}, "set_window_state": {"state"},
+		"open_suggestion": {"paragraph"}, "cancel_suggestion": {}, "scroll_to": {"target"},
+	}
+	keys, ok := allowed[name]
+	if !ok {
+		return errors.New("typed action is not allowlisted")
+	}
+	for key := range args {
+		found := false
+		for _, candidate := range keys {
+			if key == candidate {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("unexpected field in typed UI action")
+		}
+	}
+	for _, key := range keys {
+		value, exists := args[key]
+		if name == "open_suggestion" && key == "paragraph" {
+			if !exists {
+				return errors.New("paragraph is required")
+			}
+			n, ok := value.(float64)
+			if !ok || n < 1 || n > 10000 || n != float64(int(n)) {
+				return errors.New("paragraph must be an integer from 1 to 10000")
+			}
+			continue
+		}
+		if name == "set_zoom" && key == "percent" {
+			if !exists {
+				return errors.New("percent is required")
+			}
+			n, ok := value.(float64)
+			if !ok || n < 50 || n > 200 || n != float64(int(n)) {
+				return errors.New("zoom percent must be an integer from 50 to 200")
+			}
+			continue
+		}
+		if name == "navigate_page" && key == "section" && !exists {
+			continue
+		}
+		if !exists {
+			return fmt.Errorf("%s is required", key)
+		}
+		text, ok := value.(string)
+		if !ok || strings.ContainsRune(text, 0) {
+			return fmt.Errorf("%s must be a string", key)
+		}
+	}
+	if name == "navigate_page" {
+		d := args["destination"].(string)
+		s, _ := args["section"].(string)
+		if err := validateNavigateArgs("", d, s, args); err != nil {
+			return err
+		}
+	}
+	if name == "set_window_state" && args["state"] != "normal" && args["state"] != "maximized" {
+		return errors.New("window state is outside the allowlist")
+	}
+	if name == "scroll_to" && args["target"] != "document-top" && args["target"] != "document-bottom" && args["target"] != "suggestion-panel" && args["target"] != "file-list-top" && args["target"] != "file-list-middle" && args["target"] != "file-list-bottom" {
+		return errors.New("scroll target is outside the allowlist")
+	}
+	if name == "search" && len(args["query"].(string)) > 256 {
+		return errors.New("search query is too long")
+	}
+	if name == "edit_cell" {
+		if len(args["path"].(string)) > 512 || !workspace.Allowed(args["path"].(string)) || len(args["address"].(string)) > 8 || len(args["value"].(string)) > 512 || !validCellAddress(args["address"].(string)) {
+			return errors.New("cell edit arguments exceed the allowed size")
+		}
+	}
+	if name == "reopen" && (len(args["path"].(string)) > 512 || !workspace.Allowed(args["path"].(string))) {
+		return errors.New("invalid workspace path")
+	}
+	if name == "save_copy" && (len(args["name"].(string)) == 0 || len(args["name"].(string)) > 240 || strings.ContainsAny(args["name"].(string), `/\\:`) || !workspace.Allowed(args["name"].(string))) {
+		return errors.New("copy name must be a single filename")
+	}
+	if name == "resolve_discard" && args["choice"] != "confirm" && args["choice"] != "cancel" {
+		return errors.New("discard choice must be confirm or cancel")
+	}
+	return nil
+}
+
+var mcpCellPattern = regexp.MustCompile(`^([A-Za-z]{1,3})([1-9][0-9]{0,6})$`)
+
+func validCellAddress(address string) bool {
+	match := mcpCellPattern.FindStringSubmatch(address)
+	if match == nil {
+		return false
+	}
+	row, err := strconv.Atoi(match[2])
+	if err != nil || row > 1048576 {
+		return false
+	}
+	column := 0
+	for _, char := range strings.ToUpper(match[1]) {
+		column = column*26 + int(char-'A'+1)
+	}
+	return column <= 16384
+}
+
+func objectSchema(properties map[string]any) map[string]any {
+	return map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+}
+func toolError(err error) map[string]any {
+	return map[string]any{"content": []any{map[string]any{"type": "text", "text": err.Error()}}, "isError": true}
+}
+func toolResult(v any, isError bool) map[string]any {
+	data, _ := json.Marshal(v)
+	return map[string]any{"content": []any{map[string]any{"type": "text", "text": string(data)}}, "isError": isError}
+}
+func writeMessage(w *bufio.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err = w.Write(append(b, '\n')); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339Nano) }
