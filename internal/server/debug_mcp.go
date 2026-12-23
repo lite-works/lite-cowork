@@ -151,6 +151,8 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			Query       string  `json:"query"`
 			Address     string  `json:"address"`
 			Value       string  `json:"value"`
+			Text        *string `json:"text"`
+			Panel       string  `json:"panel"`
 			Choice      string  `json:"choice"`
 			Name        string  `json:"name"`
 			Percent     int     `json:"percent"`
@@ -164,7 +166,7 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("invalid debug MCP command")
 		}
 		switch body.Action {
-		case "navigate", "navigate_page", "back", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to":
+		case "navigate", "navigate_page", "back", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel":
 		default:
 			return errors.New("debug MCP action is not allowlisted")
 		}
@@ -187,6 +189,12 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil
 		case "cancel_suggestion":
 			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil || body.Target != nil
+		case "set_draft":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil || body.Target != nil
+		case "clear_draft":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.WindowState != "" || body.Paragraph != nil || body.Target != nil
+		case "set_panel":
+			extra = body.Path != "" || body.Destination != "" || body.Section != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != "" || body.Percent != 0 || body.Paragraph != nil || body.Target != nil
 		case "edit_cell":
 			extra = body.Query != "" || body.Choice != "" || body.Name != ""
 		case "search":
@@ -199,6 +207,16 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 			extra = body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != ""
 		default:
 			extra = body.Path != "" || body.Query != "" || body.Address != "" || body.Value != "" || body.Choice != "" || body.Name != ""
+		}
+		if body.Action == "set_draft" {
+			if body.Text == nil {
+				return errors.New("draft text is required")
+			}
+		} else if body.Text != nil {
+			extra = true
+		}
+		if body.Action != "set_panel" && body.Panel != "" {
+			extra = true
 		}
 		if body.Action != "open_suggestion" && body.Paragraph != nil {
 			extra = true
@@ -294,6 +312,22 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 				return errors.New("scroll target is outside the allowlist")
 			}
 			args["target"] = *body.Target
+		case "set_draft":
+			if len(*body.Text) > 20000 || strings.ContainsRune(*body.Text, 0) {
+				return errors.New("draft text exceeds the allowed size")
+			}
+			args["text"] = *body.Text
+		case "clear_draft":
+			// No additional arguments are accepted for this action.
+		case "set_panel":
+			if body.Panel != "model" && body.Panel != "tools" && body.Panel != "permissions" {
+				return errors.New("panel is outside the allowlist")
+			}
+			if body.WindowState != "open" && body.WindowState != "closed" {
+				return errors.New("panel state must be open or closed")
+			}
+			args["panel"] = body.Panel
+			args["state"] = body.WindowState
 		}
 		idBytes := make([]byte, 16)
 		if _, err := rand.Read(idBytes); err != nil {

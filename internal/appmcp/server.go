@@ -114,7 +114,7 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 			map[string]any{"name": "back", "description": "Return to the previous app view.", "inputSchema": objectSchema(map[string]any{})},
 			map[string]any{"name": "screenshot", "description": "Capture the app's own WebView2 window as an ordered PNG frame.", "inputSchema": objectSchema(map[string]any{"actionId": map[string]any{"type": "string", "maxLength": 96}})},
 			map[string]any{"name": "list_files", "description": "Show the files in the authorized workspace using the app's file drawer.", "inputSchema": objectSchema(map[string]any{})},
-			map[string]any{"name": "search", "description": "Filter the authorized workspace file drawer by a plain text query.", "inputSchema": objectSchema(map[string]any{"query": map[string]any{"type": "string", "maxLength": 256}})},
+			map[string]any{"name": "search", "description": "Search the current app search dialog, or filter the authorized workspace file drawer, using a plain text query.", "inputSchema": objectSchema(map[string]any{"query": map[string]any{"type": "string", "maxLength": 256}})},
 			map[string]any{"name": "edit_cell", "description": "Edit one cell in the open or selected XLSX through the app's Office editor.", "inputSchema": objectSchema(map[string]any{"path": map[string]any{"type": "string", "maxLength": 512}, "address": map[string]any{"type": "string", "pattern": "^[A-Za-z]{1,3}[1-9][0-9]{0,6}$"}, "value": map[string]any{"type": "string", "maxLength": 512}})},
 			map[string]any{"name": "cancel", "description": "Cancel the current file search and return the file drawer to its unfiltered state.", "inputSchema": objectSchema(map[string]any{})},
 			map[string]any{"name": "discard", "description": "Open the app's normal discard confirmation for the active document edit.", "inputSchema": objectSchema(map[string]any{})},
@@ -126,6 +126,9 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 			map[string]any{"name": "open_suggestion", "description": "Open the existing suggestion panel for a 1-based semantic text run in the currently open editable DOCX. This does not send a request.", "inputSchema": objectSchema(map[string]any{"paragraph": map[string]any{"type": "integer", "minimum": 1, "maximum": 10000}})},
 			map[string]any{"name": "cancel_suggestion", "description": "Close the current DOCX suggestion panel through its Cancel control and return focus to its paragraph.", "inputSchema": objectSchema(map[string]any{})},
 			map[string]any{"name": "scroll_to", "description": "Scroll the open file list or current DOCX editor to an allowlisted semantic target.", "inputSchema": objectSchema(map[string]any{"target": map[string]any{"type": "string", "enum": []string{"document-top", "document-bottom", "suggestion-panel", "file-list-top", "file-list-middle", "file-list-bottom"}}})},
+			map[string]any{"name": "set_draft", "description": "Set draft text in the real task composer without submitting it.", "inputSchema": objectSchema(map[string]any{"text": map[string]any{"type": "string", "maxLength": 20000}})},
+			map[string]any{"name": "clear_draft", "description": "Clear the current composer draft through the app state.", "inputSchema": objectSchema(map[string]any{})},
+			map[string]any{"name": "set_panel", "description": "Open or close an existing AI model, tools, or permissions panel through the normal app controls.", "inputSchema": objectSchema(map[string]any{"panel": map[string]any{"type": "string", "enum": []string{"model", "tools", "permissions"}}, "state": map[string]any{"type": "string", "enum": []string{"open", "closed"}}})},
 		}}, nil
 	case "tools/call":
 		var name string
@@ -179,7 +182,7 @@ func (s Server) dispatch(ctx context.Context, req request) (any, error) {
 				return toolError(err), nil
 			}
 			return toolResult(privacyState(state), false), nil
-		case "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to":
+		case "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel":
 			controller, ok := s.Controller.(ActionController)
 			if !ok {
 				return toolError(errors.New("typed UI actions are unavailable on this controller")), nil
@@ -250,12 +253,18 @@ func validateNavigateArgs(path, destination, section string, args map[string]any
 // privacyState keeps only fixed semantic values. It intentionally drops file
 // names, workspace/task IDs, query text, input values and arbitrary errors.
 func privacyState(input map[string]any) map[string]any {
-	allowed := []string{"page", "activePanel", "section", "dialog", "dialogOpen", "busy", "dirty", "selectionPresent", "selectionKind", "selectionInViewport", "activeCellAddress", "documentOpen", "documentKind", "drawerOpen", "fileListCount", "fileListScrollTop", "searchActive", "searchResultCount", "availableActions", "focus", "refreshFailed", "zoomPercent", "windowState", "viewportWidth", "viewportHeight", "activeDocumentParagraph", "suggestionOpen", "suggestionPending", "suggestionRequestAvailable", "scrollRegion", "scrollAtTop", "scrollAtBottom", "stateVersion", "timestamp"}
+	allowed := []string{"page", "activePanel", "section", "settingsArea", "settingsPanel", "settingsTarget", "dialog", "dialogOpen", "busy", "dirty", "selectionPresent", "selectionKind", "selectionInViewport", "activeCellAddress", "documentOpen", "documentKind", "drawerOpen", "fileListCount", "fileListScrollTop", "searchActive", "searchResultCount", "availableActions", "focus", "refreshFailed", "zoomPercent", "windowState", "viewportWidth", "viewportHeight", "activeDocumentParagraph", "suggestionOpen", "suggestionPending", "suggestionRequestAvailable", "scrollRegion", "scrollAtTop", "scrollAtBottom", "draftPresent", "draftLength", "savedDraftCount", "providerReady", "taskRunning", "taskStopping", "accessMode", "stateVersion", "timestamp"}
 	out := make(map[string]any, len(allowed))
 	for _, key := range allowed {
 		if value, ok := input[key]; ok {
 			out[key] = value
 		}
+	}
+	if mode, ok := out["accessMode"].(string); ok && mode != "ask" && mode != "auto" && mode != "full" {
+		out["accessMode"] = "unknown"
+	}
+	if target, ok := out["settingsTarget"].(string); ok && target != "tools" && target != "permissions" && target != "both" && target != "none" {
+		out["settingsTarget"] = "none"
 	}
 	if input["error"] != nil && input["error"] != "" {
 		out["error"] = "operation failed"
@@ -272,6 +281,7 @@ func validateActionArgs(name string, args map[string]any) error {
 		"resolve_discard": {"choice"}, "save_copy": {"name"}, "reopen": {"path"},
 		"navigate_page": {"destination", "section"}, "set_zoom": {"percent"}, "set_window_state": {"state"},
 		"open_suggestion": {"paragraph"}, "cancel_suggestion": {}, "scroll_to": {"target"},
+		"set_draft": {"text"}, "clear_draft": {}, "set_panel": {"panel", "state"},
 	}
 	keys, ok := allowed[name]
 	if !ok {
@@ -337,6 +347,19 @@ func validateActionArgs(name string, args map[string]any) error {
 	}
 	if name == "search" && len(args["query"].(string)) > 256 {
 		return errors.New("search query is too long")
+	}
+	if name == "set_draft" && len(args["text"].(string)) > 20000 {
+		return errors.New("draft text is too long")
+	}
+	if name == "set_panel" {
+		panel, _ := args["panel"].(string)
+		state, _ := args["state"].(string)
+		if panel != "model" && panel != "tools" && panel != "permissions" {
+			return errors.New("panel is outside the allowlist")
+		}
+		if state != "open" && state != "closed" {
+			return errors.New("panel state is outside the allowlist")
+		}
 	}
 	if name == "edit_cell" {
 		if len(args["path"].(string)) > 512 || !workspace.Allowed(args["path"].(string)) || len(args["address"].(string)) > 8 || len(args["value"].(string)) > 512 || !validCellAddress(args["address"].(string)) {

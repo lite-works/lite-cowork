@@ -1238,6 +1238,7 @@ function App() {
     page: document.querySelector('dialog.delivery-list[open]') ? "dialog:deliveries" : modal ? `dialog:${modal}` : nativeDocument ? "native-document" : file ? "file-preview" : activePanel,
     activePanel,
     section: modal === "settings" ? settingsEntry : "",
+    settingsArea: modal === "settings" ? document.querySelector<HTMLButtonElement>('.modal-card[role="dialog"][data-debug-dialog="settings"] .settings-layout nav button[aria-current="location"]')?.dataset.settingsArea || "" : "",
     selectionPresent: !!activeCellAddress || !!selected,
     selectionKind: activeCellAddress ? "spreadsheet-cell" : selected ? "task" : "none",
     selectionInViewport,
@@ -1252,17 +1253,49 @@ function App() {
     scrollAtTop: true,
     scrollAtBottom: true,
     refreshFailed: !!refreshFailure,
+    draftPresent: prompt.length > 0,
+    draftLength: prompt.length,
+    settingsPanel: modal === "settings" ? (() => {
+      if (settingsEntry === "model") return "model";
+      const dialog = document.querySelector<HTMLElement>('.modal-card[role="dialog"][data-debug-dialog="settings"]');
+      const pane = dialog?.querySelector<HTMLElement>(".settings-pane");
+      if (!pane) return "general";
+      const activeArea = dialog?.querySelector<HTMLElement>('.settings-layout nav button[aria-current="location"]')?.dataset.settingsArea || "general";
+      return activeArea;
+    })() : "",
+    settingsTarget: modal === "settings" ? (() => {
+      const dialog = document.querySelector<HTMLElement>('.modal-card[role="dialog"][data-debug-dialog="settings"]');
+      const pane = dialog?.querySelector<HTMLElement>(".settings-pane");
+      if (!pane) return "none";
+      const activeArea = dialog?.querySelector<HTMLElement>('.settings-layout nav button[aria-current="location"]')?.dataset.settingsArea;
+      if (activeArea !== "agent") return "none";
+      const bounds = pane.getBoundingClientRect();
+      const visible = (selector: string) => {
+        const item = pane.querySelector<HTMLElement>(selector);
+        if (!item) return Number.POSITIVE_INFINITY;
+        const rect = item.getBoundingClientRect();
+        return rect.bottom <= bounds.top || rect.top >= bounds.bottom ? Number.POSITIVE_INFINITY : 0;
+      };
+      const toolsVisible = Number.isFinite(visible(".settings-tools"));
+      const permissionsVisible = Number.isFinite(visible(".access-mode-group"));
+      return toolsVisible && permissionsVisible ? "both" : toolsVisible ? "tools" : permissionsVisible ? "permissions" : "none";
+    })() : "",
+    providerReady: Boolean(state?.settings?.ready ?? state?.ready),
+    taskRunning: Boolean(current && !isTerminal(current.status)),
+    taskStopping: Boolean(document.querySelector(".stop-button:disabled")),
+    accessMode: ["ask", "auto", "full"].includes(accessMode) ? accessMode : "unknown",
     drawerOpen: drawer,
     fileListCount: document.querySelectorAll(debugFileRowSelector).length,
     searchActive: !!fileQuery.trim(),
     searchResultCount: drawerFiles.length,
-    availableActions: ["navigate", "back", "screen_state", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to"],
-    dialog: debugMcpDialog || (document.querySelector('dialog.delivery-list[open]') ? "deliveries" : modal || null),
-    dialogOpen: !!debugMcpDialog || !!modal || !!document.querySelector('dialog.delivery-list[open]'),
+    availableActions: ["navigate", "back", "screen_state", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel"],
+    dialog: debugMcpDialog || (document.querySelector('dialog.delivery-list[open]') ? "deliveries" :
+      document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || modal || null),
+    dialogOpen: !!debugMcpDialog || !!document.querySelector('[role="dialog"]') || !!document.querySelector('dialog.delivery-list[open]'),
     dirty: previewDirty || nativeDirty,
     busy,
     error: error || authError || debugMcpError,
-    focus: {region: focusRegion, kind: focused?.tagName.toLowerCase() || "none", testId: ["open-documents","open-settings","nav-search","nav-brain","nav-skills","nav-schedules","new-task","workspace-file-row","office-text-run","suggest-open","suggest-instruction","suggest-cancel"].includes(focused?.dataset.testid || "") ? focused?.dataset.testid : ""},
+    focus: {region: focusRegion, kind: focused?.tagName.toLowerCase() || "none", testId: ["open-documents","open-settings","nav-search","nav-brain","nav-skills","nav-schedules","new-task","workspace-file-row","office-text-run","suggest-open","suggest-instruction","suggest-cancel","model-link","access-link","manage-skills"].includes(focused?.dataset.testid || "") ? focused?.dataset.testid : ""},
     zoomPercent: debugZoom,
     windowState: debugWindowState,
     viewportWidth: window.innerWidth,
@@ -1322,16 +1355,41 @@ function App() {
       const focusTestId = ["open-documents","open-settings","nav-search","nav-brain","nav-skills","nav-schedules","nav-deliveries","new-task","workspace-file-row","office-text-run","suggest-open","suggest-instruction","suggest-cancel"].includes(focused?.dataset.testid || "") ? focused?.dataset.testid : "";
       const fileListCount = document.querySelectorAll(debugFileRowSelector).length;
       const suggestion = docxEditor?.querySelector<HTMLElement>('.selection-assist[data-suggest-open="true"]');
+      // SettingsLayout owns its active tab state. Its scroll updates do not
+      // rerender App, so the render-time snapshot above can lag behind the
+      // actual settings pane. Read the visible section directly for each MCP
+      // state response and acknowledgement.
+      const settingsDialog = document.querySelector<HTMLElement>('.modal-card[role="dialog"][data-debug-dialog="settings"]');
+      const activeDebugDialog = document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || null;
+      const settingsPane = settingsDialog?.querySelector<HTMLElement>(".settings-pane");
+      const settingsBounds = settingsPane?.getBoundingClientRect();
+      const activeSectionButton = settingsDialog?.querySelector<HTMLButtonElement>('.settings-layout nav button[aria-current="location"]');
+      const visibleSettingsArea = activeSectionButton?.dataset.settingsArea || (settingsPane && settingsBounds
+        ? Array.from(settingsPane.querySelectorAll<HTMLElement>("[data-section]")).filter(section => section.getBoundingClientRect().top <= settingsBounds.top + 32).at(-1)?.dataset.section || "general"
+        : "");
+      const visibleSettingsTarget = (() => {
+        if (!settingsPane || !settingsBounds || visibleSettingsArea !== "agent") return "none";
+        const intersects = (selector: string) => {
+          const item = settingsPane.querySelector<HTMLElement>(selector);
+          if (!item) return false;
+          const rect = item.getBoundingClientRect();
+          return rect.bottom > settingsBounds.top && rect.top < settingsBounds.bottom;
+        };
+        const tools = intersects(".settings-tools");
+        const permissions = intersects(".access-mode-group");
+        return tools && permissions ? "both" : tools ? "tools" : permissions ? "permissions" : "none";
+      })();
       // Native <dialog> open/close changes can precede React's next render.
       // Re-read this state at acknowledgement time so a fast navigation/back
       // pair cannot return the previous render's dialog status.
-      const dialog = deliveriesOpen ? "deliveries" : state.dialog === "deliveries" ? null : state.dialog;
-      const page = deliveriesOpen ? "dialog:deliveries" : state.page === "dialog:deliveries" ? (state.activePanel || "workspace") : state.page;
+      const dialog = deliveriesOpen ? "deliveries" : activeDebugDialog;
+      const priorPage = typeof state.page === "string" ? state.page : "workspace";
+      const page = deliveriesOpen ? "dialog:deliveries" : activeDebugDialog ? `dialog:${activeDebugDialog}` : priorPage.startsWith("dialog:") ? (state.activePanel || "workspace") : priorPage;
       const scrollRegion = docxEditor ? "docx-editor" : fileList ? "file-list" : "none";
       const scrollTop = docxEditor ? docxEditor.scrollTop : fileList?.scrollTop || 0;
       const scrollHeight = docxEditor ? docxEditor.scrollHeight : fileList?.scrollHeight || 0;
       const clientHeight = docxEditor ? docxEditor.clientHeight : fileList?.clientHeight || 0;
-      return {...state, page, dialog, dialogOpen: deliveriesOpen || (state.dialogOpen && state.dialog !== "deliveries"), focus: {region:focusRegion,kind:focused?.tagName.toLowerCase()||"none",testId:focusTestId}, fileListCount, fileListScrollTop: fileList?.scrollTop || 0, activeCellAddress: address, selectionPresent: !!address || !!state.selectionPresent, selectionKind: address ? "spreadsheet-cell" : state.selectionKind, selectionInViewport: visible, activeDocumentParagraph: activeParagraph, suggestionOpen: !!suggestion, suggestionPending: suggestion?.dataset.suggestPending === "true", suggestionRequestAvailable: !!suggestion?.querySelector('[data-testid="suggest-send"]'), scrollRegion, scrollAtTop: scrollTop <= 1, scrollAtBottom: scrollTop >= Math.max(0, scrollHeight - clientHeight) - 1, workspace: controlWorkspace};
+      return {...state, page, dialog, dialogOpen: deliveriesOpen || !!activeDebugDialog, settingsArea: settingsDialog ? visibleSettingsArea : "", settingsPanel: settingsDialog ? (state.section === "model" ? "model" : state.section === "submit" ? "submit" : visibleSettingsArea || "general") : "", settingsTarget: settingsDialog ? visibleSettingsTarget : "", savedDraftCount: document.querySelectorAll('[data-testid="saved-project-draft"]').length, focus: {region:focusRegion,kind:focused?.tagName.toLowerCase()||"none",testId:focusTestId}, fileListCount, fileListScrollTop: fileList?.scrollTop || 0, activeCellAddress: address, selectionPresent: !!address || !!state.selectionPresent, selectionKind: address ? "spreadsheet-cell" : state.selectionKind, selectionInViewport: visible, activeDocumentParagraph: activeParagraph, suggestionOpen: !!suggestion, suggestionPending: suggestion?.dataset.suggestPending === "true", suggestionRequestAvailable: !!suggestion?.querySelector('[data-testid="suggest-send"]'), scrollRegion, scrollAtTop: scrollTop <= 1, scrollAtBottom: scrollTop >= Math.max(0, scrollHeight - clientHeight) - 1, workspace: controlWorkspace};
     };
     const syncState = async () => {
       try { await api.debugMcpState(controlWorkspace, statePayload()); } catch { /* Opt-in endpoint remains unavailable outside the enabled host. */ }
@@ -1357,6 +1415,16 @@ function App() {
       window.dispatchEvent(new CustomEvent<DevMcpOperation>("lile-dev-mcp-operation",{detail:{...operation,id,signal:controller.signal}}));
     });
     const settle = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const waitForDebugDialog = (name: string | null) => new Promise<void>((resolve, reject) => {
+      const started = performance.now();
+      const check = () => {
+        const active = document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || null;
+        if (active === name) resolve();
+        else if (performance.now() - started > 3000) reject(new Error(name ? `the ${name} dialog did not reach the requested state` : "the dialog did not close through its normal control"));
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    });
     const waitForMcpReady = (selector: string, label: string) => new Promise<void>((resolve,reject) => {
       const began = performance.now();
       const check = () => {
@@ -1376,15 +1444,25 @@ function App() {
           if (!("home files search settings skills schedules brain deliveries".split(" ").includes(destination))) throw new Error("destination is outside the app navigation allowlist");
           const section = command.args?.section || "general";
           if (command.args?.section && (destination !== "settings" || !["general","model","submit"].includes(section))) throw new Error("settings section is outside the allowlist");
-          if (modal && !(modal === "settings" && ["skills","brain"].includes(destination))) throw new Error("close the current dialog before navigating");
+          if (modal && !(modal === "settings" && ["skills","brain","settings"].includes(destination))) throw new Error("close the current dialog before navigating");
+          const preservesUnderlyingPage = new Set<DebugRoute>(["settings","skills","search","schedules","deliveries"]).has(destination);
           debugNavigationStack.current.push({activePanel,selected,drawer,file,workspaceFile,modal,settingsEntry});
-          if (file && destination !== "files" && previewDirty) { debugNavigationStack.current.pop(); throw new Error("unsaved workbook changes; use discard to review the confirmation before navigating"); }
-          if (file && destination !== "files" && !closeDrawer()) { debugNavigationStack.current.pop(); throw new Error("navigation was cancelled by the current unsaved changes dialog"); }
+          if (file && destination !== "files" && !preservesUnderlyingPage && previewDirty) { debugNavigationStack.current.pop(); throw new Error("unsaved workbook changes; use discard to review the confirmation before navigating"); }
+          if (file && destination !== "files" && !preservesUnderlyingPage && !closeDrawer()) { debugNavigationStack.current.pop(); throw new Error("navigation was cancelled by the current unsaved changes dialog"); }
           if (destination === "settings") {
-            returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-            await openSettings((command.args?.section || "general") as "general"|"model"|"submit");
+            if (modal === "settings") {
+              setSettingsEntry((command.args?.section || "general") as "general"|"model"|"submit");
+            } else {
+              returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              await openSettings((command.args?.section || "general") as "general"|"model"|"submit");
+            }
           } else if (modal === "settings" && destination === "skills") {
-            (document.querySelector<HTMLButtonElement>('[data-testid="manage-skills"]'))?.click();
+            const openSkills = document.querySelector<HTMLButtonElement>('[data-testid="manage-skills"]');
+            if (!openSkills || openSkills.disabled) throw new Error("the normal Manage skills control is unavailable");
+            openSkills.scrollIntoView({block:"nearest"});
+            await settle();
+            openSkills.click();
+            await waitForDebugDialog("skills");
           } else if (modal === "settings" && destination === "brain") {
             (document.querySelector<HTMLButtonElement>('[data-testid="manage-memory"]'))?.click();
           } else {
@@ -1527,23 +1605,36 @@ function App() {
           } else throw new Error("scroll target is outside the allowlist");
           await settle();
         } else if (command.action === "list_files" || command.action === "search") {
-          const listed = await api.files(controlWorkspace);
-          const filter = command.action === "search" ? String(command.args?.query || "").trim().toLowerCase() : "";
-          const expectedRows = listed.files.filter(path => path.toLowerCase().includes(filter)).length +
-            (current?.changes || []).filter(change => change.path.toLowerCase().includes(filter)).length;
-          setFiles(listed.files);
-          setActivePanel("workspace"); setSelected(null); setDrawer(true); setDrawerExpanded(false);
-          setFileQuery(command.action === "search" ? command.args?.query || "" : "");
-          await settle();
-          await new Promise<void>((resolve,reject) => {
-            const started = performance.now();
-            const check = () => {
-              if (document.querySelectorAll(debugFileRowSelector).length === expectedRows) resolve();
-              else if (performance.now() - started > 3000) reject(new Error("workspace file list did not reach the requested result count"));
-              else requestAnimationFrame(check);
-            };
-            requestAnimationFrame(check);
-          });
+          const query = command.action === "search" ? String(command.args?.query || "") : "";
+          if (command.action === "search" && modal === "search") {
+            const searchInput = document.querySelector<HTMLInputElement>('[role="dialog"][data-debug-dialog="search"] input[role="combobox"]');
+            if (!searchInput) throw new Error("the current app search input is unavailable");
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;
+            if (!setter) throw new Error("the app search input is unavailable");
+            setter.call(searchInput,query);
+            searchInput.dispatchEvent(new Event("input",{bubbles:true}));
+            await settle();
+            if (!query || (!document.querySelector('[role="dialog"][data-debug-dialog="search"] [role="option"]') &&
+              !document.querySelector('[role="dialog"][data-debug-dialog="search"] [role="status"]'))) throw new Error("the app search results did not reach a stable result state");
+          } else {
+            const listed = await api.files(controlWorkspace);
+            const filter = query.trim().toLowerCase();
+            const expectedRows = listed.files.filter(path => path.toLowerCase().includes(filter)).length +
+              (current?.changes || []).filter(change => change.path.toLowerCase().includes(filter)).length;
+            setFiles(listed.files);
+            setActivePanel("workspace"); setSelected(null); setDrawer(true); setDrawerExpanded(false);
+            setFileQuery(query);
+            await settle();
+            await new Promise<void>((resolve,reject) => {
+              const started = performance.now();
+              const check = () => {
+                if (document.querySelectorAll(debugFileRowSelector).length === expectedRows) resolve();
+                else if (performance.now() - started > 3000) reject(new Error("workspace file list did not reach the requested result count"));
+                else requestAnimationFrame(check);
+              };
+              requestAnimationFrame(check);
+            });
+          }
         } else if (command.action === "cancel") {
           if (debugMcpDialog === "discard") {
             const response = await runEditorOperation({action:"resolve_discard",path:file,choice:"cancel"});
@@ -1559,7 +1650,11 @@ function App() {
               : document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"], [role="dialog"] button[aria-label="关闭"]');
             if (!closeButton) throw new Error("the current dialog has no allowlisted close control");
             closeButton.click();
-            if (previous?.modal === "settings" && modal === "skills") await openSettings(previous.settingsEntry);
+            if (previous?.modal === "settings" && modal === "skills") {
+              await waitForDebugDialog("settings");
+            } else {
+              await waitForDebugDialog(null);
+            }
           } else {
             setFileQuery(""); setSidebarOpen(false);
           }
@@ -1577,6 +1672,18 @@ function App() {
         } else if (command.action === "back") {
           if (document.querySelector('dialog.delivery-list[open]')) {
             await closeDeliveriesDialog();
+          } else if (modal) {
+            const closeButton = modal === "search"
+              ? document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close search"], [role="dialog"] button[aria-label="关闭搜索"]')
+              : document.querySelector<HTMLButtonElement>('[role="dialog"] .modal-head button[aria-label="Close"], [role="dialog"] .modal-head button[aria-label="关闭"]');
+            if (!closeButton) throw new Error("the current dialog has no normal close control");
+            const previous = debugNavigationStack.current.pop();
+            closeButton.click();
+            if (previous?.modal === "settings" && modal === "skills") {
+              await waitForDebugDialog("settings");
+            } else {
+              await waitForDebugDialog(null);
+            }
           } else if (file && previewDirty) {
             throw new Error("unsaved workbook changes; use discard to review the confirmation before going back");
           } else if (file) {
@@ -1660,6 +1767,84 @@ function App() {
             requestAnimationFrame(check);
           });
           await settle();
+        } else if (command.action === "set_draft" || command.action === "clear_draft") {
+          if (modal || busy) throw new Error("close the current dialog and wait for the task to finish before changing the draft");
+          const textarea = input.current;
+          if (!textarea || !textarea.isConnected || textarea.readOnly) throw new Error("the task composer is unavailable");
+          const next = command.action === "clear_draft" ? "" : (command.args?.text ?? "");
+          if (next.length > 20000) throw new Error("draft text exceeds the allowed size");
+          textarea.focus({preventScroll:true});
+          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")?.set;
+          if (!setter) throw new Error("the task composer input is unavailable");
+          setter.call(textarea,next);
+          textarea.dispatchEvent(new Event("input",{bubbles:true}));
+          await settle();
+          if (textarea.value !== next) throw new Error("the task composer did not retain the requested draft");
+        } else if (command.action === "set_panel") {
+          const panel = command.args?.panel;
+          const requested = command.args?.state;
+          if (!["model","tools","permissions"].includes(panel || "") || !["open","closed"].includes(requested || "")) throw new Error("panel or requested state is outside the allowlist");
+          if (requested === "closed") {
+            if (modal === "settings") {
+              const close = document.querySelector<HTMLButtonElement>('.modal-card[role="dialog"] .modal-head button[aria-label="Close"], .modal-card[role="dialog"] .modal-head button[aria-label="关闭"]');
+              if (!close) throw new Error("AI settings panel has no normal close control");
+              close.click();
+              await waitForDebugDialog(null);
+            }
+          } else {
+            if (modal && modal !== "settings") throw new Error("close the current dialog before opening an AI settings panel");
+            if (modal !== "settings") {
+              let opener = panel === "model" ? document.querySelector<HTMLButtonElement>(".composer-card .model-link") : null;
+              if (!opener) {
+                setSidebarOpen(true);
+                await settle();
+                opener = document.querySelector<HTMLButtonElement>('button[data-testid="open-settings"]');
+              }
+              if (!opener || opener.disabled) throw new Error("the normal AI settings opener is unavailable");
+              opener.focus({preventScroll:true});
+              opener.click();
+              await new Promise<void>((resolve,reject) => {
+                const started = performance.now();
+                const check = () => {
+                  if (document.querySelector('.modal-card[role="dialog"]')) resolve();
+                  else if (performance.now() - started > 3000) reject(new Error("AI settings panel did not open"));
+                  else requestAnimationFrame(check);
+                };
+                requestAnimationFrame(check);
+              });
+            }
+            if (panel === "model") {
+              setSettingsEntry("model");
+            } else {
+              setSettingsEntry("general");
+              await settle();
+              if (panel === "permissions") {
+                const area = document.querySelector<HTMLButtonElement>('.modal-card[role="dialog"] button[data-testid="settings-area-agent"]');
+                if (!area) throw new Error("the normal agent and access settings section is unavailable");
+                area.click();
+                await settle();
+              }
+              const target = panel === "tools" ? document.querySelector<HTMLElement>('.modal-card[role="dialog"] .settings-tools') : document.querySelector<HTMLElement>('.modal-card[role="dialog"] .access-mode-group');
+              if (!target) throw new Error("the requested settings section is unavailable");
+              target.scrollIntoView({block:"start"});
+              const pane = target.closest<HTMLElement>(".settings-pane");
+              const waitStarted = performance.now();
+              let reached = false;
+              while (performance.now() - waitStarted < 3000) {
+                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+                const bounds = pane?.getBoundingClientRect();
+                const rect = target.getBoundingClientRect();
+                const area = document.querySelector<HTMLElement>('.modal-card[role="dialog"] .settings-layout nav button[aria-current="location"]')?.dataset.settingsArea;
+                if (bounds && area === "agent" && rect.bottom > bounds.top && rect.top < bounds.bottom) {
+                  reached = true;
+                  break;
+                }
+              }
+              if (!reached) {
+                throw new Error("the requested settings control did not become visible in its normal settings section");
+              }
+            }
+          }
         } else {
           const png = await capture(command.id);
           await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
@@ -1686,7 +1871,7 @@ function App() {
     void syncState();
     timer = window.setTimeout(poll,120);
     return () => { cancelled=true; window.clearTimeout(timer); };
-  }, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,showFile,closeDrawer]);
+  }, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,savedDrafts,showFile,closeDrawer]);
 
   if (loading)
     return (
@@ -2084,7 +2269,7 @@ function App() {
               {savedDrafts.some(d => d.workspace === workspace) && <div className="project-context">
                 <strong>{lang === "zh" ? "草稿" : "Drafts"}</strong>
                 {savedDrafts.map((draft,index) => draft.workspace === workspace &&
-                  <button key={index} disabled={busy} title={draft.prompt} onClick={() => {
+                  <button key={index} data-testid="saved-project-draft" disabled={busy} title={draft.prompt} onClick={() => {
                     setSavedDrafts(old => old.filter(item => item !== draft));
                     keepProjectDraft(workspace);
                     setPrompt(draft.prompt);
@@ -2413,7 +2598,9 @@ function App() {
             suggestions={suggestions} insertSuggestion={insertSuggestion} files={files}
             input={input} fileInput={fileInput} addFile={addFile} skill={skill}
             setSuggestions={setSuggestions} onAddWorkspace={() => void addWorkspace()}
-            modelLabel={serviceText(providerConfig.model || providerConfig.provider)}
+            modelLabel={(state.settings?.ready ?? state.ready)
+              ? serviceText(providerConfig.model || providerConfig.provider) || (lang === "zh" ? "配置 AI 服务" : "Set up AI")
+              : (lang === "zh" ? "配置 AI 服务" : "Set up AI")}
             onModel={() => void openSettings("model")}
             access={accessMode} accessLoaded={accessLoaded} onAccess={() => void openSettings()}
             onStop={current && !isTerminal(current.status) ? async () => {
@@ -2581,7 +2768,7 @@ function App() {
             (current.status === "done" || current.status === "applied" || current.status === "rejected"))}
         />
       )}
-      {modal==="recipes" && <ModalShell title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
+      {modal==="recipes" && <ModalShell debugName="skills" title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
         <Recipes requested={requestedRecipe} workspace={workspace} source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
           schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
           useDraft={(folder,text)=>{
@@ -2594,7 +2781,7 @@ function App() {
             requestAnimationFrame(()=>input.current?.focus());
           }}/>
       </ModalShell>}
-      {modal==="schedules" && <ModalShell title={lang==="zh"?"定时任务":"Schedules"} close={()=>setModal(null)}>
+      {modal==="schedules" && <ModalShell debugName="schedules" title={lang==="zh"?"定时任务":"Schedules"} close={()=>setModal(null)}>
         <ScheduledTasks recipe={scheduledRecipe} lang={lang} onClose={()=>setModal(null)} folders={state.workspaces} initialWorkspace={workspace}
           openTask={async id=>{
             const latest=await loadState();
@@ -2604,7 +2791,7 @@ function App() {
           }}/>
       </ModalShell>}
       {modal === "settings" && (
-        <ModalShell title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
+        <ModalShell debugName="settings" title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
           <SettingsLayout general={settingsEntry === "general"}>
           {settingsEntry === "submit" && <div className="setup-return" role="status">
             <p>{(state.settings?.ready ?? state.ready)
@@ -2664,7 +2851,7 @@ function App() {
               {allowedEngines.includes("codex") && <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>}
             </div>
           </div>
-          <div className="settings-group settings-tools">
+          <div className="settings-group settings-tools" data-section="agent" tabIndex={-1}>
             <div className="settings-label"><span>{lang === "zh" ? "工作区工具" : "Workspace tools"}</span></div>
             <button className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
               <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
@@ -2673,7 +2860,7 @@ function App() {
               <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
             </button>
           </div>
-          <div className="settings-group access-mode-group">
+          <div className="settings-group access-mode-group" data-section="agent" tabIndex={-1}>
             <div className="settings-label">
               <span>{c.accessMode}</span>
               {accessSaving && <small>{c.loading}</small>}
@@ -2695,11 +2882,11 @@ function App() {
               {c[`${accessMode}Description`]}
             </p>
           </div>
-          {voice.available && <div className="settings-group">
-            <label><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
+          {voice.available && <div className="settings-group voice-draft-settings">
+            <label className="voice-draft-toggle"><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
               {lang==="zh"?"全局语音草稿":"Global voice draft"}</label>
-            <label>{lang==="zh"?"快捷键（关闭后可更改）":"Shortcut (disable to change)"}
-              <select disabled={voice.enabled} value={voice.shortcut} onChange={e=>voice.choose(e.target.value)}>
+            <label className="voice-shortcut-row"><span className="voice-shortcut-label">{lang==="zh"?"快捷键（关闭后可更改）":"Shortcut (disable to change)"}</span>
+              <select className="voice-shortcut-select" disabled={voice.enabled} value={voice.shortcut} onChange={e=>voice.choose(e.target.value)}>
                 <option value="space">Ctrl + Alt + {lang==="zh"?"空格":"Space"}</option>
                 <option value="v">Ctrl + Alt + V</option>
               </select>
@@ -2736,7 +2923,7 @@ function App() {
         </ModalShell>
       )}
       {modal === "skills" && (
-        <ModalShell title={c.skills} close={() => setModal("settings")}>
+        <ModalShell debugName="skills" title={c.skills} close={() => setModal("settings")}>
           <div className="skill-manager">
             {state.skills.map((s) => (
               <div className="skill-manage-row" key={s.name}>
@@ -2980,13 +3167,13 @@ function Composer({
             </div>}
           </div>
           {!hasWorkspace ? <button className="access-link" onClick={onAddWorkspace}>{c.addFolder}</button> :
-            <button className="access-link" data-mode={access} onClick={onAccess} title={c.accessMode}>
+            <button className="access-link" data-testid="access-link" data-mode={access} onClick={onAccess} title={c.accessMode}>
               {!accessLoaded ? c.accessMode : access === "full" ? (zh ? "完全访问" : "Full access") :
                 access === "auto" ? c.autoMode : (zh ? "操作前询问" : "Ask first")}
             </button>}
         </div>
         <div className="composer-right">
-          {onModel && <button className="model-link" title={modelLabel} onClick={onModel}>{modelLabel}</button>}
+          {onModel && <button className="model-link" data-testid="model-link" title={modelLabel} onClick={onModel}>{modelLabel}</button>}
           <button className="voice-button" data-voice-type="" disabled={busy}
             aria-label={zh ? "Windows 语音输入" : "Windows voice typing"}
             title={zh ? "Windows 语音输入 (Win + H) · 在线识别" : "Windows voice typing (Win + H) · Online recognition"}
@@ -3052,7 +3239,7 @@ function WorkspaceSearch({ tasks, files, label, lang, placeholder, recents, file
   const choose = (item: Task | string) => {
     if (typeof item === "string" ? openFile(item) : openTask(item)) close();
   };
-  return <ModalShell title={placeholder} close={close} search>
+  return <ModalShell debugName="search" title={placeholder} close={close} search>
     <div className="search-modal-input">
       <Search size={19} aria-hidden="true" />
       <input autoFocus role="combobox" aria-label={placeholder} aria-expanded="true"
@@ -3116,7 +3303,7 @@ function SettingsLayout({ general, children }: { general: boolean; children: Rea
   };
   return <div className="settings-layout">
     {general && <nav aria-label={t("Settings sections", "设置分区")}>
-      {sections.map(({ id, label, Icon }) => <button key={id} type="button"
+      {sections.map(({ id, label, Icon }) => <button key={id} type="button" data-settings-area={id} data-testid={`settings-area-${id}`}
         aria-current={active === id ? "location" : undefined} onClick={() => jump(id)}>
         <Icon size={16} aria-hidden="true"/>{label}
       </button>)}
@@ -3135,11 +3322,13 @@ function SettingsLayout({ general, children }: { general: boolean; children: Rea
 }
 
 function ModalShell({
+  debugName,
   title,
   close,
   children,
   search = false,
 }: {
+  debugName?: string;
   title: string;
   close: () => void;
   children: React.ReactNode;
@@ -3173,7 +3362,7 @@ function ModalShell({
       className="modal-scrim"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <section ref={card} className={search ? "search-modal" : "modal-card"} role="dialog" aria-modal="true" aria-label={title}
+      <section ref={card} className={search ? "search-modal" : "modal-card"} role="dialog" data-debug-dialog={debugName} aria-modal="true" aria-label={title}
         onKeyDown={event => {
           if (event.key !== "Tab" || event.defaultPrevented) return;
           const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(

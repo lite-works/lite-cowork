@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -20,7 +21,11 @@ func TestDebugMCPIsExplicitlyEnabledAndWorkspaceBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(project.Path, "stock.csv")
+	root, err := a.root(project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "stock.csv")
 	if err = os.WriteFile(path, []byte("sku,qty\nA1,2\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -175,5 +180,84 @@ func TestDebugMCPRejectsMisplacedAndUnsafeActionFields(t *testing.T) {
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("unsafe command accepted: body=%#v status=%d response=%s", body, w.Code, w.Body)
 		}
+	}
+}
+
+func TestDebugMCPSetDraftQueuesOnlyBoundedText(t *testing.T) {
+	a, _, h := testApp(t)
+	project, err := a.add(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.EnableDebugMCP(project.ID); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/dev-mcp/command?workspace=" + url.QueryEscape(project.ID)
+	for _, body := range []map[string]any{
+		{"action": "set_draft", "text": "x", "submit": true},
+		{"action": "set_draft", "text": strings.Repeat("x", 20001)},
+		{"action": "clear_draft", "value": "not-empty"},
+		{"action": "set_panel", "panel": "credentials", "state": "open"},
+		{"action": "set_panel", "panel": "tools", "state": "open", "text": "unexpected"},
+	} {
+		w := request(t, h, http.MethodPost, base, body)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("unsafe draft command accepted: status=%d body=%s", w.Code, w.Body)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	requestDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		body := []byte(`{"action":"set_draft","text":"synthetic draft"}`)
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1"+base, bytes.NewReader(body))
+		if reqErr != nil {
+			requestDone <- httptest.NewRecorder()
+			return
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "127.0.0.1:43210"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		requestDone <- w
+	}()
+	var command map[string]any
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		w := request(t, h, http.MethodGet, "/api/dev-mcp/pending?workspace="+url.QueryEscape(project.ID), nil)
+		var pending struct {
+			Command map[string]any `json:"command"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &pending); err != nil {
+			t.Fatal(err)
+		}
+		if pending.Command != nil {
+			command = pending.Command
+			break
+		}
+		select {
+		case response := <-requestDone:
+			t.Fatalf("draft command returned before queueing: %d %s", response.Code, response.Body)
+		default:
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if command == nil || command["action"] != "set_draft" || command["path"] != "" {
+		t.Fatalf("draft command was not queued in its typed form: %#v", command)
+	}
+	args := command["args"].(map[string]any)
+	if args["text"] != "synthetic draft" || len(args) != 1 {
+		t.Fatalf("draft command arguments were not bounded: %#v", args)
+	}
+	ack := map[string]any{"id": command["id"], "state": map[string]any{"workspace": project.ID, "page": "workspace", "draftPresent": true, "draftLength": 14}}
+	if w := request(t, h, http.MethodPost, "/api/dev-mcp/ack?workspace="+url.QueryEscape(project.ID), ack); w.Code != http.StatusOK {
+		t.Fatalf("draft acknowledgement failed: %d %s", w.Code, w.Body)
+	}
+	select {
+	case response := <-requestDone:
+		if response.Code != http.StatusOK {
+			t.Fatalf("draft command failed: %d %s", response.Code, response.Body)
+		}
+	case <-ctx.Done():
+		t.Fatal("draft command did not finish after acknowledgement")
 	}
 }

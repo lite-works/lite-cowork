@@ -2486,6 +2486,37 @@ kbd {
   font-size: 12px;
   line-height: 1.55;
 }
+.voice-draft-settings {
+  display: grid;
+  gap: 12px;
+}
+.voice-draft-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.voice-shortcut-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, max-content);
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.voice-shortcut-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.voice-shortcut-select {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 620px) {
+  .voice-shortcut-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 .new-document-form {
   padding: 22px;
   display: flex;

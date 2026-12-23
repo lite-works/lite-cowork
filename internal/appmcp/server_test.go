@@ -77,6 +77,11 @@ func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
 		`{"jsonrpc":"2.0","id":27,"method":"tools/call","params":{"name":"scroll_to","arguments":{"target":"arbitrary"}}}`,
 		`{"jsonrpc":"2.0","id":28,"method":"tools/call","params":{"name":"cancel_suggestion","arguments":{"path":"../outside"}}}`,
 		`{"jsonrpc":"2.0","id":29,"method":"tools/call","params":{"name":"scroll_to","arguments":{"target":"file-list-bottom"}}}`,
+		`{"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"set_draft","arguments":{"text":"synthetic draft"}}}`,
+		`{"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"clear_draft","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":32,"method":"tools/call","params":{"name":"set_draft","arguments":{"text":"too much?","submit":true}}}`,
+		`{"jsonrpc":"2.0","id":33,"method":"tools/call","params":{"name":"set_panel","arguments":{"panel":"tools","state":"open"}}}`,
+		`{"jsonrpc":"2.0","id":34,"method":"tools/call","params":{"name":"set_panel","arguments":{"panel":"credentials","state":"open"}}}`,
 	}, "\n")
 	controller := &fakeController{}
 	var output bytes.Buffer
@@ -84,8 +89,8 @@ func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(output.String()), "\n")
-	if len(lines) != 29 {
-		t.Fatalf("responses=%d, want 29 (notifications have no response): %s", len(lines), output.String())
+	if len(lines) != 34 {
+		t.Fatalf("responses=%d, want 34 (notifications have no response): %s", len(lines), output.String())
 	}
 	responses := map[int]map[string]any{}
 	for _, line := range lines {
@@ -101,7 +106,7 @@ func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
 		t.Fatalf("initialize result: %#v", init)
 	}
 	list := responses[2]["result"].(map[string]any)["tools"].([]any)
-	if len(list) != 17 {
+	if len(list) != 20 {
 		t.Fatalf("tools/list returned %d tools", len(list))
 	}
 	for _, id := range []int{3, 4, 5} {
@@ -170,6 +175,20 @@ func TestStdioMCPVerticalSliceAndNegativeCases(t *testing.T) {
 			t.Fatalf("invalid DOCX action %d was accepted: %#v", id, responses[id])
 		}
 	}
+	for _, id := range []int{30, 31} {
+		if responses[id]["result"].(map[string]any)["isError"] != false {
+			t.Fatalf("draft action %d was rejected: %#v", id, responses[id])
+		}
+	}
+	if responses[32]["result"].(map[string]any)["isError"] != true {
+		t.Fatal("unexpected submit field was accepted by set_draft")
+	}
+	if responses[33]["result"].(map[string]any)["isError"] != false {
+		t.Fatal("allowlisted settings panel was rejected")
+	}
+	if responses[34]["result"].(map[string]any)["isError"] != true {
+		t.Fatal("unknown settings panel was accepted")
+	}
 	state := responses[3]["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
 	if strings.Contains(state, "synthetic-workspace") || strings.Contains(state, "stock.csv") {
 		t.Fatalf("private workspace or selection identity leaked in semantic state: %s", state)
@@ -217,15 +236,24 @@ func TestTypedActionArgsRejectUnsafeAndUnexpectedFields(t *testing.T) {
 		{"scroll_to", map[string]any{"target": "file-list-top"}},
 		{"scroll_to", map[string]any{"target": "file-list-middle"}},
 		{"scroll_to", map[string]any{"target": "file-list-bottom"}},
+		{"set_draft", map[string]any{"text": "synthetic draft"}},
+		{"clear_draft", map[string]any{}},
+		{"set_panel", map[string]any{"panel": "model", "state": "open"}},
 	} {
 		if err := validateActionArgs(test.name, test.args); err != nil {
 			t.Errorf("valid %s rejected: %v", test.name, err)
 		}
 	}
+	if err := validateActionArgs("set_draft", map[string]any{"text": strings.Repeat("x", 20001)}); err == nil {
+		t.Fatal("oversized draft was accepted")
+	}
+	if err := validateActionArgs("set_panel", map[string]any{"panel": "credentials", "state": "open"}); err == nil {
+		t.Fatal("unknown settings panel was accepted")
+	}
 }
 
 func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
-	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "cellValue": "private content", "workspace": "private path"})
+	state := privacyState(map[string]any{"activeCellAddress": "D6", "selectionInViewport": true, "refreshFailed": true, "fileListScrollTop": 432, "savedDraftCount": 2, "cellValue": "private content", "workspace": "private path"})
 	if state["activeCellAddress"] != "D6" || state["selectionInViewport"] != true {
 		t.Fatalf("spreadsheet selection was not reported accurately: %#v", state)
 	}
@@ -235,11 +263,32 @@ func TestPrivacyStateReportsSpreadsheetAddressWithoutValues(t *testing.T) {
 	if state["fileListScrollTop"] != 432 {
 		t.Fatalf("file-list scroll position was omitted from semantic state: %#v", state)
 	}
+	if state["savedDraftCount"] != 2 {
+		t.Fatalf("saved draft count was omitted from semantic state: %#v", state)
+	}
 	if _, ok := state["cellValue"]; ok {
 		t.Fatalf("cell contents leaked through semantic state: %#v", state)
 	}
 	if _, ok := state["workspace"]; ok {
 		t.Fatalf("workspace leaked through semantic state: %#v", state)
+	}
+}
+
+func TestPrivacyStateAllowsOnlyFixedAccessModes(t *testing.T) {
+	for _, test := range []struct{ input, want string }{{"ask", "ask"}, {"auto", "auto"}, {"full", "full"}, {"secret", "unknown"}} {
+		state := privacyState(map[string]any{"accessMode": test.input})
+		if state["accessMode"] != test.want {
+			t.Fatalf("access mode %q = %#v, want %q", test.input, state["accessMode"], test.want)
+		}
+	}
+}
+
+func TestPrivacyStateRestrictsSettingsTargets(t *testing.T) {
+	for _, test := range []struct{ input, want string }{{"tools", "tools"}, {"permissions", "permissions"}, {"both", "both"}, {"private-path", "none"}} {
+		state := privacyState(map[string]any{"settingsTarget": test.input})
+		if state["settingsTarget"] != test.want {
+			t.Fatalf("settings target %q = %#v, want %q", test.input, state["settingsTarget"], test.want)
+		}
 	}
 }
 

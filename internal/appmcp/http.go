@@ -91,6 +91,7 @@ func (c HTTPController) Action(ctx context.Context, workspace, action string, ar
 		"cancel": {}, "discard": {}, "resolve_discard": {"choice"}, "save_copy": {"name"}, "reopen": {"path"},
 		"navigate_page": {"destination", "section"}, "set_zoom": {"percent"}, "set_window_state": {"state"},
 		"open_suggestion": {"paragraph"}, "cancel_suggestion": {}, "scroll_to": {"target"},
+		"set_draft": {"text"}, "clear_draft": {}, "set_panel": {"panel", "state"},
 	}
 	fields, ok := allowed[action]
 	if !ok {
