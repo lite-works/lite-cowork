@@ -71,9 +71,24 @@ type Manifest struct {
 	Description   map[string]string `json:"description"`
 	Permissions   []string          `json:"permissions,omitempty"`
 	AllowedHosts  []string          `json:"allowedHosts,omitempty"`
+	MCP           *MCPManifest      `json:"mcp,omitempty"`
 }
 
-var validPermissions = map[string]bool{"storage": true, "request": true, "ai": true, "base": true, "documents": true, "clipboard": true, "openExternal": true}
+type MCPManifest struct {
+	Tools []MCPTool `json:"tools"`
+}
+type MCPTool struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	ReadOnly    bool            `json:"readOnly"`
+	Resource    string          `json:"resource,omitempty"`
+	Shape       string          `json:"shape,omitempty"`
+	Risk        string          `json:"risk,omitempty"`
+	Fields      []string        `json:"fields,omitempty"`
+	InputSchema json.RawMessage `json:"inputSchema"`
+}
+
+var validPermissions = map[string]bool{"storage": true, "request": true, "ai": true, "base": true, "documents": true, "clipboard": true, "openExternal": true, "mcp": true}
 
 type archiveEntry struct {
 	name string
@@ -476,6 +491,9 @@ func validateManifest(m Manifest) error {
 	}
 	if len(m.AllowedHosts) > 0 && !seenPermissions["request"] {
 		return errors.New("allowedHosts requires the request permission")
+	}
+	if err := validateMCPManifest(m); err != nil {
+		return err
 	}
 	return nil
 }

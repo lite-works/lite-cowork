@@ -104,6 +104,7 @@ namespace LileBrowser
         public readonly TabPage Page;
         public string CurrentAddress = "";
         public bool Ready;
+        public string LiteResourcePrefix = "";
         public readonly TaskCompletionSource<bool> FirstNavigation = new TaskCompletionSource<bool>();
 
         public BrowserTab(ViewKind kind, string title)
@@ -306,6 +307,28 @@ namespace LileBrowser
                     string command;
                     try { command = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
                     const string mcpCapturePrefix = "lc:mcp-capture:";
+                    Uri topSource;
+                    string desktopPath = messageSource.AbsolutePath;
+                    if (string.Equals(desktopPath, "/api/desktop", StringComparison.OrdinalIgnoreCase)
+                        && IsLiteAppsQuery(messageSource.Query))
+                    {
+                        if (command.StartsWith("lc:lite-register:", StringComparison.Ordinal))
+                        {
+                            string candidate = command.Substring("lc:lite-register:".Length);
+                            if (TryLiteResourcePrefix(candidate, out topSource))
+                            {
+                                tab.LiteResourcePrefix = topSource.AbsoluteUri;
+                                NotifyHost(tab, "lc:lite-registered:" + topSource.AbsoluteUri);
+                            }
+                            return;
+                        }
+                        if (command.StartsWith("lc:lite-unregister:", StringComparison.Ordinal))
+                        {
+                            string candidate = command.Substring("lc:lite-unregister:".Length);
+                            if (!string.IsNullOrEmpty(tab.LiteResourcePrefix) && string.Equals(candidate, tab.LiteResourcePrefix, StringComparison.Ordinal)) tab.LiteResourcePrefix = "";
+                            return;
+                        }
+                    }
                     if (command.StartsWith(mcpCapturePrefix, StringComparison.Ordinal))
                     {
                         string frameId = command.Substring(mcpCapturePrefix.Length);
@@ -386,6 +409,7 @@ namespace LileBrowser
                 bool valid = TryHttpUri(e.Uri, out targetUri);
                 if (tab.Kind == ViewKind.App)
                 {
+                    tab.LiteResourcePrefix = "";
                     SetCaptionReady(false);
                     // A new document invalidates any pending voice click grant.
                     voiceDocId = null;
@@ -1284,7 +1308,7 @@ namespace LileBrowser
             if (!Uri.TryCreate(value, UriKind.Absolute, out uri)) return false;
             if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             {
-                if (tab.Kind == ViewKind.App) return SameOrigin(uri, appOrigin);
+                if (tab.Kind == ViewKind.App) return SameOrigin(uri, appOrigin) || IsRegisteredLiteResource(tab, value);
                 if (IsAppOrigin(uri)) return false;
                 return allowLoopbackForSmoke || !IsLoopback(uri.Host);
             }
@@ -1299,9 +1323,48 @@ namespace LileBrowser
             }
             return false;
         }
+        private static bool TryLiteResourcePrefix(string value, out Uri uri)
+        {
+            uri = null;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttp
+                || !string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || uri.Port < 1 || uri.Port > 65535 || !string.IsNullOrEmpty(uri.UserInfo)
+                || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)
+                || uri.AbsolutePath.Contains("%") || uri.AbsolutePath.Contains("\\")
+                || !System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath, @"^/lite/[a-z0-9]+(?:-[a-z0-9]+)*/$")) return false;
+            return true;
+        }
+
+        private static bool IsRegisteredLiteResource(BrowserTab tab, string value)
+        {
+            if (tab == null || string.IsNullOrEmpty(tab.LiteResourcePrefix)) return false;
+            Uri uri;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttp
+                || !string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrEmpty(uri.UserInfo)) return false;
+            string normalizedPrefix = tab.LiteResourcePrefix;
+            return uri.AbsoluteUri.StartsWith(normalizedPrefix, StringComparison.Ordinal);
+        }
         private static bool SameOrigin(Uri a, Uri b)
         {
             return a != null && b != null && string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
+        }
+
+        internal static bool IsLiteAppsQuery(string query)
+        {
+            if (string.IsNullOrEmpty(query)) return false;
+            string liteApps = null;
+            string launch = null;
+            foreach (string part in query.TrimStart('?').Split('&'))
+            {
+                string[] pair = part.Split(new[] { '=' }, 2);
+                string key = Uri.UnescapeDataString(pair[0]);
+                string value = pair.Length == 2 ? Uri.UnescapeDataString(pair[1]) : "";
+                if (string.Equals(key, "liteapps", StringComparison.OrdinalIgnoreCase) && liteApps == null) liteApps = value;
+                else if (string.Equals(key, "launch", StringComparison.OrdinalIgnoreCase) && launch == null && value.Length <= 128) launch = value;
+                else return false;
+            }
+            return (liteApps == "" || liteApps == "1") && (launch == null || launch.Length > 0);
         }
 
         internal static bool TryHttpUri(string value, out Uri uri)

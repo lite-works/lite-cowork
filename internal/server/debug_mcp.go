@@ -31,6 +31,25 @@ type debugMCPControl struct {
 	pending        *debugMCPPending
 }
 
+type devMCPWindow struct {
+	workspace string
+	internal  string
+	expires   time.Time
+}
+
+type devMCPWindowCommand struct {
+	ID         string                  `json:"id"`
+	Action     string                  `json:"action"`
+	AppID      string                  `json:"appId,omitempty"`
+	Standalone *bool                   `json:"standalone,omitempty"`
+	Result     chan devMCPWindowResult `json:"-"`
+}
+type devMCPWindowResult struct {
+	State map[string]any `json:"state,omitempty"`
+	PNG   string         `json:"png,omitempty"`
+	Error string         `json:"error,omitempty"`
+}
+
 type debugMCPPending struct {
 	ID     string            `json:"id"`
 	Action string            `json:"action"`
@@ -73,6 +92,16 @@ func (a *App) debugMCPHTTP(w http.ResponseWriter, r *http.Request) error {
 		return errors.New("debug MCP is limited to the enabled workspace")
 	}
 	switch r.Method + " " + r.URL.Path {
+	case "GET /api/dev-mcp/liteapps/windows":
+		return a.devMCPWindowsHTTP(w, r, c, "list")
+	case "POST /api/dev-mcp/liteapps/open-manager":
+		return a.devMCPWindowsHTTP(w, r, c, "open-manager")
+	case "POST /api/dev-mcp/liteapps/window":
+		return a.devMCPWindowsHTTP(w, r, c, "window")
+	case "GET /api/dev-mcp/liteapps/window-event":
+		return a.devMCPWindowsHTTP(w, r, c, "window-poll")
+	case "POST /api/dev-mcp/liteapps/window-result":
+		return a.devMCPWindowsHTTP(w, r, c, "window-result")
 	case "GET /api/dev-mcp/state":
 		c.mu.Lock()
 		state := cloneObject(c.state)

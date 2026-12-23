@@ -87,6 +87,23 @@ Filename: "{app}\lile-launcher.exe"; Parameters: "--diagnose"; Description: "Che
 const
   WebView2ClientKey = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if CurUninstallStep <> usUninstall then
+    exit;
+  while True do
+  begin
+    if not FileExists(ExpandConstant('{app}\lile.exe')) then
+      exit;
+    if Exec(ExpandConstant('{app}\lile.exe'), 'revoke-mcp-all', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      exit;
+    if MsgBox('MCP access could not be revoked, so uninstall has stopped and no files or user data were removed. Save your work and close Lite Cowork windows, then choose Retry. Choose Cancel to leave the installation in place.', mbError, MB_RETRYCANCEL or MB_DEFBUTTON2) <> IDRETRY then
+      Abort;
+  end;
+end;
+
 function IsOwnedLegacyShortcut(const ShortcutPath, ExpectedTarget: String): Boolean;
 var
   Shell, Link: Variant;

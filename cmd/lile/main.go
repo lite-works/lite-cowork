@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -257,6 +258,20 @@ func openWindow(c client, requireNative bool) error {
 	return launchDesktopWindow(nativeExe, target, requireNative)
 }
 
+func openManagerWindow(c client, ticket string) error {
+	var bootstrap struct{ Token string }
+	if err := c.call("bootstrap", map[string]string{}, &bootstrap); err != nil {
+		return err
+	}
+	query := url.Values{"liteapps": {""}, "launch": {ticket}}
+	target := c.url + "/api/desktop?" + query.Encode() + "#local=" + bootstrap.Token
+	nativeExe := ""
+	if self, err := os.Executable(); err == nil {
+		nativeExe = filepath.Join(filepath.Dir(self), "browser", "lile-browser.exe")
+	}
+	return launchDesktopWindow(nativeExe, target, false)
+}
+
 func launchDesktopWindow(nativeExe, target string, requireNative bool) error {
 	if nativeExe != "" {
 		if _, err := os.Stat(nativeExe); err == nil {
@@ -387,6 +402,10 @@ func command() (resultErr error) {
 	}
 	port := flags.Int("port", defaultPort, "local host port")
 	packageFile := flags.String("liteapp", "", "signed application package")
+	installedMCP := flags.String("liteapp-mcp", "", "serve a verified installed LiteApp over stdio")
+	liteAppsMCP := flags.Bool("liteapps", false, "explicitly expose authorized LiteApp MCP tools and windows")
+	liteAppWindowsMCP := flags.Bool("liteapp-windows", false, "explicitly expose workspace-bound LiteApp window tools")
+	openApp := flags.String("open-app", "", "open one installed LiteApp in a standalone window")
 	launch := flags.Bool("open", false, "open the desktop window")
 	devMCPWorkspace := flags.String("dev-mcp-workspace", "", "explicitly enable the development app MCP for one registered workspace")
 	devLoopbackAITest := flags.Bool("dev-loopback-ai-test", false, "enable the credential-free loopback AI test path in one isolated case profile")
@@ -420,9 +439,35 @@ func command() (resultErr error) {
 	if *devMCPTestInstallFixture && (*devMCPWorkspace == "" || command != "serve") {
 		return errors.New("--dev-mcp-test-install-fixture requires an isolated serve with --dev-mcp-workspace")
 	}
+	if *openApp != "" && command != "serve" {
+		return errors.New("--open-app is only valid with serve")
+	}
+	if *liteAppsMCP && command != "app-mcp" {
+		return errors.New("--liteapps is only valid with app-mcp")
+	}
+	if *liteAppWindowsMCP && command != "app-mcp" {
+		return errors.New("--liteapp-windows is only valid with app-mcp")
+	}
+	var liteAppCallerTokens map[string]string
+	if *liteAppsMCP {
+		tokens, parseErr := appmcp.ParseLiteAppCallerTokens(os.Getenv("LILE_MCP_APPS"), os.LookupEnv)
+		if parseErr != nil {
+			return parseErr
+		}
+		liteAppCallerTokens = tokens
+	}
 	dir, err := dataDir()
 	if err != nil {
 		return err
+	}
+	if command == "revoke-mcp-all" {
+		return revokeMCPAll(dir, *port)
+	}
+	if *installedMCP != "" {
+		if command != "serve" {
+			return errors.New("--liteapp-mcp is only valid with serve")
+		}
+		return server.ServeInstalledAppMCP(dir, *installedMCP, os.Getenv("LILE_MCP_CALLER"), os.Stdin, os.Stdout)
 	}
 	// A custom destination may serve a single protocol, so the saved provider
 	// settings decide the default engine unless the caller chose one.
@@ -435,7 +480,7 @@ func command() (resultErr error) {
 	switch command {
 	case "doctor":
 		return printJSON(doctorReport(dir, *port))
-	case "serve", "app-mcp", "run", "stop", "status", "apply", "cancel", "preview", "check", "list", "apps":
+	case "serve", "app-mcp", "run", "stop", "status", "apply", "cancel", "preview", "check", "list", "apps", "revoke-mcp-all":
 	default:
 		return fmt.Errorf("Lite Cowork usage: %s serve --open | doctor | check | apps | run --workspace DIR --engine claude|codex --skill NAME --prompt TEXT | list | status|apply|cancel --id UUID | preview --id UUID --path FILE | stop", filepath.Base(os.Args[0]))
 	}
@@ -461,6 +506,9 @@ func command() (resultErr error) {
 			if *packageFile != "" {
 				return c.call("apps/package", map[string]string{"path": *packageFile}, nil)
 			}
+			if *openApp != "" {
+				return c.call("apps/manager", map[string]any{"appId": *openApp, "standalone": true}, nil)
+			}
 			if *launch {
 				return openWindow(c, false)
 			}
@@ -479,7 +527,19 @@ func command() (resultErr error) {
 			if *devLoopbackAITest && !hostState.LoopbackAITest {
 				return errors.New("--dev-loopback-ai-test requires a host started with the same isolated test mode")
 			}
-			return (appmcp.Server{Workspace: *workspaceID, Controller: appmcp.HTTPController{BaseURL: c.url, Token: c.token}, LoopbackAITest: *devLoopbackAITest, In: os.Stdin, Out: os.Stdout}).Run(context.Background())
+			hostController := appmcp.HTTPController{BaseURL: c.url, Token: c.token}
+			mcp := appmcp.Server{Workspace: *workspaceID, Controller: hostController, LoopbackAITest: *devLoopbackAITest, In: os.Stdin, Out: os.Stdout}
+			if *liteAppsMCP {
+				executable, err := os.Executable()
+				if err != nil {
+					return errors.New("cannot locate current Lite Cowork executable")
+				}
+				mcp.LiteApps = appmcp.InstalledLiteApps{WorkspaceController: hostController, Executable: executable, DataDir: dir, LocalAppData: os.Getenv("LOCALAPPDATA"), CallerTokens: liteAppCallerTokens}
+			}
+			if *liteAppWindowsMCP {
+				mcp.LiteAppWindows = hostController
+			}
+			return mcp.Run(context.Background())
 		}
 	} else {
 		defer listener.Close()
@@ -571,6 +631,10 @@ func command() (resultErr error) {
 				if err := c.call("apps/package", map[string]string{"path": *packageFile}, nil); err != nil {
 					return err
 				}
+			} else if *openApp != "" {
+				if err := c.call("apps/manager", map[string]any{"appId": *openApp, "standalone": true}, nil); err != nil {
+					return err
+				}
 			} else if *launch {
 				if err := openWindow(c, *devMCPWorkspace != "" || *devLoopbackAITest); err != nil {
 					return err
@@ -651,4 +715,44 @@ func command() (resultErr error) {
 		return c.call("file?workspace="+t.Workspace+"&task="+t.ID+"&path="+url.QueryEscape(*path), nil, os.Stdout)
 	}
 	return c.call(target+"/"+command, map[string]string{}, os.Stdout)
+}
+
+// revokeMCPAll is deliberately conservative: an active host can still have
+// open windows or pending edits, so callers must close it before uninstalling.
+func revokeMCPAll(dir string, port int) error {
+	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return fmt.Errorf("Lite Cowork is still running on 127.0.0.1:%d; save your work, close its windows, and retry the uninstall", port)
+	}
+	_ = listener.Close()
+
+	dbPath := filepath.Join(dir, "lile.sqlite")
+	if _, err := os.Stat(dbPath); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var tableExists int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='liteapp_mcp_authorizations'`).Scan(&tableExists); err != nil {
+		return fmt.Errorf("check MCP authorization table: %w", err)
+	}
+	if tableExists == 0 { // pre-MCP installations have no authorization to revoke.
+		return nil
+	}
+	if _, err := db.Exec(`DELETE FROM liteapp_mcp_authorizations`); err != nil {
+		return fmt.Errorf("revoke LiteApp MCP authorizations: %w", err)
+	}
+	var remaining int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM liteapp_mcp_authorizations`).Scan(&remaining); err != nil {
+		return fmt.Errorf("verify LiteApp MCP authorization revocation: %w", err)
+	}
+	if remaining != 0 {
+		return fmt.Errorf("MCP authorization revocation incomplete: %d authorization(s) remain", remaining)
+	}
+	return nil
 }
