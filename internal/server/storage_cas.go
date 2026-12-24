@@ -3,6 +3,8 @@ package server
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 )
@@ -61,4 +63,63 @@ func (s *liteSession) setStoredValueCAS(db *sql.DB, key, value string) error {
 	}
 	s.rememberStorageRead(key, storageDigest(value, true))
 	return nil
+}
+
+// Versioned operations carry the caller's observed version explicitly. Reading
+// another key or refreshing the same key cannot advance a pending write.
+func readVersionedStoredValue(db *sql.DB, appID, key string) (any, string, error) {
+	var raw string
+	err := db.QueryRow("SELECT value FROM miniapp_storage WHERE app_id=? AND key=?", appID, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "missing", nil
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	if !json.Valid([]byte(raw)) {
+		return nil, "", errors.New("invalid stored JSON")
+	}
+	return json.RawMessage(raw), storageDigest(raw, true), nil
+}
+
+func validStorageVersion(version string) bool {
+	if version == "missing" {
+		return true
+	}
+	if len(version) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(version)
+	return err == nil && len(decoded) == sha256.Size && fmt.Sprintf("%x", decoded) == version
+}
+
+func setVersionedStoredValue(db *sql.DB, appID, key, value, expected string) (string, error) {
+	if !validStorageVersion(expected) {
+		return "", errors.New("invalid storage version")
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	// Take the SQLite write lock before reading, including when the key is absent.
+	if _, err = tx.Exec("UPDATE miniapp_storage SET value=value WHERE app_id=? AND key=?", appID, key); err != nil {
+		return "", err
+	}
+	var current string
+	err = tx.QueryRow("SELECT value FROM miniapp_storage WHERE app_id=? AND key=?", appID, key).Scan(&current)
+	exists := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if storageDigest(current, exists) != expected {
+		return "", errStorageConflict
+	}
+	if _, err = tx.Exec("INSERT INTO miniapp_storage(app_id,key,value) VALUES(?,?,?) ON CONFLICT(app_id,key) DO UPDATE SET value=excluded.value", appID, key, value); err != nil {
+		return "", err
+	}
+	if err = tx.Commit(); err != nil {
+		return "", err
+	}
+	return storageDigest(value, true), nil
 }

@@ -29,13 +29,14 @@ const (
 )
 
 type capabilityRequest struct {
-	Method    string          `json:"method"`
-	Key       string          `json:"key,omitempty"`
-	Value     json.RawMessage `json:"value,omitempty"`
-	URL       string          `json:"url,omitempty"`
-	Prompt    string          `json:"prompt,omitempty"`
-	Tool      string          `json:"tool,omitempty"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
+	Method          string          `json:"method"`
+	Key             string          `json:"key,omitempty"`
+	Value           json.RawMessage `json:"value,omitempty"`
+	ExpectedVersion string          `json:"expectedVersion,omitempty"`
+	URL             string          `json:"url,omitempty"`
+	Prompt          string          `json:"prompt,omitempty"`
+	Tool            string          `json:"tool,omitempty"`
+	Arguments       json.RawMessage `json:"arguments,omitempty"`
 }
 
 func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) {
@@ -114,6 +115,36 @@ func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) 
 		} else {
 			session.rememberStorageRead(req.Key, storageDigest(raw, true))
 		}
+	case "storage.getVersioned":
+		if !allowed("storage") || !validStorageKey(req.Key) || len(req.Value) != 0 || req.ExpectedVersion != "" {
+			writeFailure(http.StatusForbidden)
+			return
+		}
+		var version string
+		value, version, err = readVersionedStoredValue(a.db, id, req.Key)
+		if err != nil {
+			writeFailure(http.StatusInternalServerError)
+			return
+		}
+		value = object{"value": value, "version": version}
+	case "storage.setVersioned":
+		if !allowed("storage") || !validStorageKey(req.Key) || len(req.Value) == 0 || len(req.Value) > maxCapabilityBody || !json.Valid(req.Value) || !validStorageVersion(req.ExpectedVersion) {
+			writeFailure(http.StatusForbidden)
+			return
+		}
+		var version string
+		version, err = setVersionedStoredValue(a.db, id, req.Key, string(req.Value), req.ExpectedVersion)
+		if errors.Is(err, errStorageConflict) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(object{"error": "storage value changed after it was read", "code": "storage_conflict"})
+			return
+		}
+		if err != nil {
+			writeFailure(http.StatusInternalServerError)
+			return
+		}
+		value = object{"version": version}
 	case "storage.set":
 		if !allowed("storage") || !validStorageKey(req.Key) || len(req.Value) == 0 || len(req.Value) > maxCapabilityBody || !json.Valid(req.Value) {
 			writeFailure(http.StatusForbidden)

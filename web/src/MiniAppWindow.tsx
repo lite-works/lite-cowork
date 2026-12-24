@@ -48,7 +48,7 @@ async function invoke(session: string, {app, lang, onDocument, standalone}: Wind
       if (typeof args.prompt !== "string") throw new Error("Invalid prompt");
       await approve("Send this text to the AI provider? Charges may apply.", "将以下内容发送给 AI 服务商？可能产生费用。", args.prompt);
       return (await api.invoke(session,app.id, method, {prompt: args.prompt})).value;
-    case "storage.get": case "storage.set": case "request":
+    case "storage.get": case "storage.set": case "storage.getVersioned": case "storage.setVersioned": case "request":
       return (await api.invoke(session,app.id, method, args)).value;
     default: throw new Error("Unsupported action");
   }
@@ -172,7 +172,10 @@ function AuthorizedWindow(props: WindowProps & {launch: Launch}) {
         const reply = event.ports[0];
         void invoke(launch.session,props, data.method, data.args).then(
           value => reply.postMessage({ok: true, value}),
-          () => reply.postMessage({ok: false, error: t("Action failed or cancelled", "操作失败或已取消")}),
+          (error: unknown) => {
+            const code = error && typeof error === "object" && "code" in error && error.code === "storage_conflict" ? "storage_conflict" : undefined;
+            reply.postMessage({ok: false, error: t("Action failed or cancelled", "操作失败或已取消"), ...(code ? {code} : {})});
+          },
         ).finally(() => reply.close());
         return;
       }

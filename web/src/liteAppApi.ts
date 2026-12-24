@@ -13,13 +13,15 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     let message = `${response.status} ${response.statusText}`;
+    let code: string | undefined;
     try {
       const body = await response.json();
       message = body.error || message;
+      code = typeof body.code === "string" ? body.code : undefined;
     } catch {
       /* Keep HTTP message. */
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), {code, status:response.status});
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
