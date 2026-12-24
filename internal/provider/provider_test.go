@@ -13,7 +13,7 @@ import (
 )
 
 func TestNormalizeStandardOpenRouter(t *testing.T) {
-	config, err := Normalize(Config{})
+	config, err := Normalize(Config{Provider: ProviderOpenRouter})
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -31,6 +31,94 @@ func TestNormalizeStandardOpenRouter(t *testing.T) {
 	}
 	if config.Auth != AuthBearer {
 		t.Fatalf("unexpected auth %q", config.Auth)
+	}
+}
+
+func TestNormalizeNewDefaultUsesBadlandsNativeEndpoints(t *testing.T) {
+	config, err := Normalize(Config{})
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if config.Provider != ProviderBadlandsLabs || config.BaseURL != canonicalBadlandsBase || config.Model != DefaultBadlandsModel {
+		t.Fatalf("unexpected default destination: provider %q, base %q, model %q", config.Provider, config.BaseURL, config.Model)
+	}
+	if config.Protocol != "" || config.Auth != AuthBearer {
+		t.Fatalf("unexpected default protocol or auth: %q, %q", config.Protocol, config.Auth)
+	}
+	if !config.Supports(EngineCodex) || !config.Supports(EngineClaude) {
+		t.Fatal("the native Badlands destination must serve both engines")
+	}
+	if config.Endpoint(EngineCodex) != canonicalBadlandsBase+"/chat/completions" || config.Endpoint(EngineClaude) != canonicalBadlandsBase+"/messages" {
+		t.Fatalf("unexpected native endpoints: Codex %q, Claude %q", config.Endpoint(EngineCodex), config.Endpoint(EngineClaude))
+	}
+}
+
+func TestBadlandsAddressIsFixedAndRejectsLookalikeHosts(t *testing.T) {
+	for _, base := range []string{
+		"https://api.badlandslabs.com.attacker.example/v1",
+		"https://api.badlandslabs.com.evil/v1",
+		"https://badlandslabs.com/v1",
+		"https://api.badlandslabs.com/v1/chat/completions",
+	} {
+		if _, err := Normalize(Config{Provider: ProviderBadlandsLabs, BaseURL: base}); err == nil {
+			t.Fatalf("accepted noncanonical Badlands address %q", base)
+		}
+	}
+}
+
+func TestBadlandsKeysRemainOpaqueBearerCredentials(t *testing.T) {
+	keys := []string{
+		"sk-bld-v1." + strings.Repeat("a", 64),
+		"sk-bld-v1-" + strings.Repeat("b", 64),
+		"sk-bld-v1-r-" + strings.Repeat("A", 43),
+		"sk-bld-v2-" + strings.Repeat("c", 64),
+	}
+	for _, key := range keys {
+		config, err := Normalize(Config{Provider: ProviderBadlandsLabs, Key: key})
+		if err != nil {
+			t.Fatalf("normalize Badlands credential: %v", err)
+		}
+		request, err := http.NewRequest(http.MethodPost, config.Endpoint(EngineCodex), nil)
+		if err != nil {
+			t.Fatalf("build request: %v", err)
+		}
+		config.Authorize(request)
+		if got := request.Header.Get("Authorization"); got != "Bearer "+key {
+			t.Fatal("the Badlands credential was not preserved as a bearer value")
+		}
+		if request.Header.Get("X-Api-Key") != "" {
+			t.Fatal("the Badlands credential was duplicated under another auth scheme")
+		}
+	}
+}
+
+func TestBadlandsCredentialsCannotUseAnotherProviderOrAuthStyle(t *testing.T) {
+	key := "sk-bld-v1-r-" + strings.Repeat("A", 43)
+	for _, config := range []Config{
+		{Provider: ProviderOpenRouter, Key: key},
+		{Provider: ProviderOpenAI, Model: "fixture", Key: key},
+		{Provider: ProviderAnthropic, Model: "fixture", Key: key},
+		{Provider: ProviderBadlandsLabs, Auth: AuthXAPIKey, Key: key},
+	} {
+		if _, err := Normalize(config); err == nil || strings.Contains(err.Error(), key) {
+			t.Fatal("a mismatched credential was accepted or exposed")
+		}
+	}
+}
+
+func TestStoreDoesNotSendBadlandsKeyFromLegacyProvider(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"config":{"baseUrl":"https://openrouter.ai/api/v1","model":"@preset/auto","auth":"bearer","remember":true},"key":"sk-bld-v1-r-` + strings.Repeat("A", 43) + `"}`)
+	if err := os.WriteFile(filepath.Join(dir, settingsFileName), data, 0o600); err != nil {
+		t.Fatalf("write legacy settings: %v", err)
+	}
+	store := NewStore(dir)
+	config, err := store.Snapshot()
+	if err == nil || config.Provider != ProviderOpenRouter {
+		t.Fatal("legacy settings were moved or the mismatched key became ready")
+	}
+	if _, err := store.Active(); err == nil {
+		t.Fatal("a Badlands key became active on the legacy provider")
 	}
 }
 
@@ -207,7 +295,7 @@ func TestErrorsNeverEchoTheCredential(t *testing.T) {
 }
 
 func TestEndpoint(t *testing.T) {
-	openrouter, err := Normalize(Config{})
+	openrouter, err := Normalize(Config{Provider: ProviderOpenRouter})
 	if err != nil {
 		t.Fatalf("normalize: %v", err)
 	}
@@ -252,7 +340,7 @@ func TestEndpoint(t *testing.T) {
 }
 
 func TestSupports(t *testing.T) {
-	openrouter, _ := Normalize(Config{})
+	openrouter, _ := Normalize(Config{Provider: ProviderOpenRouter})
 	if !openrouter.Supports(EngineCodex) || !openrouter.Supports(EngineClaude) {
 		t.Fatal("the openrouter destination must serve both engines")
 	}
@@ -445,6 +533,90 @@ func TestStoreDoesNotTransferTheKeyToAnotherDestination(t *testing.T) {
 	}
 	if config.Key != "" {
 		t.Fatal("the snapshot must be sanitized")
+	}
+}
+
+func TestStoreNewBadlandsDefaultDoesNotAdoptAnOpenRouterKey(t *testing.T) {
+	store := NewStore(t.TempDir())
+	if err := store.Save(Config{Provider: ProviderOpenRouter, Key: "fixture-openrouter-key"}); err != nil {
+		t.Fatalf("save old destination: %v", err)
+	}
+	if err := store.Save(Config{}); err != nil {
+		t.Fatalf("save new default: %v", err)
+	}
+	config, err := store.Snapshot()
+	if err == nil {
+		t.Fatal("the Badlands destination must not inherit the OpenRouter credential")
+	}
+	if config.Provider != ProviderBadlandsLabs || config.BaseURL != canonicalBadlandsBase {
+		t.Fatalf("unexpected new default: provider %q, base %q", config.Provider, config.BaseURL)
+	}
+	if config.Key != "" {
+		t.Fatal("the snapshot exposed a credential")
+	}
+}
+
+func TestNewStoreShowsBadlandsBeforeTheOwnerEntersAKey(t *testing.T) {
+	store := NewStore(t.TempDir())
+	config, err := store.Snapshot()
+	if err == nil {
+		t.Fatal("a new store without a key must not be ready")
+	}
+	if config.Provider != ProviderBadlandsLabs || config.BaseURL != canonicalBadlandsBase || config.Model != DefaultBadlandsModel {
+		t.Fatalf("unexpected new-store defaults: provider %q, base %q, model %q", config.Provider, config.BaseURL, config.Model)
+	}
+	if config.Key != "" {
+		t.Fatal("the new-store snapshot contains a credential")
+	}
+}
+
+func TestStoreLoadsSettingsWithoutProviderOnTheLegacyOpenRouterRoute(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"config":{"baseUrl":"https://openrouter.ai/api/v1","model":"@preset/auto","auth":"bearer","remember":true},"key":"fixture-legacy-key"}`)
+	if err := os.WriteFile(filepath.Join(dir, settingsFileName), data, 0o600); err != nil {
+		t.Fatalf("write legacy settings: %v", err)
+	}
+	store := NewStore(dir)
+	config, err := store.Snapshot()
+	if err != nil {
+		t.Fatalf("load legacy settings: %v", err)
+	}
+	if config.Provider != ProviderOpenRouter || config.BaseURL != canonicalOpenRouterBase {
+		t.Fatalf("legacy settings moved to %q at %q", config.Provider, config.BaseURL)
+	}
+	active, err := store.Active()
+	if err != nil || active.Key != "fixture-legacy-key" {
+		t.Fatal("legacy credential did not remain attached to its original destination")
+	}
+}
+
+func TestStoreDoesNotUseLegacyEncryptedKeyMaterial(t *testing.T) {
+	dir := t.TempDir()
+	data := []byte(`{"config":{"provider":"openrouter","baseUrl":"https://openrouter.ai/api/v1","model":"@preset/auto","auth":"bearer","remember":true},"key":"sk-bar-v1-` + strings.Repeat("d", 64) + `"}`)
+	if err := os.WriteFile(filepath.Join(dir, settingsFileName), data, 0o600); err != nil {
+		t.Fatalf("write legacy settings: %v", err)
+	}
+	store := NewStore(dir)
+	config, err := store.Snapshot()
+	if err == nil || config.Provider != ProviderOpenRouter || config.Key != "" {
+		t.Fatal("encrypted legacy key material became an active API credential")
+	}
+	if _, err := store.Active(); err == nil {
+		t.Fatal("the service became ready with encrypted legacy key material")
+	}
+}
+
+func TestStoreKeepsNativeBadlandsKeyUnchangedAcrossReload(t *testing.T) {
+	dir := t.TempDir()
+	key := "sk-bld-v2-" + strings.Repeat("e", 64)
+	store := NewStore(dir)
+	if err := store.Save(Config{Provider: ProviderBadlandsLabs, Key: key, Remember: true}); err != nil {
+		t.Fatalf("save native key: %v", err)
+	}
+	reloaded := NewStore(dir)
+	active, err := reloaded.Active()
+	if err != nil || active.Provider != ProviderBadlandsLabs || active.Key != key {
+		t.Fatal("the native Badlands key changed while loading saved settings")
 	}
 }
 

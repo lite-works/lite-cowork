@@ -54,6 +54,11 @@ type providerCase struct {
 func providerCases() []providerCase {
 	return []providerCase{
 		{
+			name: "Badlands Labs Codex Chat Completions", provider: provider.ProviderBadlandsLabs, protocol: provider.ProtocolChat,
+			base: "https://api.badlandslabs.com/v1", reply: `{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`,
+			marker: "chat/completions",
+		},
+		{
 			name: "chat", provider: "openai", protocol: "chat", base: "https://provider.test/v1",
 			reply:  `{"choices":[{"finish_reason":"stop","message":{"content":"ok"}}]}`,
 			marker: "chat/completions",
@@ -72,10 +77,14 @@ func providerCases() []providerCase {
 }
 
 func (c providerCase) config() provider.Config {
+	protocol := c.protocol
+	if c.provider == provider.ProviderBadlandsLabs {
+		protocol = ""
+	}
 	return provider.Config{
 		Provider: c.provider,
 		BaseURL:  c.base,
-		Protocol: c.protocol,
+		Protocol: protocol,
 		Model:    "test-model",
 		Auth:     "bearer",
 		Key:      "synthetic-secret",
