@@ -26,7 +26,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const Model = "@preset/auto"
+const Model = provider.DefaultBadlandsModel
 
 type Project struct {
 	ID   string `json:"id"`

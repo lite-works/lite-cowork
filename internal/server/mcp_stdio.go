@@ -17,6 +17,8 @@ type MCPTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	ReadOnly    bool            `json:"readOnly"`
+	Risk        string          `json:"risk"`
 }
 type MCPRead func(name string, args json.RawMessage) (any, error)
 type MCPConfirm func(appID, toolName, preview string) bool
