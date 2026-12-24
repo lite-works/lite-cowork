@@ -163,6 +163,8 @@ func doctorReport(dir string, port int) map[string]any {
 	// snapshot never carries the credential, so the stored key is only asked
 	// for separately and never reported.
 	config, _ := store.Snapshot()
+	_, settingsErr := os.Stat(filepath.Join(dir, "provider.json"))
+	settingsSaved := settingsErr == nil
 	noAuth := config.NoAuth
 	storedKey := false
 	if active, err := store.Active(); err == nil {
@@ -180,7 +182,7 @@ func doctorReport(dir string, port int) map[string]any {
 		"auth":       config.Auth,
 		"remember":   config.Remember,
 		"noAuth":     noAuth,
-		"configured": config.Provider != "",
+		"configured": settingsSaved,
 		"persisted":  storedKey,
 		"session":    noAuth || storedKey,
 		"legacyKey":  store.Legacy(),
@@ -230,7 +232,7 @@ func doctorReport(dir string, port int) map[string]any {
 		// start can use.
 		report["key"] = storedKey
 	}
-	report["configured"] = report["provider"] != ""
+	report["configured"] = settingsSaved
 	if report["docker"] == false {
 		report["dockerFix"] = "Start Docker Desktop in Linux containers mode and retry."
 	}

@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
@@ -18,10 +17,6 @@ import (
 )
 
 const providerMaxResponse = 64 << 10
-
-// legacyEncryptedKey matches the encrypted key files of the previous
-// administrator workflow. They are not API keys and are never accepted.
-var legacyEncryptedKey = regexp.MustCompile(`\Ask-bar-v1-[0-9a-f]{64}\z`)
 
 // settingsRequest is the flat body of POST /api/settings. The key is
 // optional: an omitted or blank key keeps the stored key when the
@@ -55,7 +50,7 @@ func (a *App) saveSettings(req settingsRequest) error {
 		return err
 	}
 	key := strings.TrimSpace(req.Key)
-	if legacyEncryptedKey.MatchString(key) {
+	if provider.IsLegacyEncryptedKey(key) {
 		return errors.New("this is an encrypted key file, not an API key: enter the key of your AI service")
 	}
 	if key == "" && !normalized.NoAuth {
@@ -97,7 +92,8 @@ func (a *App) MatchesWorkspaceCredential(candidate string) bool {
 // OpenRouter destination picks the protocol from the engine, every other
 // destination always uses its configured protocol.
 func providerProtocol(config provider.Config, engine string) string {
-	if strings.ToLower(strings.TrimSpace(config.Provider)) == provider.ProviderOpenRouter {
+	if strings.ToLower(strings.TrimSpace(config.Provider)) == provider.ProviderOpenRouter ||
+		strings.ToLower(strings.TrimSpace(config.Provider)) == provider.ProviderBadlandsLabs {
 		switch strings.ToLower(strings.TrimSpace(engine)) {
 		case provider.EngineCodex:
 			return provider.ProtocolChat

@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",
     "test:lite-app-language": "node --experimental-strip-types scripts/test-lite-app-language.mjs",
-    "test:lite-composer-mcp": "node --experimental-strip-types scripts/test-lite-composer-mcp.mjs"
+    "test:lite-composer-mcp": "node --experimental-strip-types scripts/test-lite-composer-mcp.mjs",
+    "test:provider-config": "node --experimental-strip-types scripts/test-provider-config.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.8.1",

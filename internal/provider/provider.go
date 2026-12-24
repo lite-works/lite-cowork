@@ -11,9 +11,10 @@ import (
 
 // Provider names accepted by Normalize.
 const (
-	ProviderOpenRouter = "openrouter"
-	ProviderOpenAI     = "openai"
-	ProviderAnthropic  = "anthropic"
+	ProviderOpenRouter   = "openrouter"
+	ProviderOpenAI       = "openai"
+	ProviderAnthropic    = "anthropic"
+	ProviderBadlandsLabs = "badlandslabs"
 )
 
 // Protocol names accepted by Normalize.
@@ -39,6 +40,9 @@ const (
 // OpenRouter destination. It is used whenever the model is blank.
 const DefaultOpenRouterModel = "@preset/auto"
 
+// DefaultBadlandsModel is the standard native customer route at Badlands.
+const DefaultBadlandsModel = "badlands/auto"
+
 // AnthropicVersion is the version header the messages protocol requires.
 const AnthropicVersion = "2023-06-01"
 
@@ -59,6 +63,22 @@ const (
 // destination accepts.
 const canonicalOpenRouterBase = "https://openrouter.ai/api/v1"
 
+// canonicalBadlandsBase is the only address the standard native Badlands
+// destination accepts.
+const canonicalBadlandsBase = "https://api.badlandslabs.com/v1"
+
+var legacyEncryptedKey = regexp.MustCompile(`\Ask-bar-v1-[0-9a-f]{64}\z`)
+
+// IsLegacyEncryptedKey reports whether key is the encrypted credential file
+// format from the retired administrator workflow. It is not an API key.
+func IsLegacyEncryptedKey(key string) bool {
+	return legacyEncryptedKey.MatchString(strings.TrimSpace(key))
+}
+
+func isBadlandsKey(key string) bool {
+	return strings.HasPrefix(strings.TrimSpace(key), "sk-bld-")
+}
+
 // Config describes the AI service destination and how a request to it must be
 // authorized. Key is deliberately excluded from JSON so a configuration can be
 // handed to a client without leaking the credential.
@@ -74,18 +94,20 @@ type Config struct {
 }
 
 var defaultBaseURL = map[string]string{
-	ProviderOpenRouter: "https://openrouter.ai/api",
-	ProviderOpenAI:     "https://api.openai.com",
-	ProviderAnthropic:  "https://api.anthropic.com",
+	ProviderOpenRouter:   "https://openrouter.ai/api",
+	ProviderOpenAI:       "https://api.openai.com",
+	ProviderAnthropic:    "https://api.anthropic.com",
+	ProviderBadlandsLabs: canonicalBadlandsBase,
 }
 
 // providerEngines lists the engines each provider may serve. The OpenRouter
 // destination serves both engines, the OpenAI destination serves codex and the
 // Anthropic destination serves claude.
 var providerEngines = map[string][]string{
-	ProviderOpenRouter: {EngineCodex, EngineClaude},
-	ProviderOpenAI:     {EngineCodex},
-	ProviderAnthropic:  {EngineClaude},
+	ProviderOpenRouter:   {EngineCodex, EngineClaude},
+	ProviderOpenAI:       {EngineCodex},
+	ProviderAnthropic:    {EngineClaude},
+	ProviderBadlandsLabs: {EngineCodex, EngineClaude},
 }
 
 var versionSegmentPattern = regexp.MustCompile(`^v[0-9]+$`)
@@ -97,10 +119,10 @@ func Normalize(c Config) (Config, error) {
 	out := c
 	provider := strings.ToLower(strings.TrimSpace(c.Provider))
 	if provider == "" {
-		provider = ProviderOpenRouter
+		provider = ProviderBadlandsLabs
 	}
 	switch provider {
-	case ProviderOpenRouter, ProviderOpenAI, ProviderAnthropic:
+	case ProviderOpenRouter, ProviderOpenAI, ProviderAnthropic, ProviderBadlandsLabs:
 	default:
 		return Config{}, errors.New("unknown provider")
 	}
@@ -122,6 +144,12 @@ func Normalize(c Config) (Config, error) {
 		}
 		normalizedBase = canonicalOpenRouterBase
 		kind = ""
+	} else if provider == ProviderBadlandsLabs {
+		if customBase && normalizedBase != canonicalBadlandsBase {
+			return Config{}, errors.New("the Badlands address is fixed")
+		}
+		normalizedBase = canonicalBadlandsBase
+		kind = ""
 	}
 	out.BaseURL = normalizedBase
 
@@ -139,10 +167,14 @@ func Normalize(c Config) (Config, error) {
 
 	model := strings.TrimSpace(c.Model)
 	if model == "" {
-		if provider != ProviderOpenRouter {
+		if provider != ProviderOpenRouter && provider != ProviderBadlandsLabs {
 			return Config{}, errors.New("a model is required for this destination")
 		}
-		model = DefaultOpenRouterModel
+		if provider == ProviderBadlandsLabs {
+			model = DefaultBadlandsModel
+		} else {
+			model = DefaultOpenRouterModel
+		}
 	}
 	if err := validModel(model); err != nil {
 		return Config{}, err
@@ -161,9 +193,15 @@ func Normalize(c Config) (Config, error) {
 	default:
 		return Config{}, errors.New("unknown credential style")
 	}
+	if provider == ProviderBadlandsLabs && auth != AuthBearer {
+		return Config{}, errors.New("Badlands requires bearer authentication")
+	}
 	out.Auth = auth
 
 	key := strings.TrimSpace(c.Key)
+	if isBadlandsKey(key) && provider != ProviderBadlandsLabs {
+		return Config{}, errors.New("a Badlands API key requires the Badlands Labs provider")
+	}
 	if c.NoAuth {
 		if key != "" {
 			return Config{}, errors.New("a credential cannot be combined with no-auth")
@@ -195,7 +233,7 @@ func (c Config) Destination() string {
 func (c Config) Supports(engine string) bool {
 	provider := strings.ToLower(strings.TrimSpace(c.Provider))
 	if provider == "" {
-		provider = ProviderOpenRouter
+		provider = ProviderBadlandsLabs
 	}
 	engine = strings.ToLower(strings.TrimSpace(engine))
 	for _, allowed := range providerEngines[provider] {
@@ -216,10 +254,10 @@ func (c Config) Endpoint(engine string) string {
 	}
 	provider := strings.ToLower(strings.TrimSpace(c.Provider))
 	if provider == "" {
-		provider = ProviderOpenRouter
+		provider = ProviderBadlandsLabs
 	}
 	protocol := c.Protocol
-	if provider == ProviderOpenRouter {
+	if provider == ProviderOpenRouter || provider == ProviderBadlandsLabs {
 		protocol = c.ProtocolFor(engine)
 	}
 	path := endpointPath(protocol)
@@ -247,9 +285,17 @@ func (c Config) Endpoint(engine string) string {
 func (c Config) ProtocolFor(engine string) string {
 	provider := strings.ToLower(strings.TrimSpace(c.Provider))
 	if provider == "" {
-		provider = ProviderOpenRouter
+		provider = ProviderBadlandsLabs
 	}
 	if provider == ProviderOpenRouter {
+		switch strings.ToLower(strings.TrimSpace(engine)) {
+		case EngineClaude:
+			return ProtocolMessages
+		default:
+			return ProtocolChat
+		}
+	}
+	if provider == ProviderBadlandsLabs {
 		switch strings.ToLower(strings.TrimSpace(engine)) {
 		case EngineClaude:
 			return ProtocolMessages
@@ -301,6 +347,11 @@ func resolveProtocol(provider, requested, kind string) (string, error) {
 	case ProviderOpenRouter:
 		if requested != "" {
 			return "", errors.New("the openrouter protocol is selected by the engine")
+		}
+		return "", nil
+	case ProviderBadlandsLabs:
+		if requested != "" {
+			return "", errors.New("the Badlands protocol is selected by the engine")
 		}
 		return "", nil
 	case ProviderOpenAI:

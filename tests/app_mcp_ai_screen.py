@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Native WebView2, no-provider AI-screen regression (synthetic workspace only)."""
+"""Native WebView2 AI-screen and local provider-settings regression fixtures."""
 
 from __future__ import annotations
 
@@ -48,6 +48,12 @@ def main() -> int:
                                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         token = wait_host(host, port, data)
+        initial_state = request_json(port, token, "state")
+        provider_config = initial_state.get("settings", {}).get("config", {})
+        if (provider_config.get("provider") != "badlandslabs" or
+                provider_config.get("baseUrl") != "https://api.badlandslabs.com/v1" or
+                provider_config.get("model") != "badlands/auto" or initial_state.get("ready") is not False):
+            raise AssertionError(f"fresh isolated host has unexpected Badlands settings: {provider_config}")
         project = request_json(port, token, "workspaces", {"path": str(workspace)})
         workspace_id = project["id"]
         stop_test_host(host, exe)
@@ -207,7 +213,12 @@ def main() -> int:
             raise AssertionError(f"Back left the no-match search dialog open: {search_back}")
         shot("search-back", "03-search-back.png")
 
-        results = {"initial": initial, "draft": draft, "cleared_draft": cleared_draft, "new_task_saved": new_task_saved,
+        results = {"initial": initial, "initialProvider": {
+                       "provider": provider_config.get("provider"),
+                       "baseUrl": provider_config.get("baseUrl"),
+                       "model": provider_config.get("model"),
+                       "ready": initial_state.get("ready")},
+                   "draft": draft, "cleared_draft": cleared_draft, "new_task_saved": new_task_saved,
                    "model": model, "model_closed_action": model_closed_action, "model_closed": model_closed,
                    "general": general, "submit": submit, "tools_panel": tools_panel, "permissions": permissions,
                    "closed_settings": closed_settings, "opened_file": opened_file, "skills_from_settings": skills_from_settings,
@@ -223,6 +234,87 @@ def main() -> int:
                 raise AssertionError(f"Back did not close {destination}: {returned}")
             results[f"{destination}_open"] = opened
             results[f"{destination}_direct_back"] = returned
+
+        # Exercise settings persistence only through this test host's loopback
+        # API. These synthetic keys are never written to disk, and no provider
+        # check or AI request is made.
+        badlands_key = "synthetic-badlands-fixture-key"
+        request_json(port, token, "settings", {
+            "provider": "badlandslabs", "baseUrl": "https://api.badlandslabs.com/v1",
+            "model": "badlands/auto", "auth": "bearer", "remember": False,
+            "key": badlands_key,
+        })
+        saved_badlands = request_json(port, token, "state")
+        saved_badlands_config = saved_badlands.get("settings", {}).get("config", {})
+        if (saved_badlands_config.get("provider") != "badlandslabs" or
+                saved_badlands_config.get("baseUrl") != "https://api.badlandslabs.com/v1" or
+                saved_badlands_config.get("model") != "badlands/auto" or
+                saved_badlands.get("ready") is not True or badlands_key in json.dumps(saved_badlands)):
+            raise AssertionError(f"synthetic Badlands save was not sanitized: {saved_badlands}")
+
+        if client and client.poll() is None:
+            if client.stdin:
+                client.stdin.close()
+            try:
+                client.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                client.kill()
+                client.wait(timeout=5)
+        client = None
+        stop_test_host(host, exe)
+        host = None
+        log.close()
+        log = (output / "host.log").open("ab")
+        host = subprocess.Popen([str(exe), "serve", "--port", str(port)], cwd=ROOT, env=env,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        token = wait_host(host, port, data)
+        reopened_badlands = request_json(port, token, "state")
+        reopened_badlands_config = reopened_badlands.get("settings", {}).get("config", {})
+        if (reopened_badlands_config.get("provider") != "badlandslabs" or
+                reopened_badlands_config.get("model") != "badlands/auto" or
+                reopened_badlands.get("ready") is not False or badlands_key in json.dumps(reopened_badlands)):
+            raise AssertionError(f"Badlands provider selection did not persist safely: {reopened_badlands}")
+
+        openrouter_key = "synthetic-openrouter-fixture-key"
+        request_json(port, token, "settings", {
+            "provider": "openrouter", "model": "openrouter/auto", "auth": "bearer",
+            "remember": False, "key": openrouter_key,
+        })
+        saved_openrouter = request_json(port, token, "state")
+        saved_openrouter_config = saved_openrouter.get("settings", {}).get("config", {})
+        if (saved_openrouter_config.get("provider") != "openrouter" or
+                saved_openrouter.get("ready") is not True or openrouter_key in json.dumps(saved_openrouter)):
+            raise AssertionError(f"synthetic OpenRouter save was not sanitized: {saved_openrouter}")
+        stop_test_host(host, exe)
+        host = None
+        log.close()
+        log = (output / "host.log").open("ab")
+        host = subprocess.Popen([str(exe), "serve", "--port", str(port)], cwd=ROOT, env=env,
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        token = wait_host(host, port, data)
+        reopened_openrouter = request_json(port, token, "state")
+        reopened_openrouter_config = reopened_openrouter.get("settings", {}).get("config", {})
+        if (reopened_openrouter_config.get("provider") != "openrouter" or
+                reopened_openrouter.get("ready") is not False or openrouter_key in json.dumps(reopened_openrouter)):
+            raise AssertionError(f"saved OpenRouter selection changed after restart: {reopened_openrouter}")
+        saved_file = (data / "provider.json").read_text(encoding="utf-8")
+        if badlands_key in saved_file or openrouter_key in saved_file or '"key"' in saved_file:
+            raise AssertionError("synthetic provider credential was persisted despite remember=false")
+        saved_settings = {
+            "badlands": {"savedReady": saved_badlands.get("ready"),
+                         "reopenedReady": reopened_badlands.get("ready"),
+                         "reopenedProvider": reopened_badlands_config.get("provider"),
+                         "syntheticKeyPersisted": False},
+            "openrouter": {"savedReady": saved_openrouter.get("ready"),
+                           "reopenedReady": reopened_openrouter.get("ready"),
+                           "reopenedProvider": reopened_openrouter_config.get("provider"),
+                           "syntheticKeyPersisted": False},
+            "network": "loopback settings/state only; no provider check or AI request",
+            "credentialOnDisk": False,
+        }
+        results["provider_settings"] = saved_settings
         (output / "result.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
         print(json.dumps({key: {"dialog": value.get("dialog"), "dialogOpen": value.get("dialogOpen"),
                                "settingsArea": value.get("settingsArea"), "settingsPanel": value.get("settingsPanel"),
