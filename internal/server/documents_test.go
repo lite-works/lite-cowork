@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -525,4 +526,59 @@ func TestDocumentRecentsAreBoundedAndCancelDoesNotChangeHistory(t *testing.T) {
 		t.Fatal("missing file should require a new selection")
 	}
 	history(4)
+}
+
+func TestDocumentRecentsUseInsertionOrderAcrossTimestampPrecisionAndReopen(t *testing.T) {
+	a, _, _ := testApp(t)
+	root := t.TempDir()
+	exactSecond := time.Date(2025, time.January, 2, 3, 4, 5, 0, time.UTC)
+	files := map[string]string{}
+	remember := func(name string, modified time.Time) {
+		t.Helper()
+		path := filepath.Join(root, name+".txt")
+		if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		files[name] = path
+		if _, err := a.rememberDocument(path, modified); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history := func() []documentRecord {
+		t.Helper()
+		recent, err := a.recentDocuments()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return recent
+	}
+	assertOrder := func(want ...string) {
+		t.Helper()
+		recent := history()
+		if len(recent) != len(want) {
+			t.Fatalf("expected %d recent files, got %d", len(want), len(recent))
+		}
+		for i, name := range want {
+			if recent[i].Name != name+".txt" {
+				t.Fatalf("recent[%d] = %q, want %q", i, recent[i].Name, name+".txt")
+			}
+		}
+	}
+
+	remember("exact", exactSecond)
+	remember("fractional", exactSecond.Add(123*time.Millisecond))
+	assertOrder("fractional", "exact")
+	remember("same-time-first", exactSecond.Add(10*time.Second))
+	remember("same-time-second", exactSecond.Add(10*time.Second))
+	remember("clock-back", exactSecond.Add(-time.Second))
+	assertOrder("clock-back", "same-time-second", "same-time-first", "fractional", "exact")
+	if _, err := a.rememberDocument(files["exact"], exactSecond.Add(-3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	assertOrder("exact", "clock-back", "same-time-second", "same-time-first", "fractional")
+	remember("later", exactSecond.Add(2*time.Second))
+	assertOrder("later", "exact", "clock-back", "same-time-second", "same-time-first")
+	remember("next", exactSecond.Add(-2*time.Second))
+	remember("last", exactSecond.Add(-4*time.Second))
+	assertOrder("last", "next", "later", "exact", "clock-back")
 }
