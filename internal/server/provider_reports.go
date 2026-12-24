@@ -112,7 +112,7 @@ func (a *App) chatOnly(ctx context.Context, t *Task, cfg provider.Config) error 
 	if strings.ContainsFunc(t.Prompt, func(r rune) bool { return r >= '一' && r <= '鿿' }) {
 		notice = "仅对话。本轮不读取工作区文件，也不执行命令。"
 	}
-	if _, err := a.db.Exec("INSERT INTO events(task,type,text) VALUES(?,?,?)", t.ID, "tool", notice); err != nil {
+	if _, err := a.db.Exec("INSERT INTO events(task,type,text) VALUES(?,?,?)", t.ID, "info", notice); err != nil {
 		return err
 	}
 	var billing provider.Billing

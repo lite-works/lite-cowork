@@ -65,7 +65,24 @@ func (a *App) saveSettings(req settingsRequest) error {
 		}
 	}
 	normalized.Key = key
+	if a.devLoopbackAITest && !validLoopbackAITestConfig(normalized) {
+		return errors.New("isolated AI test settings must use credential-free OpenAI Chat on 127.0.0.1")
+	}
 	return a.provider.Save(normalized)
+}
+
+// validLoopbackAITestConfig is checked both when settings are saved and again
+// when each task is admitted. The disposable test profile can reach only a
+// plain HTTP OpenAI-compatible Chat endpoint on IPv4 loopback, with no key.
+func validLoopbackAITestConfig(cfg provider.Config) bool {
+	if cfg.Provider != provider.ProviderOpenAI || cfg.Protocol != provider.ProtocolChat || !cfg.NoAuth || cfg.Key != "" {
+		return false
+	}
+	u, err := url.Parse(cfg.BaseURL)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/v1" || u.RawPath != "" {
+		return false
+	}
+	return true
 }
 
 // MatchesWorkspaceCredential reports whether the candidate is the credential

@@ -36,7 +36,8 @@ func stopApps() {
 	broker.next = ""
 }
 func armApps(id string) error {
-	if id != "" && !strings.HasPrefix(id, "file:") && appHash(id) == "" {
+	appID := strings.TrimPrefix(id, "standalone:")
+	if id != "" && !strings.HasPrefix(id, "file:") && appHash(appID) == "" {
 		return errors.New("reinstall this app from its signed package")
 	}
 	broker.Lock()

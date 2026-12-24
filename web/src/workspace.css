@@ -27,6 +27,14 @@
   color: var(--ink-action);
   font-weight: 600;
 }
+.app-shell .sidebar .new-task-button:not(.current) {
+  background: transparent;
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+.app-shell .sidebar .new-task-button:not(.current):hover {
+  background: color-mix(in srgb, var(--ink-action) 10%, transparent);
+}
 .app-shell .sidebar .new-task-button svg { color: inherit; }
 .app-shell .sidebar .new-task-button:hover {
   background: color-mix(in srgb, var(--ink-action) 10%, var(--ink-wash));
@@ -245,6 +253,10 @@
   outline: 2px solid var(--ink-action);
   outline-offset: -3px;
 }
+.artifact-drawer .file-row:focus {
+  outline: 2px solid var(--ink-action);
+  outline-offset: -2px;
+}
 
 .artifact-drawer .drawer-head { gap: 6px; }
 .artifact-drawer .drawer-head > div { flex: 1; }
@@ -446,6 +458,9 @@
 /* Let the document use the full work area while the file drawer covers the thread. */
 @media (max-width: 1120px) {
   .app-shell:has(> .reading-file :is(.office-viewer, .office-editor, .pdf-viewer, .pdf-editor)) .composer-dock { display: none; }
+  /* Local editors can be rendered in the workspace column without an artifact drawer.
+     Keep the composer from covering document controls in that layout too. */
+  .app-shell:has(.workspace-content :is(.office-viewer, .office-editor, .pdf-viewer, .pdf-editor)) .composer-dock { display: none; }
   .app-shell > .artifact-drawer.reading-file.preview-open:has(.office-viewer, .office-editor, .pdf-viewer, .pdf-editor) { bottom: 0; }
 }
 .artifact-drawer:has(.office-viewer, .office-editor, .pdf-viewer, .pdf-editor) .document-editor { container: office-file / inline-size; }
@@ -599,7 +614,7 @@
     background: transparent;
     color: var(--muted);
     padding: 0 12px;
-    min-height: 39px;
+    min-height: var(--control-height-touch);
     font-size: 14px;
     border: 0;
     border-radius: 8px;
@@ -658,7 +673,7 @@
   .modal-card:has(.settings-layout) .modal-head h2 { font-size: 17px; }
   .settings-layout { flex-direction: column; }
   .settings-layout nav { flex: none; flex-direction: row; padding: 5px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .settings-layout nav button { flex: auto; justify-content: center; padding: 0 5px; min-height: 34px; font-size: 13px; gap: 6px; }
+  .settings-layout nav button { flex: auto; justify-content: center; padding: 0 5px; min-height: var(--control-height-touch); font-size: 13px; gap: 6px; }
   .settings-pane { flex: 1 1 auto; }
   .settings-pane .settings-group { padding: 13px 16px 0; }
 }

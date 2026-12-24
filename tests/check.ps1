@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
 function Invoke-Native {
-    param([Parameter(Mandatory)][string]$Exe,[Parameter(ValueFromRemainingArguments)][string[]]$Args)
-    & $Exe @Args
+    param([Parameter(Mandatory)][string]$Exe,[Parameter(ValueFromRemainingArguments)][string[]]$NativeArgs)
+    & $Exe @NativeArgs
     $code = $LASTEXITCODE
     if ($code -ne 0) { throw "Native command '$Exe' failed with exit code $code." }
 }
@@ -27,16 +27,29 @@ try {
         }
     }
     Invoke-Native 'pwsh' '-NoProfile' '-File' (Join-Path $root 'tests/branding.ps1')
+    Invoke-Native 'pwsh' '-NoProfile' '-File' (Join-Path $root 'tests/verify_web_dist_test.ps1')
     if (-not $SkipWebBuild) {
-        Push-Location web
+        $webDistMutex = [System.Threading.Mutex]::new($false, 'Local\LiteCoworkWebDistBuild')
+        if (-not $webDistMutex.WaitOne(0)) {
+            $webDistMutex.Dispose()
+            throw 'Another build or check is using web/dist. Wait for it to finish before starting this one.'
+        }
         try {
-            Invoke-Native 'npm' 'ci'
-            Invoke-Native 'npm' 'run' 'build'
-        } finally { Pop-Location }
+            Push-Location web
+            try {
+                Invoke-Native 'npm' 'ci'
+                Invoke-Native 'npm' 'run' 'build'
+            } finally { Pop-Location }
+            Invoke-Native 'pwsh' '-NoProfile' '-File' (Join-Path $root 'tests/verify_web_dist.ps1') '-DistDir' (Join-Path $root 'web/dist')
+        } finally {
+            $webDistMutex.ReleaseMutex()
+            $webDistMutex.Dispose()
+        }
     }
     Invoke-Native 'node' 'web/test-word.mjs'
     Invoke-Native 'node' 'web/test-report.mjs'
     Invoke-Native 'node' 'web/test-report-inputs.mjs'
+    Invoke-Native 'node' 'web/test-pdf-cmaps.mjs'
     Invoke-Native 'node' 'web/test-css-standard.mjs'
     Invoke-Native 'go' 'test' '-count=1' '-timeout=3m' './...'
     Invoke-Native 'go' 'vet' './...'
@@ -69,4 +82,6 @@ try {
         }
         if ($Live) { Invoke-Native 'python' '-B' 'tests/live.py' '--exe' 'build/lile-test.exe' '--live' }
     }
-} finally { Pop-Location }
+} finally {
+    Pop-Location
+}

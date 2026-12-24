@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"lile/internal/miniapp"
@@ -20,6 +21,9 @@ type liteSession struct {
 	manifest                     miniapp.Manifest
 	id, key, token, host, window string
 	owner                        *App
+	embedded                     bool
+	storageMu                    sync.Mutex
+	storageReads                 map[string]string
 	server                       *http.Server
 }
 
@@ -63,9 +67,30 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 		if !ok {
 			return errors.New("open Lite Apps from Lite Cowork")
 		}
+		if a.debugMCPTestInstallFixture {
+			a.debugMCPManagerClaims.Add(1)
+		}
 		target := launch.(string)
-		a.windows.Store(window, target)
+		devWorkspace := ""
+		if value, found := a.devMCPLaunches.LoadAndDelete(r.Header.Get("X-LiteApp-Launch")); found {
+			devWorkspace, _ = value.(string)
+		}
+		standalone := strings.HasPrefix(target, "standalone:")
+		if standalone {
+			target = strings.TrimPrefix(target, "standalone:")
+		}
+		windowTarget := target
+		if standalone {
+			windowTarget = "standalone:" + target
+		}
+		a.windows.Store(window, windowTarget)
 		time.AfterFunc(12*time.Hour, func() { a.windows.Delete(window) })
+		devWindowID := ""
+		if devWorkspace != "" {
+			devWindowID = rand.Text()
+			a.devMCPWindows.Store(devWindowID, devMCPWindow{workspace: devWorkspace, internal: window, expires: time.Now().Add(12 * time.Hour)})
+			time.AfterFunc(12*time.Hour, func() { a.devMCPWindows.Delete(devWindowID) })
+		}
 		if strings.HasPrefix(target, "file:") {
 			name := strings.TrimPrefix(target, "file:")
 			data, err := os.ReadFile(name)
@@ -80,10 +105,10 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 			key := rand.Text()
 			a.pendingPackages.Store(window+":"+key, data)
 			time.AfterFunc(5*time.Minute, func() { a.pendingPackages.Delete(window + ":" + key) })
-			respond(w, object{"preview": previewManifest(m, files), "pending": key, "window": window}, nil)
+			respond(w, object{"preview": previewManifest(m, files), "pending": key, "window": window, "devWindowId": devWindowID, "devWorkspace": devWorkspace}, nil)
 			return nil
 		}
-		respond(w, object{"appId": target, "window": window}, nil)
+		respond(w, object{"appId": target, "standalone": standalone, "window": window, "devWindowId": devWindowID, "devWorkspace": devWorkspace}, nil)
 		return nil
 	case "/api/liteapp/library":
 		// Only the local manager parent holds the window token. Switching to
@@ -110,6 +135,14 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 		})
 		window := rand.Text()
 		a.windows.Store(window, "")
+		a.devMCPWindows.Range(func(key, value any) bool {
+			entry, ok := value.(devMCPWindow)
+			if ok && entry.internal == old {
+				entry.internal = window
+				a.devMCPWindows.Store(key, entry)
+			}
+			return true
+		})
 		time.AfterFunc(12*time.Hour, func() { a.windows.Delete(window) })
 		respond(w, object{"window": window}, nil)
 		return nil
@@ -151,7 +184,9 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 		http.NotFound(w, r)
 		return nil
 	}
-	var req struct{ ID string }
+	var req struct {
+		ID string `json:"id"`
+	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req) != nil || !validMiniappID(req.ID) {
 		return errors.New("invalid app")
 	}
@@ -172,6 +207,11 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 	}
 	window := r.Header.Get("X-LiteApp-Window")
 	scope, ok := a.windows.Load(window)
+	standalone := false
+	if scoped, valid := scope.(string); valid && strings.HasPrefix(scoped, "standalone:") {
+		standalone = true
+		scope = strings.TrimPrefix(scoped, "standalone:")
+	}
 	if !ok || (scope != "" && scope != m.ID) {
 		return errors.New("open this app from Core")
 	}
@@ -180,7 +220,7 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 
 		return e
 	}
-	s := &liteSession{window: window, manifest: m, id: m.ID, owner: a, key: rand.Text(), token: rand.Text(), host: l.Addr().String()}
+	s := &liteSession{window: window, manifest: m, id: m.ID, owner: a, key: rand.Text(), token: rand.Text(), host: l.Addr().String(), embedded: !standalone}
 	prefix := "/lite/" + m.ID + "/"
 	cookie := "lite_" + s.key
 	parent := "http://" + r.Host

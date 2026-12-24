@@ -1,9 +1,53 @@
-import { defineConfig } from 'vite';
+import { readdirSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const require = createRequire(import.meta.url);
+const pdfjsCmapsDir = resolve(dirname(require.resolve('pdfjs-dist/build/pdf.mjs')), '..', 'cmaps');
+
+function serveAndEmitPdfCmaps(): Plugin {
+  return {
+    name: 'serve-and-emit-pdfjs-cmaps',
+    configureServer(server) {
+      server.middlewares.use('/cmaps', (request, response) => {
+        const resource = decodeURIComponent((request.url ?? '/').split('?', 1)[0]).replace(/^\/+/, '');
+        if (!resource || resource.includes('/') || resource.includes('\\')) {
+          response.statusCode = 404;
+          response.end();
+          return;
+        }
+        const file = resolve(pdfjsCmapsDir, resource);
+        if (dirname(file) !== pdfjsCmapsDir) {
+          response.statusCode = 404;
+          response.end();
+          return;
+        }
+        try {
+          response.setHeader('Content-Type', 'application/octet-stream');
+          response.end(readFileSync(file));
+        } catch {
+          response.statusCode = 404;
+          response.end();
+        }
+      });
+    },
+    generateBundle(this: { emitFile: (file: { type: 'asset'; fileName: string; source: Uint8Array }) => void }) {
+      for (const name of readdirSync(pdfjsCmapsDir).sort()) {
+        this.emitFile({
+          type: 'asset',
+          fileName: `cmaps/${name}`,
+          source: readFileSync(resolve(pdfjsCmapsDir, name)),
+        });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), VitePWA({
+  plugins: [react(), serveAndEmitPdfCmaps(), VitePWA({
     registerType: 'autoUpdate',
     includeAssets: ['lite-cowork-icon.png'],
     manifest: {

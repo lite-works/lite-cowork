@@ -56,6 +56,11 @@
 .miniapp-library .miniapp-wrap .primary-button:hover { opacity: .85; }
 .miniapp-library .miniapp-wrap h1 { line-height: 1.2; }
 .miniapp-library .miniapp-wrap article { background: var(--paper); }
+.miniapp-mcp-access, .miniapp-mcp-caller, .miniapp-mcp-token { display:flex; flex-wrap:wrap; align-items:center; gap:8px; min-width:0; }
+.miniapp-mcp-access { grid-column:1 / -1; }
+.miniapp-mcp-access label { flex:1 1 180px; min-width:min(100%, 180px); overflow-wrap:anywhere; }
+.miniapp-mcp-caller span, .miniapp-mcp-token { overflow-wrap:anywhere; }
+.miniapp-mcp-token { flex:1 1 100%; }
 @media (max-width: 540px) {
   .miniapp-library .miniapp-wrap header { margin-top: 20px; }
   .miniapp-library .miniapp-wrap h1 { font-size: 23px; }
@@ -67,6 +72,22 @@
 .lite-manager .internal-panel-frame { display:block; flex:1; width:100%; min-height:0; }
 .lite-manager .manager-brand strong { margin-right:auto; }
 .lite-manager .miniapp-bar .breadcrumbs { display:flex; overflow:visible; }
+/* Lite-manager shares the app topbar with native window controls. Keep the
+   controls at the right edge while leaving the middle of the bar draggable. */
+.lite-manager .topbar { display:flex; align-items:stretch; width:100%; min-width:0; }
+.lite-manager .topbar > .miniapp-bar { flex:1 1 auto; width:auto; min-width:0; justify-content:flex-start; }
+.lite-manager .topbar > .lc-caption { flex:none; margin-left:auto; align-self:stretch; }
+.lite-manager .miniapp-bar .breadcrumbs { flex:0 1 auto; min-width:0; }
+.lite-manager .miniapp-bar .miniapp-title { min-width:0; max-width:min(34vw, 300px); overflow:hidden; }
+.lite-manager .miniapp-bar .miniapp-title span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lite-manager .miniapp-bar .miniapp-language { flex:none; }
+.lite-manager .miniapp-bar .miniapp-capsule { flex:none; margin-left:auto; }
+@media (max-width: 620px) {
+  .lite-manager .miniapp-bar { gap:6px; padding-inline:8px; }
+  .lite-manager .miniapp-bar .miniapp-title { max-width:28vw; }
+  .lite-manager .miniapp-bar .miniapp-language { padding-inline:5px; }
+  .lite-manager .topbar > .lc-caption button { width:38px; }
+}
 
 .lite-agent { position: fixed; right: 16px; bottom: 16px; z-index: 5; color: var(--text); }
 .lite-agent [hidden] { display: none !important; }

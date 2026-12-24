@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
 	"lile/internal/pairing"
 	"lile/internal/provider"
 	"lile/internal/sandbox"
@@ -27,6 +28,16 @@ import (
 )
 
 type object map[string]any
+
+type pendingSkillPreview struct {
+	path        string
+	fingerprint string
+	expires     time.Time
+	cleanupRoot string
+	repository  string
+	skillPath   string
+	commit      string
+}
 
 func respond(w http.ResponseWriter, v any, err error) {
 	w.Header().Set("Content-Type", "application/json")
@@ -194,6 +205,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		}
 		return a.nativeToolsHTTP(w, r)
 	}
+	if strings.HasPrefix(r.URL.Path, "/api/dev-mcp/") {
+		if !local {
+			return errors.New("debug MCP is available on the local host only")
+		}
+		return a.debugMCPHTTP(w, r)
+	}
 	if strings.HasPrefix(r.URL.Path, "/api/checkpoints") {
 		if !local {
 			return errors.New("checkpoints are available on the local host only")
@@ -311,19 +328,31 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 			return errors.New("open the Lite App Manager on the Windows host only")
 		}
 		var launch struct {
-			AppID   string `json:"appId"`
-			Package string `json:"package"`
+			AppID      string `json:"appId"`
+			Package    string `json:"package"`
+			Standalone bool   `json:"standalone"`
 		}
 		if r.ContentLength != 0 {
 			if err := decode(&launch); err != nil {
 				return err
 			}
 		}
-		target, err := managerTarget(launch.AppID, launch.Package)
+		target, err := managerTargetMode(launch.AppID, launch.Package, launch.Standalone)
 		if err != nil {
 			return err
 		}
-		if err = a.openManager(target); err != nil {
+		if a.OpenManager == nil {
+			if launch.Standalone {
+				err = openApps("standalone:" + launch.AppID)
+			} else if launch.Package != "" {
+				err = openApps(target)
+			} else {
+				err = a.openInstalledApp(launch.AppID)
+			}
+		} else {
+			err = a.openManager(target)
+		}
+		if err != nil {
 			return err
 		}
 		ok()
@@ -379,7 +408,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 		if strings.TrimSpace(cfg.Model) != "" {
 			model = cfg.Model
 		}
-		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects}, nil)
+		debugMCPWorkspace := ""
+		if a.devMCP != nil {
+			debugMCPWorkspace = a.devMCP.workspace
+		}
+		respond(w, object{"local": local, "appsAvailable": local && (a.OpenManager != nil || appsLauncher() != ""), "ready": cfgErr == nil, "legacyKey": a.provider.Legacy(), "docker": docker, "models": object{"claude": model, "codex": model}, "settings": object{"config": cfg}, "tasks": tasks, "skills": list, "workspaces": projects, "debugMCP": debugMCPWorkspace != "", "debugMCPWorkspace": debugMCPWorkspace, "loopbackAITest": a.devLoopbackAITest}, nil)
 	case "POST /api/tasks":
 		t, attachments, err := taskRequest(w, r)
 		if err != nil {
@@ -506,6 +539,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 			if r.Method == "POST" && (action == "apply" || action == "cancel" || action == "reject") {
+				if a.devLoopbackAITest && action != "cancel" {
+					return errors.New("isolated AI test tasks cannot be applied or rejected")
+				}
+				if a.devLoopbackAITest && action == "cancel" {
+					task, err := a.task(id)
+					if err != nil {
+						return err
+					}
+					if task.Intent != "ask" || task.Workspace != a.devAITestWorkspace {
+						return errors.New("only the isolated AI test task can be stopped")
+					}
+				}
 				if !local {
 					task, err := a.task(id)
 					if err != nil {
@@ -599,39 +644,137 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) error {
 				return nil
 			}
 			ok()
-		case "POST /api/skills":
-			var req struct {
-				Path, Name string
-				Enabled    bool
+		case "POST /api/skills/inspect":
+			if !local {
+				return errors.New("skill installation is available on the local host only")
 			}
+			var req struct{ Path string }
 			if e := decode(&req); e != nil {
 				return e
 			}
-			if req.Name == "" && req.Path == "" {
-				// The dialog is modal, so it runs before any store lock is held.
+			if req.Path == "" {
 				picker := a.pickSkill
 				if picker == nil {
 					picker = pickSkillFolder
 				}
-				selected, e := picker()
-				if errors.Is(e, errFolderPickerCancelled) {
+				selected, pickerErr := picker()
+				if errors.Is(pickerErr, errFolderPickerCancelled) {
 					respond(w, object{"cancelled": true}, nil)
 					return nil
 				}
-				if e != nil {
-					return e
-				}
-				if selected == "" {
-					return errors.New("skill picker returned an empty path")
+				if pickerErr != nil {
+					return pickerErr
 				}
 				req.Path = selected
+			}
+			if req.Path == "" {
+				return errors.New("skill folder picker returned an empty path")
+			}
+			preview, e := skills.InspectImport(req.Path)
+			if e != nil {
+				return e
+			}
+			listed, e := skills.List(sdir)
+			if e != nil {
+				return e
+			}
+			for _, skill := range listed {
+				if skill.Name == preview.Name {
+					return fmt.Errorf("skill %q already exists", preview.Name)
+				}
+			}
+			ticket := uuid.NewString()
+			a.skillPreviews.Store(ticket, pendingSkillPreview{path: req.Path, fingerprint: preview.Fingerprint, expires: time.Now().Add(2 * time.Minute)})
+			time.AfterFunc(2*time.Minute, func() { a.skillPreviews.Delete(ticket) })
+			respond(w, object{"name": preview.Name, "sourceName": preview.SourceName, "description": preview.Description, "fileCount": preview.FileCount, "totalBytes": preview.TotalBytes, "previewId": ticket}, nil)
+		case "POST /api/skills/inspect-link":
+			if !local {
+				return errors.New("skill installation is available on the local host only")
+			}
+			var req struct{ URL string }
+			if e := decode(&req); e != nil {
+				return e
+			}
+			if len(req.URL) == 0 || len(req.URL) > 2048 {
+				return errors.New("Enter a supported public GitHub Skill link.")
+			}
+			stageRoot := filepath.Join(a.dir, "skill-link-review")
+			if e := os.MkdirAll(stageRoot, 0700); e != nil {
+				return errors.New("Could not prepare the temporary Skill review area.")
+			}
+			snapshot, e := fetchGitHubSkill(r.Context(), req.URL, stageRoot)
+			if e != nil {
+				return e
+			}
+			listed, e := skills.List(sdir)
+			if e != nil {
+				_ = os.RemoveAll(filepath.Dir(snapshot.Directory))
+				return e
+			}
+			for _, skill := range listed {
+				if skill.Name == snapshot.Preview.Name {
+					_ = os.RemoveAll(filepath.Dir(snapshot.Directory))
+					return fmt.Errorf("skill %q already exists", snapshot.Preview.Name)
+				}
+			}
+			ticket := uuid.NewString()
+			pending := pendingSkillPreview{path: snapshot.Directory, fingerprint: snapshot.Preview.Fingerprint,
+				expires: time.Now().Add(2 * time.Minute), cleanupRoot: filepath.Dir(snapshot.Directory), repository: snapshot.Repository,
+				skillPath: snapshot.SkillPath, commit: snapshot.Commit}
+			a.skillPreviews.Store(ticket, pending)
+			time.AfterFunc(2*time.Minute, func() {
+				if value, ok := a.skillPreviews.LoadAndDelete(ticket); ok {
+					if item, ok := value.(pendingSkillPreview); ok && item.cleanupRoot != "" {
+						_ = os.RemoveAll(item.cleanupRoot)
+					}
+				}
+			})
+			respond(w, object{"name": snapshot.Preview.Name, "sourceName": snapshot.Preview.SourceName,
+				"description": snapshot.Preview.Description, "fileCount": snapshot.Preview.FileCount,
+				"totalBytes": snapshot.Preview.TotalBytes, "previewId": ticket, "repository": snapshot.Repository,
+				"skillPath": snapshot.SkillPath, "commit": snapshot.Commit}, nil)
+		case "POST /api/skills/cancel-preview":
+			if !local {
+				return errors.New("skill installation is available on the local host only")
+			}
+			var req struct{ Preview string }
+			if e := decode(&req); e != nil {
+				return e
+			}
+			value, found := a.skillPreviews.LoadAndDelete(req.Preview)
+			pending, ok := value.(pendingSkillPreview)
+			if found && ok && pending.cleanupRoot != "" {
+				_ = os.RemoveAll(pending.cleanupRoot)
+			}
+			respond(w, object{"ok": true}, nil)
+		case "POST /api/skills":
+			if !local {
+				return errors.New("skill installation is available on the local host only")
+			}
+			var req struct {
+				Name, Preview string
+				Enabled       bool
+			}
+			if e := decode(&req); e != nil {
+				return e
 			}
 			a.files.Lock()
 			defer a.files.Unlock()
 			if req.Name == "" {
-				name, e := skills.ImportSkill(sdir, req.Path)
+				value, found := a.skillPreviews.LoadAndDelete(req.Preview)
+				pending, ok := value.(pendingSkillPreview)
+				if !found || !ok || req.Preview == "" || time.Now().After(pending.expires) {
+					return errors.New("skill review expired; inspect the folder again")
+				}
+				name, e := skills.ImportReviewedSkill(sdir, pending.path, pending.fingerprint)
 				if e != nil {
+					if pending.cleanupRoot != "" {
+						_ = os.RemoveAll(pending.cleanupRoot)
+					}
 					return e
+				}
+				if pending.cleanupRoot != "" {
+					_ = os.RemoveAll(pending.cleanupRoot)
 				}
 				respond(w, object{"ok": true, "name": name}, nil)
 				return nil

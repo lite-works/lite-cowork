@@ -104,6 +104,7 @@ namespace LileBrowser
         public readonly TabPage Page;
         public string CurrentAddress = "";
         public bool Ready;
+        public string LiteResourcePrefix = "";
         public readonly TaskCompletionSource<bool> FirstNavigation = new TaskCompletionSource<bool>();
 
         public BrowserTab(ViewKind kind, string title)
@@ -305,6 +306,55 @@ namespace LileBrowser
                         || !TryHttpUri(e.Source, out messageSource) || !SameOrigin(messageSource, appOrigin)) return;
                     string command;
                     try { command = e.TryGetWebMessageAsString(); } catch (ArgumentException) { return; }
+                    const string mcpCapturePrefix = "lc:mcp-capture:";
+                    Uri topSource;
+                    string desktopPath = messageSource.AbsolutePath;
+                    if (string.Equals(desktopPath, "/api/desktop", StringComparison.OrdinalIgnoreCase)
+                        && IsLiteAppsQuery(messageSource.Query))
+                    {
+                        if (command.StartsWith("lc:lite-register:", StringComparison.Ordinal))
+                        {
+                            string candidate = command.Substring("lc:lite-register:".Length);
+                            if (TryLiteResourcePrefix(candidate, out topSource))
+                            {
+                                tab.LiteResourcePrefix = topSource.AbsoluteUri;
+                                NotifyHost(tab, "lc:lite-registered:" + topSource.AbsoluteUri);
+                            }
+                            return;
+                        }
+                        if (command.StartsWith("lc:lite-unregister:", StringComparison.Ordinal))
+                        {
+                            string candidate = command.Substring("lc:lite-unregister:".Length);
+                            if (!string.IsNullOrEmpty(tab.LiteResourcePrefix) && string.Equals(candidate, tab.LiteResourcePrefix, StringComparison.Ordinal)) tab.LiteResourcePrefix = "";
+                            return;
+                        }
+                    }
+                    if (command.StartsWith(mcpCapturePrefix, StringComparison.Ordinal))
+                    {
+                        string frameId = command.Substring(mcpCapturePrefix.Length);
+                        if (frameId.Length > 96 || frameId.Length == 0 || frameId.Any(ch => !(char.IsLetterOrDigit(ch) || ch == '-' || ch == '_'))) return;
+                        CaptureMcpFrame(tab, frameId);
+                        return;
+                    }
+                    const string mcpZoomPrefix = "lc:mcp-zoom:";
+                    if (command.StartsWith(mcpZoomPrefix, StringComparison.Ordinal))
+                    {
+                        int percent;
+                        if (int.TryParse(command.Substring(mcpZoomPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out percent)
+                            && percent >= 50 && percent <= 200)
+                        {
+                            tab.View.ZoomFactor = percent / 100.0;
+                            NotifyHost(tab, "lc:zoom:" + percent.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                        }
+                        return;
+                    }
+                    if (command == "lc:mcp-window:normal" || command == "lc:mcp-window:maximized")
+                    {
+                        FormWindowState requested = command == "lc:mcp-window:maximized" ? FormWindowState.Maximized : FormWindowState.Normal;
+                        if (WindowState != requested) WindowState = requested;
+                        PostCaptionState(tab);
+                        return;
+                    }
                     if (command == "lc:ready")
                     {
                         SetCaptionReady(true);
@@ -359,6 +409,7 @@ namespace LileBrowser
                 bool valid = TryHttpUri(e.Uri, out targetUri);
                 if (tab.Kind == ViewKind.App)
                 {
+                    tab.LiteResourcePrefix = "";
                     SetCaptionReady(false);
                     // A new document invalidates any pending voice click grant.
                     voiceDocId = null;
@@ -736,6 +787,26 @@ namespace LileBrowser
             if (!IsTrustedCaptionPage(tab, tab.View.Source == null ? "" : tab.View.Source.AbsoluteUri)) return;
             try { tab.View.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized ? "lc:maximized" : "lc:normal"); }
             catch (InvalidOperationException) { }
+            try { tab.View.CoreWebView2.PostWebMessageAsString("lc:zoom:" + Math.Round(tab.View.ZoomFactor * 100.0).ToString(System.Globalization.CultureInfo.InvariantCulture)); }
+            catch (InvalidOperationException) { }
+        }
+
+        private async void CaptureMcpFrame(BrowserTab tab, string frameId)
+        {
+            if (tab == null || tab.Kind != ViewKind.App || tab != CurrentView() || tab.View.CoreWebView2 == null) return;
+            try
+            {
+                using (MemoryStream stream = new MemoryStream())
+                {
+                    await tab.View.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+                    string data = "data:image/png;base64," + Convert.ToBase64String(stream.ToArray());
+                    NotifyHost(tab, "lc:mcp-frame:" + frameId + ":" + data);
+                }
+            }
+            catch (Exception ex)
+            {
+                NotifyHost(tab, "lc:mcp-frame:" + frameId + ":error:" + ex.GetType().Name);
+            }
         }
 
         private void HandleCaptionMessage(BrowserTab tab, string command)
@@ -1237,7 +1308,7 @@ namespace LileBrowser
             if (!Uri.TryCreate(value, UriKind.Absolute, out uri)) return false;
             if (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
             {
-                if (tab.Kind == ViewKind.App) return SameOrigin(uri, appOrigin);
+                if (tab.Kind == ViewKind.App) return SameOrigin(uri, appOrigin) || IsRegisteredLiteResource(tab, value);
                 if (IsAppOrigin(uri)) return false;
                 return allowLoopbackForSmoke || !IsLoopback(uri.Host);
             }
@@ -1252,9 +1323,48 @@ namespace LileBrowser
             }
             return false;
         }
+        private static bool TryLiteResourcePrefix(string value, out Uri uri)
+        {
+            uri = null;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttp
+                || !string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || uri.Port < 1 || uri.Port > 65535 || !string.IsNullOrEmpty(uri.UserInfo)
+                || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment)
+                || uri.AbsolutePath.Contains("%") || uri.AbsolutePath.Contains("\\")
+                || !System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath, @"^/lite/[a-z0-9]+(?:-[a-z0-9]+)*/$")) return false;
+            return true;
+        }
+
+        private static bool IsRegisteredLiteResource(BrowserTab tab, string value)
+        {
+            if (tab == null || string.IsNullOrEmpty(tab.LiteResourcePrefix)) return false;
+            Uri uri;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri) || uri.Scheme != Uri.UriSchemeHttp
+                || !string.Equals(uri.Host, "127.0.0.1", StringComparison.OrdinalIgnoreCase)
+                || !string.IsNullOrEmpty(uri.UserInfo)) return false;
+            string normalizedPrefix = tab.LiteResourcePrefix;
+            return uri.AbsoluteUri.StartsWith(normalizedPrefix, StringComparison.Ordinal);
+        }
         private static bool SameOrigin(Uri a, Uri b)
         {
             return a != null && b != null && string.Equals(a.Scheme, b.Scheme, StringComparison.OrdinalIgnoreCase) && string.Equals(a.Host, b.Host, StringComparison.OrdinalIgnoreCase) && a.Port == b.Port;
+        }
+
+        internal static bool IsLiteAppsQuery(string query)
+        {
+            if (string.IsNullOrEmpty(query)) return false;
+            string liteApps = null;
+            string launch = null;
+            foreach (string part in query.TrimStart('?').Split('&'))
+            {
+                string[] pair = part.Split(new[] { '=' }, 2);
+                string key = Uri.UnescapeDataString(pair[0]);
+                string value = pair.Length == 2 ? Uri.UnescapeDataString(pair[1]) : "";
+                if (string.Equals(key, "liteapps", StringComparison.OrdinalIgnoreCase) && liteApps == null) liteApps = value;
+                else if (string.Equals(key, "launch", StringComparison.OrdinalIgnoreCase) && launch == null && value.Length <= 128) launch = value;
+                else return false;
+            }
+            return (liteApps == "" || liteApps == "1") && (launch == null || launch.Length > 0);
         }
 
         internal static bool TryHttpUri(string value, out Uri uri)

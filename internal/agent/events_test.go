@@ -39,11 +39,33 @@ func TestCodexActivityAndResult(t *testing.T) {
 	}
 }
 func TestTerminalError(t *testing.T) {
-	for _, row := range []string{`{"type":"result","is_error":true,"result":"failure"}`, `{"type":"turn.failed","error":{"message":"failure"}}`} {
-		s := Stream{Emit: func(string, string) { t.Fatal("unexpected event") }}
-		s.Line(row)
-		if s.Failed != "failure" {
-			t.Fatalf("lost failure: %s", row)
-		}
+	claude := Stream{Emit: func(string, string) { t.Fatal("unexpected event") }}
+	claude.Line(`{"type":"result","is_error":true,"result":"failure"}`)
+	if claude.Failed != "Claude Code reported a failure" {
+		t.Fatalf("Claude failure was not normalized: %q", claude.Failed)
+	}
+	codex := Stream{Emit: func(string, string) { t.Fatal("unexpected event") }}
+	codex.Line(`{"type":"turn.failed","error":{"message":"failure"}}`)
+	if codex.Failed != "failure" {
+		t.Fatalf("lost Codex failure: %q", codex.Failed)
+	}
+}
+
+func TestClaudeMaxTurnsFailureIsClassifiedAndSanitized(t *testing.T) {
+	s := Stream{Emit: func(string, string) { t.Fatal("unexpected event") }}
+	s.Line(`{"type":"result","is_error":true,"subtype":"error_max_turns","num_turns":15,"errors":["Reached maximum number of turns (14); request secret must not be stored"],"result":"request secret must not be stored"}`)
+	if !s.Complete || s.Failed != "Claude Code reached its configured turn limit after 15 turns" {
+		t.Fatalf("unexpected max-turn result: complete=%v failed=%q", s.Complete, s.Failed)
+	}
+	if strings.Contains(s.Failed, "secret") || strings.Contains(s.Failed, "14") {
+		t.Fatalf("unsafe details leaked: %q", s.Failed)
+	}
+}
+
+func TestClaudeUnknownFailureIsGeneric(t *testing.T) {
+	s := Stream{Emit: func(string, string) { t.Fatal("unexpected event") }}
+	s.Line(`{"type":"result","is_error":true,"subtype":"unknown_private_subtype","result":"private provider details"}`)
+	if s.Failed != "Claude Code reported a failure" || strings.Contains(s.Failed, "private") {
+		t.Fatalf("unknown failure was not safely normalized: %q", s.Failed)
 	}
 }

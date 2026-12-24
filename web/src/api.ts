@@ -52,6 +52,14 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   return response.json() as Promise<T>;
 }
 export const api = {
+  debugMcpState: (workspace: string, state: Record<string, unknown>) => request<{ok:boolean;stateVersion:number}>(`/api/dev-mcp/state?workspace=${encodeURIComponent(workspace)}`, {method:"POST",body:JSON.stringify(state)}),
+  debugMcpPending: (workspace: string) => request<{command?:{id:string;action:string;path?:string;args?:Record<string,string>}|null}>(`/api/dev-mcp/pending?workspace=${encodeURIComponent(workspace)}`),
+  debugMcpAck: (workspace: string, input: {id:string;state:Record<string,unknown>;png?:string;error?:string}) => request<{ok:boolean}>(`/api/dev-mcp/ack?workspace=${encodeURIComponent(workspace)}`, {method:"POST",body:JSON.stringify(input)}),
+  debugMcpSkillFixturePreview: (workspace: string) => request<{
+    name: string; sourceName: string; description: string; fileCount: number; totalBytes: number; previewId: string;
+  }>(`/api/dev-mcp/skill-fixture/preview?workspace=${encodeURIComponent(workspace)}`, {method:"POST",body:"{}"}),
+  debugMcpSkillFixtureCancel: (workspace: string, previewId: string) => request<{ok:boolean}>(
+    `/api/dev-mcp/skill-fixture/cancel?workspace=${encodeURIComponent(workspace)}`, {method:"POST",body:JSON.stringify({previewId})}),
   planReportEdits: (prompt: string, context: string, signal: AbortSignal) =>
     request<{ edits: ReportEdit[] }>("/api/reports/edit", { method: "POST", body: JSON.stringify({ prompt, context }), signal }),
   askReport: (prompt: string, context: string, signal: AbortSignal) =>
@@ -159,11 +167,22 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ name, enabled }),
     }),
-  importSkill: (path: string) =>
+  importSkill: (previewId: string) =>
     request<Skill>("/api/skills", {
       method: "POST",
-      body: JSON.stringify({ path }),
+      body: JSON.stringify({ preview: previewId }),
     }),
+  inspectSkill: (path = "") => request<{
+    cancelled?: boolean; name?: string; sourceName?: string; description?: string;
+    fileCount?: number; totalBytes?: number; previewId?: string;
+  }>("/api/skills/inspect", { method: "POST", body: JSON.stringify({ path }) }),
+  inspectSkillLink: (url: string) => request<{
+    name?: string; sourceName?: string; description?: string; fileCount?: number;
+    totalBytes?: number; previewId?: string; repository?: string; skillPath?: string; commit?: string;
+  }>("/api/skills/inspect-link", { method: "POST", body: JSON.stringify({ url }) }),
+  cancelSkillPreview: (previewId: string) => request<{ok:boolean}>("/api/skills/cancel-preview", {
+    method: "POST", body: JSON.stringify({ preview: previewId }),
+  }),
   upload: (workspace: string, file: File) => {
     const body = new FormData();
     body.append("file", file);

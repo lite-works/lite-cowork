@@ -29,7 +29,7 @@ function decode(bytes: Uint8Array) {
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
 }
 
-export function FileViewer({ nativeDocument, location, onNativeSaved, workspace, path, task, onClose, onSaved, onDirtyChange }: { nativeDocument?: NativeDocument; location?: string; onNativeSaved?: (document: NativeDocument) => void; workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void }) {
+export function FileViewer({ nativeDocument, location, onNativeSaved, workspace, path, task, onClose, onSaved, onDirtyChange, debugMCP = false }: { nativeDocument?: NativeDocument; location?: string; onNativeSaved?: (document: NativeDocument) => void; workspace: string; path: string; task?: string; onClose: () => void; onSaved?: (path: string, useWorkspaceFile: boolean) => void; onDirtyChange?: (dirty: boolean) => void; debugMCP?: boolean }) {
   const t = useEditorText();
   const [payload, setPayload] = useState<Uint8Array | null>(null);
   const [error, setError] = useState('');
@@ -156,7 +156,7 @@ export function FileViewer({ nativeDocument, location, onNativeSaved, workspace,
       : <div className="viewer-scroll">
         {baselineState === 'error' && <div className="viewer-error" role="status">{t('The original version could not be loaded. Showing the staged file without a diff.', '无法加载原始版本。当前显示暂存文件，不提供差异对比。')}</div>}
         <Suspense fallback={<div className="viewer-loading"><LoaderCircle className="spin"/> {t('Opening viewer…', '正在打开查看器…')}</div>}>
-          {editableKind ? <DocumentEditor documentId={nativeDocument?.documentId} draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} location={location} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
+          {editableKind ? <DocumentEditor debugMCP={debugMCP} documentId={nativeDocument?.documentId} draft={nativeDocument?.documentId === ''} saveAs={nativeDocument ? saveNative : undefined} workspace={workspace} path={path} location={location} kind={ext} source={bytes} readOnly={Boolean(task)} onSaved={savedCopy} onInPlaceSaved={savedInPlace} onDirtyChange={changed} viewer={
             isCSV ? <div className="file-preview-stack"><CSVViewer content={text}/>{task && <TextViewer content={text} baseline={baseline} path={path}/>}</div>
               : ext === 'pdf' ? <PDFViewer bytes={bytes}/>
               : ext === 'docx' || ext === 'pptx' ? <OfficeViewer bytes={bytes} kind={ext}/>
