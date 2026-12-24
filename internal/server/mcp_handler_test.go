@@ -89,8 +89,8 @@ func TestInvokeSignedHandlerWriteRevisionAndIdempotency(t *testing.T) {
 		t.Fatal(err)
 	}
 	encoded, _ := json.Marshal(result)
-	if !strings.Contains(string(encoded), "revision") {
-		t.Fatalf("missing returned revision: %s", encoded)
+	if !strings.Contains(string(encoded), "revision") || !strings.Contains(string(encoded), `"changedKeys":["newsroom:v2:draft-index"]`) {
+		t.Fatalf("missing revision or metadata-only changed key: %s", encoded)
 	}
 	var stored string
 	if err = db.QueryRow(`SELECT value FROM miniapp_storage WHERE app_id='news' AND key='newsroom:v2:draft-index'`).Scan(&stored); err != nil {
@@ -110,6 +110,54 @@ func TestInvokeSignedHandlerWriteRevisionAndIdempotency(t *testing.T) {
 	stale := json.RawMessage(`{"requestId":"request-two","expectedRevision":"` + revision + `","title":"Stale"}`)
 	if _, err = invokeSignedHandlerWithConfirm(db, "news", "sample", script, tool, stale, func() error { return nil }, func(_, _, _ string) bool { return true }); err == nil {
 		t.Fatal("stale write was accepted")
+	}
+}
+
+func TestInvokeSignedHandlerReadAfterWriteKeepsReadOnlyEnvelope(t *testing.T) {
+	db := handlerDB(t)
+	confirmations := 0
+	confirm := func(_, _, _ string) bool { confirmations++; return true }
+	readTool := miniapp.MCPTool{Name: "read_story", ReadOnly: true, Risk: "confirm", Shape: "handler", Resource: "app.handler", Fields: []string{"result"}, InputSchema: json.RawMessage(`{"type":"object","properties":{"articleId":{"type":"string"}},"required":["articleId"],"additionalProperties":false}`)}
+	readArgs := json.RawMessage(`{"articleId":"synthetic-story"}`)
+	readScript := []byte(`globalThis.liteInvoke=(name,args,storage)=>({result:{article:{id:args.articleId},draft:storage["newsroom:v2:draft:synthetic-story"]?JSON.parse(storage["newsroom:v2:draft:synthetic-story"]).draft:null}});`)
+	initial, err := invokeSignedHandlerWithConfirm(db, "news", "sample", readScript, readTool, readArgs, func() error { return nil }, confirm)
+	if err != nil {
+		t.Fatalf("initial confirmed read failed: %v", err)
+	}
+	initialBytes, _ := json.Marshal(initial)
+	var initialEnvelope map[string]json.RawMessage
+	if json.Unmarshal(initialBytes, &initialEnvelope) != nil || initialEnvelope["result"] == nil || initialEnvelope["revision"] == nil || initialEnvelope["writes"] != nil {
+		t.Fatalf("read-only response envelope is invalid: %s", initialBytes)
+	}
+	_, revision, err := appStorageSnapshot(db, "news")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTool := miniapp.MCPTool{Name: "create_draft", ReadOnly: false, Risk: "write", Shape: "handler", Resource: "app.handler", Fields: []string{"result"}, InputSchema: json.RawMessage(`{"type":"object","properties":{"articleId":{"type":"string"},"requestId":{"type":"string"},"expectedRevision":{"type":"string"},"title":{"type":"string"}},"required":["articleId","requestId","expectedRevision","title"],"additionalProperties":false}`)}
+	writeArgs := json.RawMessage(`{"articleId":"synthetic-story","requestId":"create-once","expectedRevision":"` + revision + `","title":"Synthetic title"}`)
+	writeScript := []byte(`globalThis.liteInvoke=(name,args,storage)=>({result:{ok:true,articleId:args.articleId},writes:{"newsroom:v2:draft:synthetic-story":JSON.stringify({draft:{articleId:args.articleId,title:args.title,body:"Synthetic body",language:"zh-CN"},approval:null})}});`)
+	if _, err = invokeSignedHandlerWithConfirm(db, "news", "sample", writeScript, writeTool, writeArgs, func() error { return nil }, confirm); err != nil {
+		t.Fatalf("synthetic write failed: %v", err)
+	}
+	verified, err := invokeSignedHandlerWithConfirm(db, "news", "sample", readScript, readTool, readArgs, func() error { return nil }, confirm)
+	if err != nil {
+		t.Fatalf("confirmed read after write failed: %v", err)
+	}
+	verifiedBytes, _ := json.Marshal(verified)
+	var verifiedEnvelope struct {
+		Result struct {
+			Draft struct {
+				Title string `json:"title"`
+				Body  string `json:"body"`
+			} `json:"draft"`
+		} `json:"result"`
+		Revision string `json:"revision"`
+	}
+	if json.Unmarshal(verifiedBytes, &verifiedEnvelope) != nil || verifiedEnvelope.Result.Draft.Title != "Synthetic title" || verifiedEnvelope.Result.Draft.Body != "Synthetic body" || verifiedEnvelope.Revision == "" {
+		t.Fatalf("read-after-write result/revision shape mismatch: %s", verifiedBytes)
+	}
+	if confirmations != 2 {
+		t.Fatalf("read-only confirmed calls count=%d, want 2", confirmations)
 	}
 }
 
