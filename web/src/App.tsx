@@ -56,6 +56,7 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { canEditOriginalRequest } from "./missingSourceRecovery";
 import { explicitSkillInstallLink, installRequest } from "./installRequest";
 import { DevMcpOperation } from "./devMcp";
 import { ProviderSettings, type SettingsStatus } from "./ProviderSettings";
@@ -2742,6 +2743,39 @@ function App() {
                       <X size={14} />
                       {localizeError(current.error)}
                     </div>
+                  )}
+                  {canEditOriginalRequest(current, busy) && (
+                    <button
+                      type="button"
+                      className="repeat-task-button"
+                      data-testid="edit-original-request"
+                      onClick={() => {
+                        if (busy) return;
+                        if (prompt.trim()) {
+                          setSavedDrafts((old) => [
+                            { prompt, skill, repeatOf, intent, workspace },
+                            ...old,
+                          ]);
+                          drafts.current.delete(draftKey);
+                        }
+                        keepProjectDraft(current.workspace);
+                        setPrompt(current.prompt);
+                        setIntent("work");
+                        setSkill(current.skill || "");
+                        setRepeatOf("");
+                        setWorkspace(current.workspace);
+                        setSelected(null);
+                        setActivePanel("workspace");
+                        setDrawer(false);
+                        setFile("");
+                        setWorkspaceFile(false);
+                        setSuggestions(null);
+                        setAIEngaged(true);
+                        requestAnimationFrame(() => input.current?.focus());
+                      }}
+                    >
+                      {lang === "zh" ? "编辑原请求" : "Edit original request"}
+                    </button>
                   )}
                   {current.changes.length > 0 && (
                     <div className="change-strip">
