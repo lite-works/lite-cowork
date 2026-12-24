@@ -9,7 +9,7 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
 def resolve_staging_sha(repo_root: Path, requested: str | None) -> str:
-    """Resolve a Git ref or verify an explicit SHA; archives require an explicit SHA."""
+    """Resolve origin/staging or verify an explicit SHA; never infer from local HEAD."""
     candidate = requested
     if not candidate:
         candidate = "origin/staging"
@@ -27,16 +27,7 @@ def resolve_staging_sha(repo_root: Path, requested: str | None) -> str:
                 return resolved
         if requested:
             raise ValueError(f"Git cannot resolve the requested staging source: {candidate}")
-        fallback = subprocess.run(
-            ["git", "-C", str(repo_root), "rev-parse", "--verify", "HEAD^{commit}"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        resolved = fallback.stdout.strip().lower()
-        if fallback.returncode == 0 and SHA_RE.fullmatch(resolved):
-            return resolved
-        raise ValueError("Cannot resolve a staging SHA from origin/staging or HEAD")
+        raise ValueError("Cannot resolve origin/staging; pass a full --staging-sha")
     if requested and SHA_RE.fullmatch(requested.lower()):
         return requested.lower()
     raise ValueError("outside a Git checkout, pass a full --staging-sha")
