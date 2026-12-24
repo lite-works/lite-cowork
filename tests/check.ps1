@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Docker,[switch]$Live,[switch]$Desktop,[switch]$SkipWebBuild,[switch]$SelfTestNativeFailure)
+param([switch]$Docker,[switch]$Live,[switch]$Desktop,[switch]$Headless,[switch]$SkipWebBuild,[switch]$SelfTestNativeFailure)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 
@@ -46,7 +46,11 @@ try {
             $webDistMutex.Dispose()
         }
     }
+    if ($Headless) {
+        Invoke-Native 'python' '-B' 'tests/missing_source_recovery.py' '--output-dir' 'build/missing-source-recovery-headless'
+    }
     Invoke-Native 'node' 'web/test-word.mjs'
+    Invoke-Native 'node' '--experimental-strip-types' 'web/test-missing-source-recovery.mjs'
     Invoke-Native 'node' 'web/test-report.mjs'
     Invoke-Native 'node' 'web/test-report-inputs.mjs'
     Invoke-Native 'node' 'web/test-pdf-cmaps.mjs'

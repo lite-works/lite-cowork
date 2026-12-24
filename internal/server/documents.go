@@ -286,7 +286,7 @@ func (a *App) recentDocuments() ([]documentRecord, error) {
 	if err := a.initDocuments(); err != nil {
 		return nil, err
 	}
-	rows, err := a.db.Query(`SELECT id,path,name,modified_at FROM documents ORDER BY modified_at DESC LIMIT 5`)
+	rows, err := a.db.Query(`SELECT id,path,name,modified_at FROM documents ORDER BY rowid DESC LIMIT 5`)
 	if err != nil {
 		return nil, err
 	}
