@@ -73,43 +73,54 @@ type Event struct {
 	Text string `json:"text"`
 }
 type App struct {
-	liteio             *liteio.Manager
-	nativeStatusMu     sync.Mutex
-	nativeStatus       liteio.NativeStatus
-	nativeToolsFactory func() nativeToolsManager
+	devMCP                     *debugMCPControl
+	devLoopbackAITest          bool
+	devAITestWorkspace         string
+	debugMCPTestInstallFixture bool
+	debugMCPManagerClaims      atomic.Uint32
+	liteio                     *liteio.Manager
+	nativeStatusMu             sync.Mutex
+	nativeStatus               liteio.NativeStatus
+	nativeToolsFactory         func() nativeToolsManager
 	// OpenManager opens the host Lite App Manager window for a scoped,
 	// single-use launch ticket. It is nil when the desktop host is absent.
-	OpenManager func(ticket string) error
-	miniappsMu  sync.Mutex
+	OpenManager   func(ticket string) error
+	miniappsMu    sync.Mutex
+	skillPreviews sync.Map
 	// The launch tickets, the window scopes, the pending packages and the
 	// live application sessions live in memory only, so a restart cannot
 	// reuse an earlier authorisation.
 	appLaunches, windows, pendingPackages, sessions sync.Map
+	// devMCPLaunches and devMCPWindows bind opt-in development tickets and
+	// claimed LiteApp windows to the single explicitly enabled workspace.
+	devMCPLaunches, devMCPWindows sync.Map
+	devMCPWindowCommands          sync.Map
 	// Live report scans are held in memory only, so a restart cannot reuse an
 	// earlier authorisation.
-	reportMu        sync.Mutex
-	reportSnapshots map[string]reportSnapshot
-	provider        *provider.Store
-	runTask         func(sandbox.Task, context.Context) error
-	documents       *documentsState
-	documentsMu     sync.Mutex
-	db              *sql.DB
-	schedules       *schedule.Store
-	scheduleRunner  *schedule.Runner
-	dir             string
-	pickWorkspace   func() (string, error)
-	pickSkill       func() (string, error)
-	mu              sync.Mutex
-	admission       sync.Mutex
-	files           sync.Mutex
-	running         map[string]context.CancelFunc
-	workers         sync.WaitGroup
-	closeOnce       sync.Once
-	closed          chan struct{}
-	closeErrMu      sync.Mutex
-	closeErr        error
-	stop            func()
-	stopping        atomic.Bool
+	reportMu               sync.Mutex
+	reportSnapshots        map[string]reportSnapshot
+	reportSnapshotSequence uint64
+	provider               *provider.Store
+	runTask                func(sandbox.Task, context.Context) error
+	documents              *documentsState
+	documentsMu            sync.Mutex
+	db                     *sql.DB
+	schedules              *schedule.Store
+	scheduleRunner         *schedule.Runner
+	dir                    string
+	pickWorkspace          func() (string, error)
+	pickSkill              func() (string, error)
+	mu                     sync.Mutex
+	admission              sync.Mutex
+	files                  sync.Mutex
+	running                map[string]context.CancelFunc
+	workers                sync.WaitGroup
+	closeOnce              sync.Once
+	closed                 chan struct{}
+	closeErrMu             sync.Mutex
+	closeErr               error
+	stop                   func()
+	stopping               atomic.Bool
 }
 
 func Open(dir string, stop func()) (*App, error) {
@@ -126,6 +137,8 @@ func Open(dir string, stop func()) (*App, error) {
  CREATE TABLE IF NOT EXISTS task_owners(id TEXT PRIMARY KEY,pid INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,info TEXT);
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY, task TEXT, type TEXT, text TEXT);
+ CREATE TABLE IF NOT EXISTS liteapp_mcp_authorizations(app_id TEXT NOT NULL, caller TEXT NOT NULL, token_hash TEXT NOT NULL, instance_id TEXT NOT NULL, package_sha256 TEXT NOT NULL, access TEXT NOT NULL, PRIMARY KEY(app_id,caller));
+ CREATE TABLE IF NOT EXISTS miniapp_storage(app_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app_id,key));
  CREATE INDEX IF NOT EXISTS by_task ON events(task,seq);`)
 	if err != nil {
 		db.Close()
@@ -470,6 +483,15 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	if t.Intent == "ask" && (t.WorkspaceWriteback || t.Skill != "" || t.RepeatOf != "" || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) > 0) {
 		return Task{}, errors.New("ask tasks cannot select a skill, repeat, use tools, write back, or attach files")
 	}
+	if a.devLoopbackAITest {
+		if t.Intent != "ask" || t.Workspace != a.devAITestWorkspace || t.Parent != "" || t.Skill != "" || t.RepeatOf != "" || t.WorkspaceWriteback || !t.NativeTools.Empty() || t.LiteIO != nil || len(attachments) != 0 {
+			return Task{}, errors.New("isolated AI test accepts only an Ask task in its bound workspace, without tools, attachments, skills, history, or writeback")
+		}
+		cfg, err := a.provider.Active()
+		if err != nil || !validLoopbackAITestConfig(cfg) {
+			return Task{}, errors.New("isolated AI test requires a credential-free OpenAI Chat endpoint on 127.0.0.1")
+		}
+	}
 	if t.LiteIO != nil {
 		return Task{}, errors.New("legacy Lite IO task requests are no longer supported")
 	}
@@ -543,6 +565,9 @@ func (a *App) startWithAttachmentLocal(t Task, attachments []sandbox.Attachment,
 	}
 	if len(a.running) >= 3 || a.stopping.Load() {
 		return Task{}, errors.New("host busy, try again later")
+	}
+	if a.devLoopbackAITest && len(a.running) != 0 {
+		return Task{}, errors.New("an isolated AI test turn is already running; stop it or wait for completion")
 	}
 	t.ChatOnly = false // Only the host selects a task runner.
 	t.Status = "queued"
@@ -676,6 +701,7 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 		return errors.New("Configure the AI service in Settings on this PC.")
 	}
 	runner := a.runTask
+	request := t.Prompt
 	if !t.NativeTools.Empty() {
 		if os.Getenv("LILE_TASK_RUNTIME") == "builtin" {
 			return errors.New("native tools require the isolated task runtime")
@@ -691,9 +717,19 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 	if runner == nil {
 		// Choose once, before any provider calls. File directives always stay
 		// in the constrained runner, even when a Docker image exists.
-		first, _, _ := strings.Cut(t.Prompt, "\n")
+		first, _, _ := strings.Cut(request, "\n")
 		action, _, _ := strings.Cut(strings.TrimSpace(first), " ")
 		directive := action == "/read" || action == "/edit"
+		if t.Intent == "work" && !directive && t.Skill == "" && len(attachments) == 0 && t.RepeatOf == "" && t.NativeTools.Empty() {
+			directives, resolveErr := naturalFileDirectives(request, root)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			if len(directives) > 0 {
+				request = strings.Join(directives, "\n") + "\n" + request
+				directive = true
+			}
+		}
 		runtime := os.Getenv("LILE_TASK_RUNTIME")
 		switch {
 		case !directive && (runtime == "docker" || (runtime != "builtin" && sandbox.ImageReady(ctx))):
@@ -769,7 +805,7 @@ func (a *App) work(ctx context.Context, t *Task, root string, cfg provider.Confi
 		}
 		defer native.Close()
 	}
-	run := sandbox.Task{Base: base, Stage: stage, Skill: skillPath, Engine: t.Engine, Model: Model, Prompt: prompt, Conversation: conversation, Request: t.Prompt, Key: key, Provider: cfg, Emit: emit, Attachments: attachments}
+	run := sandbox.Task{Base: base, Stage: stage, Skill: skillPath, Engine: t.Engine, Model: Model, Prompt: prompt, Conversation: conversation, Request: request, Key: key, Provider: cfg, Emit: emit, Attachments: attachments}
 	if native != nil {
 		run.NativeTools = native
 	}

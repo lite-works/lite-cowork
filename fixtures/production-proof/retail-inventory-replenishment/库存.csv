@@ -1,0 +1,5 @@
+item,sku,on_hand,reorder_point,target_stock,unit_cost_cad
+Espresso beans 1 kg,BEAN-ESP-1K,8,12,30,18.50
+Oat milk 1 L,MILK-OAT-1L,14,18,48,3.25
+Paper cups 12 oz,CUP-12OZ,210,150,400,0.08
+House blend 340 g,BEAN-HOUSE-340,22,20,50,9.75

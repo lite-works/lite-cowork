@@ -120,6 +120,49 @@ func TestImportListSetPrepareAndNoSelection(t *testing.T) {
 	}
 }
 
+func TestReviewedSkillImportDoesNotWriteBeforeConfirmationAndRejectsChanges(t *testing.T) {
+	root := t.TempDir()
+	store := filepath.Join(root, "store")
+	source := filepath.Join(root, "reviewed-skill")
+	if err := os.Mkdir(source, 0755); err != nil {
+		t.Fatal(err)
+	}
+	readme := filepath.Join(source, "SKILL.md")
+	if err := os.WriteFile(readme, []byte("---\nname: reviewed-skill\ndescription: Harmless fixture.\n---\nNo scripts.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := InspectImport(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Name != "reviewed-skill" || preview.FileCount != 1 || preview.TotalBytes == 0 || preview.Fingerprint == "" {
+		t.Fatalf("unexpected preview: %#v", preview)
+	}
+	if _, err := os.Stat(store); !os.IsNotExist(err) {
+		t.Fatalf("preview changed installed store: %v", err)
+	}
+	if err := os.WriteFile(readme, []byte("---\nname: reviewed-skill\ndescription: Changed after review.\n---\nNo scripts.\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ImportReviewedSkill(store, source, preview.Fingerprint); err == nil || !strings.Contains(err.Error(), "changed after review") {
+		t.Fatalf("changed source was not rejected: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(store, "reviewed-skill")); !os.IsNotExist(err) {
+		t.Fatalf("changed import created installed content: %v", err)
+	}
+	preview, err = InspectImport(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := ImportReviewedSkill(store, source, preview.Fingerprint)
+	if err != nil || name != "reviewed-skill" {
+		t.Fatalf("confirmed import = %q, %v", name, err)
+	}
+	if _, err := ImportReviewedSkill(store, source, preview.Fingerprint); err == nil {
+		t.Fatal("stale preview fingerprint was accepted after install")
+	}
+}
+
 func TestImportRejectsUnsafeContentAndSymlinks(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "store")

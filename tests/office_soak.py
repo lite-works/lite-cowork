@@ -104,8 +104,8 @@ def verify_saved_sheet(page, base, bearer, workspace_id, expected_text):
     assert page.get_by_test_id("office-cell-B2").input_value() == "25"
     assert page.get_by_test_id("office-cell-B3").input_value() == "=SUM(B1:B2)"
     assert expected_text in locator_text(cell), f"reopened workbook lost saved value: {locator_text(cell)!r}"
-    page.get_by_test_id("discard-edit").click()
-    page.get_by_role("button", name="Close preview", exact=True).first.click()
+    discard_current_edit(page)
+    close_preview(page)
     response = api_json(base, f"/api/files?workspace={workspace_id}", bearer)
     assert "sample-edited.xlsx" in response.get("files", []), "saved spreadsheet missing after host restart"
 
@@ -152,6 +152,31 @@ def open_doc(page, filename):
     page.locator(".file-viewer-header .file-name span").filter(has_text=filename).wait_for(timeout=10_000)
 
 
+def accept_discard_dialog(page):
+    dialog = page.locator("dialog.discard-dialog")
+    dialog.wait_for(state="visible", timeout=5_000)
+    dialog.locator("button.discard-accept").click()
+    dialog.wait_for(state="detached", timeout=5_000)
+
+
+def discard_current_edit(page):
+    dirty = page.get_by_test_id("dirty-indicator")
+    if not dirty.count() or not dirty.is_visible():
+        return
+    page.get_by_test_id("discard-edit").click()
+    accept_discard_dialog(page)
+
+
+def close_preview(page):
+    button = page.get_by_role("button", name="Close preview", exact=True).first
+    if not button.count():
+        return
+    button.click()
+    if page.locator("dialog.discard-dialog").count():
+        accept_discard_dialog(page)
+    page.locator(".file-viewer").wait_for(state="detached", timeout=10_000)
+
+
 def edit_once(page, kind, marker):
     page.get_by_test_id("edit-document").click()
     editor = page.locator(f'[data-testid="office-document-editor"][data-office-kind="{kind}"]')
@@ -165,15 +190,13 @@ def edit_once(page, kind, marker):
     feedback_ms = page.evaluate("() => window.__officeSoakFeedback[0]")
     page.get_by_test_id("dirty-indicator").wait_for(state="visible", timeout=10_000)
     assert marker in locator_text(target)
-    page.once("dialog", lambda dialog: dialog.accept())
-    page.get_by_test_id("discard-edit").click()
+    discard_current_edit(page)
     return feedback_ms
 
 
 def sustained_edit(page, filename, kind, marker):
     # Keep element references inside the page. Passing thousands of detached
     # React trees to automation can pin them in DevTools after a viewer closes.
-    page.once("dialog", lambda dialog: dialog.accept())
     return page.evaluate("""async ([filename, kind, marker]) => {
         const waitFor = async (read, label) => {
             const deadline = performance.now() + 15000;
@@ -203,6 +226,7 @@ def sustained_edit(page, filename, kind, marker):
         await button('dirty-indicator');
         if (input.value !== marker) throw Error('Edited text missing');
         (await button('discard-edit')).click();
+        (await find('dialog.discard-dialog .discard-accept')).click();
         await waitFor(() => !document.querySelector('[data-testid="dirty-indicator"]'), 'discard');
         (await find('button[aria-label="Close preview"]')).click();
         await waitFor(() => !document.querySelector('.file-viewer'), 'closed viewer');
@@ -219,6 +243,12 @@ def run(exe: Path, output: Path, seconds: int):
         make_fixtures(workspace)
         make_workbook(workspace / "sample.xlsx")
         initial_hashes = {name: sha256(workspace / name) for name in SOURCE_FILES.values()}
+        fixture_archive = output / "source-fixtures"
+        fixture_archive.mkdir(exist_ok=True)
+        for name in SOURCE_FILES.values():
+            shutil.copyfile(workspace / name, fixture_archive / name)
+        (output / "source-fixtures.sha256.json").write_text(
+            json.dumps(initial_hashes, indent=2, ensure_ascii=False), encoding="utf-8")
         data, home = root / "data", root / "profile"
         data.mkdir(); home.mkdir()
         port = reserve_port(); base = f"http://127.0.0.1:{port}"
@@ -355,7 +385,9 @@ def run(exe: Path, output: Path, seconds: int):
                         report["saved_workbook"] = verify_xlsx(saved)
                         report["saved_workbook_sha256"] = sha256(saved)
                         shutil.copyfile(saved, output / "sample-edited.xlsx")
-                        page.get_by_role("button", name="Close preview", exact=True).first.click()
+                        # Saving a copy leaves the source editor dirty; close it through the
+                        # app's in-page discard dialog while retaining the saved copy.
+                        close_preview(page)
                     for i in range(3):
                         kind = ("docx", "pptx", "xlsx")[(restart * 3 + i) % 3]
                         filename = SOURCE_FILES[kind]
@@ -363,7 +395,7 @@ def run(exe: Path, output: Path, seconds: int):
                         if restart < RESTARTS:
                             open_doc(page, filename)
                             feedback.append(edit_once(page, kind, marker))
-                            page.get_by_role("button", name="Close preview", exact=True).first.click()
+                            close_preview(page)
                         else:
                             feedback.append(sustained_edit(page, filename, kind, marker))
                         operations.append({"n": len(operations) + 1, "kind": kind, "action": "open-edit-feedback-cancel", "status": "passed"})
@@ -384,10 +416,9 @@ def run(exe: Path, output: Path, seconds: int):
                         page.get_by_role("alert").filter(has_text="synthetic rejected upload").wait_for(timeout=10_000)
                         expecting_rejection[0] = False
                         page.unroute("**/api/upload?*")
-                        page.once("dialog", lambda dialog: dialog.accept())
-                        page.get_by_test_id("discard-edit").click()
+                        discard_current_edit(page)
                         operations.append({"n": len(operations) + 1, "kind": "docx", "action": "rejected-save-error", "status": "passed"})
-                        page.get_by_role("button", name="Close preview", exact=True).first.click()
+                        close_preview(page)
                         # Mock the native picker API and verify its cancel path without touching the OS picker.
                         page.route("**/api/documents/open", lambda route: route.fulfill(status=200, json={"cancelled": True}))
                         page.goto(f"{base}/#local={token}", wait_until="domcontentloaded")

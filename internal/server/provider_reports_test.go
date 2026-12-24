@@ -94,16 +94,20 @@ func verifyPlainConversation(t *testing.T, a *App, h http.Handler) {
 		t.Fatal(err)
 	}
 	notice, answer := false, false
+	toolEvents := 0
 	for _, e := range ev {
-		if e.Type == "tool" && strings.Contains(e.Text, "Chat only") {
+		if e.Type == "info" && strings.Contains(e.Text, "Chat only") {
 			notice = true
+		}
+		if e.Type == "tool" {
+			toolEvents++
 		}
 		if e.Type == "text" && strings.TrimSpace(e.Text) == "42" {
 			answer = true
 		}
 	}
-	if !notice || !answer {
-		t.Fatal("expected explicit chat-only notice and answer")
+	if !notice || !answer || toolEvents != 0 {
+		t.Fatalf("expected info notice and answer without tool events; notice=%t answer=%t tools=%d", notice, answer, toolEvents)
 	}
 	if _, err := os.Stat(filepath.Dir(a.folder(task.ID, "base"))); !os.IsNotExist(err) {
 		t.Fatal("unexpected task staging directory")

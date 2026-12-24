@@ -37,7 +37,7 @@ input.once('line',line=>{
       PIP_INDEX_URL:base+'/simple/',PIP_TRUSTED_HOST:'127.0.0.1',PIP_DISABLE_PIP_VERSION_CHECK:'1',LILE_TOKEN:'task-local'}
     // The outer Docker boundary enforces the sandbox. No host credentials enter.
     const args=engine==='claude'?
-      ['-p','--verbose','--bare','--output-format','stream-json','--include-partial-messages','--model',model,'--dangerously-skip-permissions','--max-turns','14']:
+      ['-p','--verbose','--bare','--output-format','stream-json','--include-partial-messages','--model',model,'--dangerously-skip-permissions','--max-turns','20']:
       ['exec','--json','--ephemeral','--skip-git-repo-check','--dangerously-bypass-approvals-and-sandbox','-m',model,
        '-c','model_provider="lile"','-c','model_providers.lile={name="lile",base_url="'+base+'/v1",env_key="LILE_TOKEN",wire_api="responses",request_max_retries=1,stream_max_retries=1}','-c','model_reasoning_effort="low"','-c','web_search="disabled"','-']
     // Native tools are exposed only for a task whose host broker was injected.

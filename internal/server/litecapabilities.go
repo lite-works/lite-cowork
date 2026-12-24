@@ -61,7 +61,8 @@ func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) 
 		writeFailure(http.StatusForbidden)
 		return
 	}
-	m := v.(*liteSession).manifest
+	session := v.(*liteSession)
+	m := session.manifest
 	a.miniappsMu.Unlock()
 	if m.ID != id {
 		writeFailure(http.StatusNotFound)
@@ -99,9 +100,12 @@ func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) 
 		err = a.db.QueryRow("SELECT value FROM miniapp_storage WHERE app_id=? AND key=?", id, req.Key).Scan(&raw)
 		if errors.Is(err, sql.ErrNoRows) {
 			value = nil
+			session.rememberStorageRead(req.Key, storageDigest("", false))
 		} else if err != nil || json.Unmarshal([]byte(raw), &value) != nil {
 			writeFailure(http.StatusInternalServerError)
 			return
+		} else {
+			session.rememberStorageRead(req.Key, storageDigest(raw, true))
 		}
 	case "storage.set":
 		if !allowed("storage") || !validStorageKey(req.Key) || len(req.Value) == 0 || len(req.Value) > maxCapabilityBody || !json.Valid(req.Value) {
@@ -109,12 +113,20 @@ func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) 
 			return
 		}
 		if id == "news" && req.Key == "newsroom:v2:draft-index" {
-			_, err = mergeStoredValue(a.db, id, req.Key, req.Value)
-		} else if _, err = a.db.Exec(`CREATE TABLE IF NOT EXISTS miniapp_storage(app_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(app_id,key))`); err == nil {
-			_, err = a.db.Exec("INSERT INTO miniapp_storage(app_id,key,value) VALUES(?,?,?) ON CONFLICT(app_id,key) DO UPDATE SET value=excluded.value", id, req.Key, string(req.Value))
+			var merged json.RawMessage
+			merged, err = mergeStoredValue(a.db, id, req.Key, req.Value)
+			if err == nil {
+				session.rememberStorageRead(req.Key, storageDigest(string(merged), true))
+			}
+		} else {
+			err = session.setStoredValueCAS(a.db, req.Key, string(req.Value))
 		}
 		if err != nil {
-			writeFailure(http.StatusInternalServerError)
+			status := http.StatusInternalServerError
+			if errors.Is(err, errStorageConflict) {
+				status = http.StatusConflict
+			}
+			writeFailure(status)
 			return
 		}
 		value = true
@@ -128,8 +140,18 @@ func (a *App) capabilityHTTP(w http.ResponseWriter, r *http.Request, id string) 
 			writeFailure(http.StatusBadGateway)
 			return
 		}
-	case "ai.generate", "ai.agent", "ai.reply":
+	case "ai.generate":
 		if !allowed("ai") {
+			writeFailure(http.StatusForbidden)
+			return
+		}
+		value, err = a.miniappGenerate(r.Context(), req.Prompt, req.Method)
+		if err != nil {
+			writeFailure(http.StatusBadGateway)
+			return
+		}
+	case "ai.agent", "ai.reply":
+		if !v.(*liteSession).embedded {
 			writeFailure(http.StatusForbidden)
 			return
 		}

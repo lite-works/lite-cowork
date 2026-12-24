@@ -1,7 +1,10 @@
 package server
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +35,33 @@ func (a *App) miniappHTTP(w http.ResponseWriter, r *http.Request) error {
 	}
 	if r.URL.Path == "/api/miniapps/inspect" && r.Method == "POST" {
 		return a.installMiniapp(w, r)
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/miniapps/") && strings.HasSuffix(r.URL.Path, "/mcp-command") {
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/miniapps/"), "/mcp-command")
+		if !validMiniappID(id) {
+			http.NotFound(w, r)
+			return nil
+		}
+		path := filepath.Join(a.miniappRoot(id), "package.liteapp")
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return errors.New("app is not installed")
+		}
+		manifest, _, err := miniapp.Verify(data)
+		if err != nil || manifest.ID != id || manifest.MCP == nil || len(manifest.MCP.Tools) == 0 {
+			return errors.New("app does not expose an authorized MCP command")
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return errors.New("cannot locate Lite Cowork executable")
+		}
+		command := fmt.Sprintf("\"%s\" serve --liteapp-mcp %s", strings.ReplaceAll(exe, "\"", "\\\""), id)
+		respond(w, object{"command": command}, nil)
+		return nil
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/miniapps/") && strings.HasSuffix(r.URL.Path, "/mcp-authorization") {
+		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/miniapps/"), "/mcp-authorization")
+		return a.miniappMCPAuthorization(w, r, id)
 	}
 	if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/api/miniapps/icon/") {
 		id := strings.TrimPrefix(r.URL.Path, "/api/miniapps/icon/")
@@ -70,6 +100,82 @@ func (a *App) miniappHTTP(w http.ResponseWriter, r *http.Request) error {
 		}
 		return a.removeMiniapp(w, r, id)
 	}
+}
+
+func (a *App) miniappMCPAuthorization(w http.ResponseWriter, r *http.Request, id string) error {
+	if !validMiniappID(id) {
+		return errors.New("invalid app id")
+	}
+	root := a.miniappRoot(id)
+	data, err := os.ReadFile(filepath.Join(root, "package.liteapp"))
+	if err != nil {
+		return errors.New("app is not installed")
+	}
+	m, _, err := miniapp.Verify(data)
+	if err != nil || m.ID != id || m.MCP == nil {
+		return errors.New("app does not declare MCP tools")
+	}
+	instanceInfo, err := os.Lstat(filepath.Join(root, ".mcp-instance"))
+	if err != nil || !instanceInfo.Mode().IsRegular() {
+		return errors.New("installation instance is unavailable; reinstall the signed app")
+	}
+	instance, err := os.ReadFile(filepath.Join(root, ".mcp-instance"))
+	if err != nil {
+		return err
+	}
+	digest := sha256.Sum256(data)
+	if r.Method == http.MethodGet {
+		rows, err := a.db.Query(`SELECT caller,access,instance_id,package_sha256 FROM liteapp_mcp_authorizations WHERE app_id=? ORDER BY caller`, id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		items := []object{}
+		for rows.Next() {
+			var caller, access, savedInstance, savedDigest string
+			if rows.Scan(&caller, &access, &savedInstance, &savedDigest) != nil {
+				return errors.New("could not read MCP permissions")
+			}
+			if savedInstance == string(instance) && savedDigest == hex.EncodeToString(digest[:]) {
+				items = append(items, object{"caller": caller, "access": access})
+			}
+		}
+		respond(w, object{"authorizations": items}, rows.Err())
+		return nil
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return nil
+	}
+	var body struct {
+		Authorized bool   `json:"authorized"`
+		Access     string `json:"access"`
+		Caller     string `json:"caller"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		return err
+	}
+	if !body.Authorized {
+		if body.Caller == "" {
+			_, err = a.db.Exec(`DELETE FROM liteapp_mcp_authorizations WHERE app_id=?`, id)
+		} else {
+			_, err = a.db.Exec(`DELETE FROM liteapp_mcp_authorizations WHERE app_id=? AND caller=?`, id, body.Caller)
+		}
+		respond(w, object{"authorized": false}, err)
+		return nil
+	}
+	if (body.Access != "read" && body.Access != "write") || !regexp.MustCompile(`^[a-zA-Z0-9._-]{2,64}$`).MatchString(body.Caller) {
+		return errors.New("choose a valid access level and caller label")
+	}
+	rawToken := make([]byte, 32)
+	if _, err = rand.Read(rawToken); err != nil {
+		return err
+	}
+	token := hex.EncodeToString(rawToken)
+	tokenHash := sha256.Sum256([]byte(token))
+	_, err = a.db.Exec(`INSERT INTO liteapp_mcp_authorizations(app_id,caller,token_hash,instance_id,package_sha256,access) VALUES(?,?,?,?,?,?) ON CONFLICT(app_id,caller) DO UPDATE SET token_hash=excluded.token_hash,instance_id=excluded.instance_id,package_sha256=excluded.package_sha256,access=excluded.access`, id, body.Caller, hex.EncodeToString(tokenHash[:]), string(instance), hex.EncodeToString(digest[:]), body.Access)
+	respond(w, object{"authorized": err == nil, "callerToken": token}, err)
+	return nil
 }
 
 func (a *App) listMiniapps() ([]miniapp.Manifest, error) {
@@ -162,6 +268,12 @@ func (a *App) stagePackage(data []byte, replace bool) (miniapp.Manifest, error) 
 	if err == nil {
 		err = os.WriteFile(filepath.Join(temp, "package.liteapp"), data, 0600)
 	}
+	if err == nil {
+		instance := make([]byte, 32)
+		if _, err = rand.Read(instance); err == nil {
+			err = os.WriteFile(filepath.Join(temp, ".mcp-instance"), []byte(hex.EncodeToString(instance)), 0600)
+		}
+	}
 	if err != nil {
 		return zero, err
 	}
@@ -191,6 +303,7 @@ func (a *App) stagePackage(data []byte, replace bool) (miniapp.Manifest, error) 
 		return zero, err
 	}
 	a.stopSessions(manifest.ID)
+	_, _ = a.db.Exec(`DELETE FROM liteapp_mcp_authorizations WHERE app_id=?`, manifest.ID)
 	return manifest, nil
 }
 
@@ -252,6 +365,7 @@ func (a *App) removeMiniapp(w http.ResponseWriter, r *http.Request, id string) e
 	if err = os.RemoveAll(root); err != nil {
 		return err
 	}
+	_, _ = a.db.Exec(`DELETE FROM liteapp_mcp_authorizations WHERE app_id=?`, id)
 	respond(w, object{"ok": true}, nil)
 	return nil
 }

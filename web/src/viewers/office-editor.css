@@ -1,3 +1,16 @@
+.viewer-scroll:has(.office-editor) { display: flex; flex-direction: column; }
+.viewer-scroll:has(.office-editor) > .document-editor { height: 100%; min-height: 0; }
+.document-editor-content:has(> .office-editor) { display: flex; flex: 1 1 auto; min-height: 0; overflow: auto; }
+.office-editor:has(.office-workbook) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: visible;
+}
+.office-editor:has(.office-text-blocks) {
+  overflow: auto;
+}
 .office-editor {
   --office-accent: var(--ink-action, #075e70);
   container: office / inline-size;
@@ -114,7 +127,7 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--office-accent) 12%, transparent);
 }
 .office-text-run textarea[readonly] { cursor: text; }
-.office-workbook { min-width: 0; }
+.office-workbook { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; min-height: 0; }
 .office-sheet-tabs {
   display: flex;
   overflow-x: auto;
@@ -237,7 +250,7 @@
 }
 .office-formula-input:focus { border-color: var(--office-accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--office-accent) 12%, transparent); }
 .office-formula-badge { padding: 4px 7px; border-radius: 5px; background: var(--office-accent-soft); color: var(--office-accent); font-size: 12px; }
-.office-sheet-grid-wrap { max-height: 55vh; max-width: 100%; overflow: auto; background: var(--paper); }
+.office-sheet-grid-wrap { flex: 1 1 auto; min-height: 120px; max-width: 100%; overflow: auto; background: var(--paper); }
 .office-sheet-grid {
   width: max-content;
   min-width: 100%;
@@ -271,6 +284,7 @@
 .office-sheet-grid td input[readonly] { cursor: cell; }
 .office-sheet-status {
   display: flex;
+  flex: 0 0 auto;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px;
@@ -369,8 +383,9 @@
 @media (max-height: 500px) {
   @container office (min-width: 390px) {
     .office-workbook {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(216px, 1.1fr);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
     }
     .office-workbook > :not(.office-sheet-search, .office-sheet-tabs) { grid-column: 1 / -1; }
     .office-workbook:has(.office-sheet-search span:not(:empty)) :is(.office-sheet-tabs, .office-sheet-search) {

@@ -2,7 +2,7 @@ import { Recipes, type Recipe } from "./Recipes";
 import { ScheduledTasks } from "./ScheduledTasks";
 import { VoiceDraft, useVoiceShortcut } from "./VoiceDraft";
 import { Deliveries } from "./Deliveries";
-import { WindowBar } from "./WindowBar";
+import { WindowBar, getHost } from "./WindowBar";
 import { WorkspaceHistory } from "./WorkspaceHistory";
 import { WorkSamples } from "./WorkPreview";
 import { ApprovalPrompt, Capabilities, Targets, useNativeTools } from "./NativeTools";
@@ -56,6 +56,8 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "./api";
+import { explicitSkillInstallLink, installRequest } from "./installRequest";
+import { DevMcpOperation } from "./devMcp";
 import { ProviderSettings, type SettingsStatus } from "./ProviderSettings";
 import {
   defaultProviderConfig,
@@ -80,8 +82,37 @@ const BrainPanel = lazy(() =>
 type Modal = "recipes" | "schedules" | "search" | "settings" | "skills" | "new-document" | null;
 type MainPanel = "workspace" | "brain";
 type AccessMode = "ask" | "auto" | "full";
+type DebugRoute = "home" | "files" | "search" | "settings" | "skills" | "schedules" | "brain" | "deliveries";
+const MCP_EDITOR_OPERATION_TIMEOUT_MS = 70_000;
 const isTerminal = (status: Task["status"]) =>
   ["done", "error", "cancelled", "applied", "rejected"].includes(status);
+
+function isElementFullyVisible(element: HTMLElement | null | undefined) {
+  if (!element) return false;
+  const box = element.getBoundingClientRect();
+  let left = Math.max(0, box.left), top = Math.max(0, box.top);
+  let right = Math.min(window.innerWidth, box.right), bottom = Math.min(window.innerHeight, box.bottom);
+  for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
+    const style = getComputedStyle(parent);
+    const clipX = style.overflowX !== "visible";
+    const clipY = style.overflowY !== "visible";
+    if (!clipX && !clipY) continue;
+    const rect = parent.getBoundingClientRect();
+    if (clipX) { left = Math.max(left, rect.left); right = Math.min(right, rect.right); }
+    if (clipY) { top = Math.max(top, rect.top); bottom = Math.min(bottom, rect.bottom); }
+  }
+  return right - left >= box.width - 1 && bottom - top >= box.height - 1;
+}
+
+async function closeDeliveriesDialog() {
+  const dialog = document.querySelector<HTMLDialogElement>('dialog.delivery-list[open]');
+  if (!dialog) return;
+  const close = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"], button[aria-label="关闭"]');
+  if (!close) throw new Error("the Deliveries dialog has no allowlisted close control");
+  close.click();
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  if (dialog.open) throw new Error("the Deliveries dialog did not close");
+}
 
 function summarizeBilling(records: BillingRecord[]) {
   const calls = new Map<number, BillingRecord>();
@@ -335,9 +366,13 @@ const readSettings = (state: AppState | null) => {
   return { config: normalizeProviderConfig(raw), legacyKey: legacy };
 };
 const appsError = "Could not open Lite Cowork Apps. Check that it is installed.";
+const appsUnavailableError = "The Lite App Manager is unavailable. Repair or reinstall Lite Cowork, then try again.";
+const debugFileListSelector = ".artifact-drawer .drawer-file-list";
+const debugFileRowSelector = `${debugFileListSelector} .file-row[data-file-path]`;
 const errorMessages = new Map<string, string>([
   ["Unable to connect", "无法连接。"],
   [appsError, "无法打开 Lite Cowork Apps，请检查是否已安装。"],
+  [appsUnavailableError, "轻应用管理器不可用。请修复或重新安装小一，然后重试。"],
   ["Failed to fetch", "连接失败，请检查网络或本地服务。"],
   ["Task could not be started", "无法启动任务。"],
   ["Folder could not be added", "无法添加文件夹。"],
@@ -437,12 +472,28 @@ function App() {
   const [recipeSource,setRecipeSource]=useState<Task>();
   const [scheduledRecipe,setScheduledRecipe]=useState<Recipe>();
   const [modal, setModal] = useState<Modal>(null);
+  const [skillsReturnToSettings, setSkillsReturnToSettings] = useState(false);
+  const [skillsReturnToRecipes, setSkillsReturnToRecipes] = useState(false);
+  const [skillInstallBusy, setSkillInstallBusy] = useState(false);
+  const [skillInstallInline, setSkillInstallInline] = useState(false);
+  const [skillLinkAwaiting, setSkillLinkAwaiting] = useState(false);
+  const [skillInstallError, setSkillInstallError] = useState("");
+  const [skillInstallNotice, setSkillInstallNotice] = useState("");
+  const [skillInstallSource, setSkillInstallSource] = useState<"link" | "folder">("folder");
+  const [skillInstallLinkValue, setSkillInstallLinkValue] = useState("");
+  const [skillInstallPreview, setSkillInstallPreview] = useState<{
+    name: string; sourceName: string; description: string; fileCount: number; totalBytes: number; previewId: string; fixture?: boolean;
+    repository?: string; skillPath?: string; commit?: string; source?: "link" | "folder";
+  }>();
+  const skillLinkRequestSequence = useRef(0);
+  const skillLinkRequestContext = useRef("");
   const [activePanel, setActivePanel] = useState<MainPanel>("workspace");
   const [accessMode, setAccessMode] = useState<AccessMode>("ask");
   const [accessLoaded, setAccessLoaded] = useState(false);
   const [accessSaving, setAccessSaving] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const fileListScrollTop = useRef({top: 0, atBottom: false});
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [workspace, setWorkspace] = useState("");
@@ -458,6 +509,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [openingApps, setOpeningApps] = useState(false);
+  const [appsManagerLaunchState, setAppsManagerLaunchState] = useState<"idle"|"starting"|"started"|"failed">("idle");
+  const appsOpenAttempt = useRef<Promise<boolean> | null>(null);
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.installedApps>>["apps"]>([]);
   const appsAvailable = !!state?.appsAvailable;
   useEffect(() => {
@@ -588,7 +641,9 @@ function App() {
       setAuthError("");
       setRefreshFailure(null);
       setWorkspace((old) =>
-        old && next.workspaces.some((w) => w.id === old)
+        next.debugMCP && next.debugMCPWorkspace && next.workspaces.some((w) => w.id === next.debugMCPWorkspace)
+          ? next.debugMCPWorkspace
+          : old && next.workspaces.some((w) => w.id === old)
           ? old
           : next.workspaces[0]?.id || "",
       );
@@ -781,9 +836,98 @@ function App() {
   }, [allowedEngineKey]);
   const [writeFolder,setWriteFolder] = useState("");
   const activeFolder=state?.workspaces.find(w=>w.id===workspace);
+  skillLinkRequestContext.current = `${workspace}\u0000${selected || ""}\u0000${current?.id || ""}`;
   useEffect(()=>setWriteFolder(""),[workspace,selected,accessMode,repeatOf]);
+  useEffect(() => {
+    skillLinkRequestSequence.current++;
+    const preview = skillInstallPreview;
+    if (preview?.source === "link") void api.cancelSkillPreview(preview.previewId).catch(() => {});
+    setSkillInstallInline(false);
+    setSkillLinkAwaiting(false);
+    setSkillInstallPreview(undefined);
+    setSkillInstallError("");
+    setSkillInstallNotice("");
+  }, [selected, current?.id]);
   const submit = async (withoutTab=false) => {
-    if (!prompt.trim() || (!workspace && !asking) || busy || uploads > 0 || submitting.current) return;
+    if (!prompt.trim() || busy || skillInstallBusy || uploads > 0 || submitting.current) return;
+    const trimmedPrompt = prompt.trim();
+    const bareLink = /^(?:https?|ftp|file):\/\/\S+[。.!！]?$/i.test(trimmedPrompt);
+    const skillLink = explicitSkillInstallLink(prompt) || (skillLinkAwaiting && bareLink ? trimmedPrompt.replace(/[。.!！]+$/, "") : undefined);
+    if (skillLink) {
+      const requestId = ++skillLinkRequestSequence.current;
+      const requestContext = skillLinkRequestContext.current;
+      const previousPreview = skillInstallPreview;
+      if (previousPreview?.source === "link") {
+        try { await api.cancelSkillPreview(previousPreview.previewId); }
+        catch {
+          setSkillInstallError(lang === "zh" ? "上一个技能审核尚未取消，请重试。" : "The previous Skill review could not be cancelled. Try again.");
+          setSkillInstallInline(true);
+          return;
+        }
+      }
+      setSkillInstallError("");
+      setSkillInstallNotice("");
+      setSkillInstallPreview(undefined);
+      setSkillInstallSource("link");
+      setSkillInstallLinkValue(skillLink);
+      setSkillInstallInline(true);
+      setSkillLinkAwaiting(false);
+      setPrompt("");
+      setSkillInstallBusy(true);
+      try {
+        const result = await api.inspectSkillLink(skillLink);
+        if (!result.previewId || !result.name) throw new Error("The GitHub Skill could not be reviewed.");
+        if (requestId !== skillLinkRequestSequence.current || requestContext !== skillLinkRequestContext.current) {
+          await api.cancelSkillPreview(result.previewId).catch(() => {});
+          return;
+        }
+        setSkillInstallPreview({ name: result.name, sourceName: result.sourceName || result.name,
+          description: result.description || "", fileCount: result.fileCount || 0,
+          totalBytes: result.totalBytes || 0, previewId: result.previewId, repository: result.repository,
+          skillPath: result.skillPath, commit: result.commit, source: "link" });
+      } catch {
+        if (requestId === skillLinkRequestSequence.current && requestContext === skillLinkRequestContext.current) {
+          setSkillInstallError(lang === "zh" ? "无法读取此公开 GitHub 技能。请检查链接，或改为选择本地文件夹。" : "Could not read this public GitHub Skill. Check the link or choose a local folder.");
+        }
+      } finally {
+        if (requestId === skillLinkRequestSequence.current) setSkillInstallBusy(false);
+      }
+      return;
+    }
+    if (skillLinkAwaiting) {
+      setSkillLinkAwaiting(false);
+      setSkillInstallInline(false);
+      setSkillInstallNotice("");
+    }
+    const install = installRequest(prompt);
+    if (install === "skill") {
+      setSkillInstallError("");
+      setSkillInstallNotice("");
+      setSkillInstallPreview(undefined);
+      setSkillInstallInline(true);
+      setSkillLinkAwaiting(true);
+      setSkillInstallNotice(lang === "zh" ? "请粘贴技能的 GitHub 链接。" : "Paste the Skill’s GitHub link.");
+      setPrompt("");
+      return;
+    }
+    if (install === "liteapp") {
+      if (!appsAvailable) {
+        setError(appsUnavailableError);
+        return;
+      }
+      if (await openApps()) setPrompt("");
+      return;
+    }
+    if (skillInstallPreview?.source === "link") {
+      try { await api.cancelSkillPreview(skillInstallPreview.previewId); }
+      catch {
+        setSkillInstallError(lang === "zh" ? "技能审核尚未取消，请重试或先取消审核。" : "The Skill review is still active. Retry or cancel it first.");
+        return;
+      }
+      setSkillInstallPreview(undefined);
+      setSkillInstallInline(false);
+    }
+    if (!workspace && !asking) return;
     if (previewDirty) {
       setError(lang === "zh" ? "请先保存或关闭预览中的修改，再发送任务。" : "Save or close your edited preview before sending this task.");
       return;
@@ -1034,7 +1178,7 @@ function App() {
     return window.confirm(lang === "zh" ? "放弃尚未保存的修改吗？" : "Discard unsaved changes?");
   };
   const closeDrawer = () => {
-    if (!confirmExit()) return;
+    if (!confirmExit()) return false;
     setPreviewDirty(false);
     setDrawer(false);
     setDrawerExpanded(false);
@@ -1042,6 +1186,28 @@ function App() {
     setWorkspaceFile(false);
     setFileQuery("");
     input.current?.focus();
+    return true;
+  };
+  const returnToFileList = async () => {
+    if (!confirmExit()) return false;
+    const path = file;
+    const fromWorkspace = workspaceFile;
+    setPreviewDirty(false);
+    setFile("");
+    setWorkspaceFile(false);
+    setPreviewTask(undefined);
+    setActivePanel("workspace");
+    setDrawer(true);
+    await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const row = Array.from(document.querySelectorAll<HTMLButtonElement>(debugFileRowSelector))
+      .find(button => button.dataset.filePath === path && button.dataset.workspaceFile === String(fromWorkspace));
+    const list = document.querySelector<HTMLElement>(debugFileListSelector);
+    if (list && row) {
+      list.scrollTop = fileListScrollTop.current.atBottom ? list.scrollHeight : fileListScrollTop.current.top;
+      fileListScrollTop.current = {top: list.scrollTop, atBottom: list.scrollTop >= Math.max(0, list.scrollHeight - list.clientHeight) - 1};
+      row.focus({preventScroll:true});
+    }
+    return true;
   };
   const showFile = (path: string, staged = false) => {
     const sourceTask = staged ? current?.id : undefined;
@@ -1049,6 +1215,8 @@ function App() {
       if (!confirmExit()) return false;
       setPreviewDirty(false);
     }
+    const list = document.querySelector<HTMLElement>(debugFileListSelector);
+    if (list) fileListScrollTop.current = {top: list.scrollTop, atBottom: list.scrollTop >= Math.max(0, list.scrollHeight - list.clientHeight) - 1};
     setActivePanel("workspace");
     setFile(path);
     setPreviewTask(sourceTask);
@@ -1161,6 +1329,843 @@ function App() {
   const drawerFiles = files.filter(path => path.toLowerCase().includes(query));
   const drawerChanges = current?.changes.filter(change => change.path.toLowerCase().includes(query)) ?? [];
 
+  const [debugMcpDialog,setDebugMcpDialog] = useState<string|null>(null);
+  const [debugMcpError,setDebugMcpError] = useState("");
+  const [debugWindowState,setDebugWindowState] = useState<"unknown"|"normal"|"maximized">("unknown");
+  const [debugZoom,setDebugZoom] = useState(100);
+  const [debugFocusEpoch,setDebugFocusEpoch] = useState(0);
+  const debugNavigationStack = useRef<Array<{activePanel:MainPanel;selected:string|null;drawer:boolean;file:string;workspaceFile:boolean;modal:Modal;settingsEntry:"general"|"model"|"submit"}>>([]);
+  const debugStateRef = useRef<Record<string, unknown>>({});
+  void debugFocusEpoch;
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const focusRegion = focused?.closest("[role=dialog]") ? "dialog" : focused?.closest(".sidebar") ? "sidebar" : focused?.closest("main") ? "main" : "other";
+  const selectedCell = document.querySelector<HTMLInputElement>('.office-workbook td.selected input[data-testid^="office-cell-"]');
+  const selectedCellElement = selectedCell?.closest<HTMLElement>('td');
+  const activeCellAddress = selectedCell?.dataset.testid?.slice('office-cell-'.length) || '';
+  const selectionInViewport = isElementFullyVisible(selectedCellElement);
+  debugStateRef.current = {
+    page: document.querySelector('dialog.delivery-list[open]') ? "dialog:deliveries" : modal ? `dialog:${modal}` : nativeDocument ? "native-document" : file ? "file-preview" : activePanel,
+    activePanel,
+    section: modal === "settings" ? settingsEntry : "",
+    settingsArea: modal === "settings" ? document.querySelector<HTMLButtonElement>('.modal-card[role="dialog"][data-debug-dialog="settings"] .settings-layout nav button[aria-current="location"]')?.dataset.settingsArea || "" : "",
+    selectionPresent: !!activeCellAddress || !!selected,
+    selectionKind: activeCellAddress ? "spreadsheet-cell" : selected ? "task" : "none",
+    selectionInViewport,
+    activeCellAddress,
+    documentOpen: !!file || !!nativeDocument,
+    documentKind: file ? file.split(".").pop()?.toLowerCase() || "unknown" : nativeDocument ? nativeDocument.name.split(".").pop()?.toLowerCase() || "native" : "none",
+    activeDocumentParagraph: 0,
+    suggestionOpen: false,
+    suggestionPending: false,
+    suggestionRequestAvailable: false,
+    scrollRegion: "none",
+    scrollAtTop: true,
+    scrollAtBottom: true,
+    refreshFailed: !!refreshFailure,
+    loopbackAITest: Boolean(state?.loopbackAITest),
+    intentMode: document.querySelector<HTMLElement>('[data-testid="intent-ask"]')?.getAttribute("aria-pressed") === "true" ? "ask" : "work",
+    askModePressed: document.querySelector<HTMLElement>('[data-testid="intent-ask"]')?.getAttribute("aria-pressed") === "true",
+    draftPresent: prompt.length > 0,
+    draftLength: prompt.length,
+    settingsPanel: modal === "settings" ? (() => {
+      if (settingsEntry === "model") return "model";
+      const dialog = document.querySelector<HTMLElement>('.modal-card[role="dialog"][data-debug-dialog="settings"]');
+      const pane = dialog?.querySelector<HTMLElement>(".settings-pane");
+      if (!pane) return "general";
+      const activeArea = dialog?.querySelector<HTMLElement>('.settings-layout nav button[aria-current="location"]')?.dataset.settingsArea || "general";
+      return activeArea;
+    })() : "",
+    settingsTarget: modal === "settings" ? (() => {
+      const dialog = document.querySelector<HTMLElement>('.modal-card[role="dialog"][data-debug-dialog="settings"]');
+      const pane = dialog?.querySelector<HTMLElement>(".settings-pane");
+      if (!pane) return "none";
+      const activeArea = dialog?.querySelector<HTMLElement>('.settings-layout nav button[aria-current="location"]')?.dataset.settingsArea;
+      if (activeArea !== "agent") return "none";
+      const bounds = pane.getBoundingClientRect();
+      const visible = (selector: string) => {
+        const item = pane.querySelector<HTMLElement>(selector);
+        if (!item) return Number.POSITIVE_INFINITY;
+        const rect = item.getBoundingClientRect();
+        return rect.bottom <= bounds.top || rect.top >= bounds.bottom ? Number.POSITIVE_INFINITY : 0;
+      };
+      const toolsVisible = Number.isFinite(visible(".settings-tools"));
+      const permissionsVisible = Number.isFinite(visible(".access-mode-group"));
+      return toolsVisible && permissionsVisible ? "both" : toolsVisible ? "tools" : permissionsVisible ? "permissions" : "none";
+    })() : "",
+    providerReady: Boolean(state?.settings?.ready ?? state?.ready),
+		selectedModelLabel: state?.loopbackAITest
+		  ? (document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.title || document.querySelector<HTMLButtonElement>('[data-testid="model-link"]')?.textContent?.trim() || "")
+		  : undefined,
+		skillInstallPreviewPresent: Boolean(skillInstallPreview),
+		skillInstallInline,
+		skillLinkAwaiting,
+		skillInstallPreviewDetails: skillInstallPreview ? {name:skillInstallPreview.name,sourceName:skillInstallPreview.sourceName,fileCount:skillInstallPreview.fileCount,totalBytes:skillInstallPreview.totalBytes,repository:skillInstallPreview.repository,skillPath:skillInstallPreview.skillPath,commit:skillInstallPreview.commit,source:skillInstallPreview.source} : null,
+		skillInstallNoticePresent: Boolean(skillInstallNotice),
+		appsManagerLaunchState,
+    taskRunning: Boolean(current && !isTerminal(current.status)),
+    taskStopping: Boolean(document.querySelector(".stop-button:disabled")),
+    accessMode: ["ask", "auto", "full"].includes(accessMode) ? accessMode : "unknown",
+    drawerOpen: drawer,
+    fileListCount: document.querySelectorAll(debugFileRowSelector).length,
+    searchActive: !!fileQuery.trim(),
+    searchResultCount: drawerFiles.length,
+    availableActions: ["navigate", "back", "screen_state", "screenshot", "list_files", "search", "edit_cell", "cancel", "discard", "resolve_discard", "save_copy", "reopen", "set_zoom", "set_window_state", "open_suggestion", "cancel_suggestion", "scroll_to", "set_draft", "clear_draft", "set_panel", "preview_skill_fixture", "cancel_skill_fixture", "confirm_skill_fixture", "open_apps_manager", ...(state?.debugMCP ? ["preview_public_skill_link_sample", "submit_public_skill_link_chat_sample", "confirm_public_skill_link_chat_sample", "cancel_public_skill_link_sample"] : [])],
+    dialog: debugMcpDialog || (document.querySelector('dialog.delivery-list[open]') ? "deliveries" :
+      document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || modal || null),
+    dialogOpen: !!debugMcpDialog || !!document.querySelector('[role="dialog"]') || !!document.querySelector('dialog.delivery-list[open]'),
+    dirty: previewDirty || nativeDirty,
+    busy,
+    error: error || authError || debugMcpError,
+    focus: {region: focusRegion, kind: focused?.tagName.toLowerCase() || "none", testId: ["open-documents","open-settings","nav-search","nav-brain","nav-skills","nav-schedules","new-task","workspace-file-row","office-text-run","suggest-open","suggest-instruction","suggest-cancel","model-link","access-link","manage-skills"].includes(focused?.dataset.testid || "") ? focused?.dataset.testid : ""},
+    zoomPercent: debugZoom,
+    windowState: debugWindowState,
+    viewportWidth: window.innerWidth,
+    viewportHeight: window.innerHeight,
+  };
+  const handledDebugCommands = useRef(new Set<string>());
+  const captureWaiters = useRef(new Map<string, {resolve:(value:string)=>void;reject:(reason:Error)=>void}>());
+  useEffect(() => {
+    const receive = (event: Event) => {
+      const value = (event as CustomEvent<string>).detail;
+      if (typeof value !== "string" || !value.startsWith("lc:mcp-frame:")) return;
+      const split = value.indexOf(":", "lc:mcp-frame:".length);
+      if (split < 0) return;
+      const id = value.slice("lc:mcp-frame:".length, split);
+      const data = value.slice(split + 1);
+      const waiter = captureWaiters.current.get(id);
+      if (!waiter) return;
+      captureWaiters.current.delete(id);
+      if (!data.startsWith("data:image/png;base64,")) waiter.reject(new Error("host returned an invalid PNG frame"));
+      else waiter.resolve(data.slice("data:image/png;base64,".length));
+    };
+    window.addEventListener("lile-host-message", receive);
+    return () => window.removeEventListener("lile-host-message", receive);
+  }, []);
+  useEffect(() => {
+    const focusChanged = () => setDebugFocusEpoch(value => value + 1);
+    const hostMessage = (event: Event) => {
+      const value = (event as CustomEvent<string>).detail;
+      if (value === "lc:normal" || value === "lc:maximized") setDebugWindowState(value === "lc:maximized" ? "maximized" : "normal");
+      if (typeof value === "string" && value.startsWith("lc:zoom:")) {
+        const percent = Number(value.slice("lc:zoom:".length));
+        if (Number.isInteger(percent) && percent >= 50 && percent <= 200) setDebugZoom(percent);
+      }
+    };
+    document.addEventListener("focusin", focusChanged);
+    window.addEventListener("lile-host-message", hostMessage);
+    return () => { document.removeEventListener("focusin", focusChanged); window.removeEventListener("lile-host-message", hostMessage); };
+  }, []);
+  useEffect(() => {
+    const controlWorkspace = state?.debugMCPWorkspace;
+    if (!state?.debugMCP || !controlWorkspace || !state.local || workspace !== controlWorkspace) return;
+    let cancelled = false;
+    let timer = 0;
+    const statePayload = () => {
+      const cell = document.querySelector<HTMLInputElement>('.office-workbook td.selected input[data-testid^="office-cell-"]');
+      const visible = isElementFullyVisible(cell?.closest<HTMLElement>('td'));
+      const address = cell?.dataset.testid?.slice('office-cell-'.length) || "";
+      const state = debugStateRef.current;
+      const deliveriesOpen = !!document.querySelector('dialog.delivery-list[open]');
+      const docxEditor = document.querySelector<HTMLElement>('.office-editor[data-office-kind="docx"]');
+      const fileList = document.querySelector<HTMLElement>(debugFileListSelector);
+      const textRuns = docxEditor ? Array.from(docxEditor.querySelectorAll<HTMLTextAreaElement>('textarea[data-testid="office-text-run"]')) : [];
+      const focusedRun = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>(".office-text-run") : null;
+      const activeParagraph = focusedRun ? textRuns.findIndex(run => run.closest(".office-text-run") === focusedRun) + 1 : 0;
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusRegion = focused?.closest("[role=dialog]") ? "dialog" : focused?.closest(".sidebar") ? "sidebar" : focused?.closest("main") ? "main" : "other";
+      const focusTestId = ["open-documents","open-settings","nav-search","nav-brain","nav-skills","nav-schedules","nav-deliveries","new-task","workspace-file-row","office-text-run","suggest-open","suggest-instruction","suggest-cancel"].includes(focused?.dataset.testid || "") ? focused?.dataset.testid : "";
+      const fileListCount = document.querySelectorAll(debugFileRowSelector).length;
+      const suggestion = docxEditor?.querySelector<HTMLElement>('.selection-assist[data-suggest-open="true"]');
+      // SettingsLayout owns its active tab state. Its scroll updates do not
+      // rerender App, so the render-time snapshot above can lag behind the
+      // actual settings pane. Read the visible section directly for each MCP
+      // state response and acknowledgement.
+      const settingsDialog = document.querySelector<HTMLElement>('.modal-card[role="dialog"][data-debug-dialog="settings"]');
+      const activeDebugDialog = document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || null;
+      const settingsPane = settingsDialog?.querySelector<HTMLElement>(".settings-pane");
+      const settingsBounds = settingsPane?.getBoundingClientRect();
+      const activeSectionButton = settingsDialog?.querySelector<HTMLButtonElement>('.settings-layout nav button[aria-current="location"]');
+      const visibleSettingsArea = activeSectionButton?.dataset.settingsArea || (settingsPane && settingsBounds
+        ? Array.from(settingsPane.querySelectorAll<HTMLElement>("[data-section]")).filter(section => section.getBoundingClientRect().top <= settingsBounds.top + 32).at(-1)?.dataset.section || "general"
+        : "");
+      const visibleSettingsTarget = (() => {
+        if (!settingsPane || !settingsBounds || visibleSettingsArea !== "agent") return "none";
+        const intersects = (selector: string) => {
+          const item = settingsPane.querySelector<HTMLElement>(selector);
+          if (!item) return false;
+          const rect = item.getBoundingClientRect();
+          return rect.bottom > settingsBounds.top && rect.top < settingsBounds.bottom;
+        };
+        const tools = intersects(".settings-tools");
+        const permissions = intersects(".access-mode-group");
+        return tools && permissions ? "both" : tools ? "tools" : permissions ? "permissions" : "none";
+      })();
+      // Native <dialog> open/close changes can precede React's next render.
+      // Re-read this state at acknowledgement time so a fast navigation/back
+      // pair cannot return the previous render's dialog status.
+      const dialog = deliveriesOpen ? "deliveries" : activeDebugDialog;
+      const priorPage = typeof state.page === "string" ? state.page : "workspace";
+      const page = deliveriesOpen ? "dialog:deliveries" : activeDebugDialog ? `dialog:${activeDebugDialog}` : priorPage.startsWith("dialog:") ? (state.activePanel || "workspace") : priorPage;
+      const scrollRegion = docxEditor ? "docx-editor" : fileList ? "file-list" : "none";
+      const scrollTop = docxEditor ? docxEditor.scrollTop : fileList?.scrollTop || 0;
+      const scrollHeight = docxEditor ? docxEditor.scrollHeight : fileList?.scrollHeight || 0;
+      const clientHeight = docxEditor ? docxEditor.clientHeight : fileList?.clientHeight || 0;
+      const askModeButton = document.querySelector<HTMLElement>('[data-testid="intent-ask"]');
+      const askModePressed = askModeButton?.getAttribute("aria-pressed") === "true";
+      const availableActions = state.loopbackAITest === true && Array.isArray(state.availableActions)
+        ? [...state.availableActions, "set_ask_mode", "submit_ask", "stop_ask"]
+        : state.availableActions;
+      return {...state, page, dialog, dialogOpen: deliveriesOpen || !!activeDebugDialog, settingsArea: settingsDialog ? visibleSettingsArea : "", settingsPanel: settingsDialog ? (state.section === "model" ? "model" : state.section === "submit" ? "submit" : visibleSettingsArea || "general") : "", settingsTarget: settingsDialog ? visibleSettingsTarget : "", savedDraftCount: document.querySelectorAll('[data-testid="saved-project-draft"]').length, intentMode: askModeButton ? (askModePressed ? "ask" : "work") : "unknown", askModePressed, availableActions, focus: {region:focusRegion,kind:focused?.tagName.toLowerCase()||"none",testId:focusTestId}, fileListCount, fileListScrollTop: fileList?.scrollTop || 0, activeCellAddress: address, selectionPresent: !!address || !!state.selectionPresent, selectionKind: address ? "spreadsheet-cell" : state.selectionKind, selectionInViewport: visible, activeDocumentParagraph: activeParagraph, suggestionOpen: !!suggestion, suggestionPending: suggestion?.dataset.suggestPending === "true", suggestionRequestAvailable: !!suggestion?.querySelector('[data-testid="suggest-send"]'), scrollRegion, scrollAtTop: scrollTop <= 1, scrollAtBottom: scrollTop >= Math.max(0, scrollHeight - clientHeight) - 1, workspace: controlWorkspace};
+    };
+    const syncState = async () => {
+      try { await api.debugMcpState(controlWorkspace, statePayload()); } catch { /* Opt-in endpoint remains unavailable outside the enabled host. */ }
+    };
+    const capture = (id: string) => new Promise<string>((resolve,reject) => {
+      const bridge = getHost();
+      if (!bridge) { reject(new Error("native WebView2 host is unavailable")); return; }
+      const timeout = window.setTimeout(() => { captureWaiters.current.delete(id); reject(new Error("native screenshot timed out")); }, 10000);
+      captureWaiters.current.set(id,{resolve:value=>{window.clearTimeout(timeout);resolve(value)},reject:error=>{window.clearTimeout(timeout);reject(error)}});
+      bridge.postMessage(`lc:mcp-capture:${id}`);
+    });
+    const runEditorOperation = (operation: Omit<DevMcpOperation,"id">) => new Promise<{ok:boolean;error?:string;path?:string;dialog?:string|null}>((resolve,reject) => {
+      const id = `dev-mcp-${crypto.randomUUID()}`;
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => { controller.abort(); window.removeEventListener("lile-dev-mcp-result",receive); reject(new Error("app editor operation timed out after 70 seconds")); },MCP_EDITOR_OPERATION_TIMEOUT_MS);
+      const receive = (event: Event) => {
+        const result = (event as CustomEvent<{id:string;ok:boolean;error?:string;path?:string;dialog?:string|null}>).detail;
+        if (result?.id !== id) return;
+        window.clearTimeout(timeout); window.removeEventListener("lile-dev-mcp-result",receive);
+        resolve(result);
+      };
+      window.addEventListener("lile-dev-mcp-result",receive);
+      window.dispatchEvent(new CustomEvent<DevMcpOperation>("lile-dev-mcp-operation",{detail:{...operation,id,signal:controller.signal}}));
+    });
+    const settle = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    const waitForDebugDialog = (name: string | null) => new Promise<void>((resolve, reject) => {
+      const started = performance.now();
+      const check = () => {
+        const active = document.querySelector<HTMLElement>('[role="dialog"][data-debug-dialog]')?.dataset.debugDialog || null;
+        if (active === name) resolve();
+        else if (performance.now() - started > 3000) reject(new Error(name ? `the ${name} dialog did not reach the requested state` : "the dialog did not close through its normal control"));
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    });
+    const waitForMcpReady = (selector: string, label: string) => new Promise<void>((resolve,reject) => {
+      const began = performance.now();
+      const check = () => {
+        if (document.querySelector(selector)) resolve();
+        else if (performance.now() - began > 10000) reject(new Error(`${label} did not register its development MCP listener`));
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    });
+    const waitForMcpGone = (selector: string, label: string) => new Promise<void>((resolve,reject) => {
+      const began = performance.now();
+      const check = () => {
+        if (!document.querySelector(selector)) resolve();
+        else if (performance.now() - began > 10000) reject(new Error(`${label} did not close through its normal control`));
+        else requestAnimationFrame(check);
+      };
+      requestAnimationFrame(check);
+    });
+    const hostBridge = getHost();
+    const process = async (command: {id:string;action:string;path?:string;args?:Record<string,string>}) => {
+      if (handledDebugCommands.current.has(command.id)) return;
+      handledDebugCommands.current.add(command.id);
+      try {
+        if (command.action === "navigate_page") {
+          const destination = command.args?.destination as DebugRoute;
+          if (!("home files search settings skills schedules brain deliveries".split(" ").includes(destination))) throw new Error("destination is outside the app navigation allowlist");
+          const section = command.args?.section || "general";
+          if (command.args?.section && (destination !== "settings" || !["general","model","submit"].includes(section))) throw new Error("settings section is outside the allowlist");
+          if (modal && !(modal === "settings" && ["skills","brain","settings"].includes(destination))) throw new Error("close the current dialog before navigating");
+          const preservesUnderlyingPage = new Set<DebugRoute>(["settings","skills","search","schedules","deliveries"]).has(destination);
+          debugNavigationStack.current.push({activePanel,selected,drawer,file,workspaceFile,modal,settingsEntry});
+          if (file && destination !== "files" && !preservesUnderlyingPage && previewDirty) { debugNavigationStack.current.pop(); throw new Error("unsaved workbook changes; use discard to review the confirmation before navigating"); }
+          if (file && destination !== "files" && !preservesUnderlyingPage && !closeDrawer()) { debugNavigationStack.current.pop(); throw new Error("navigation was cancelled by the current unsaved changes dialog"); }
+          if (destination === "settings") {
+            if (modal === "settings") {
+              setSettingsEntry((command.args?.section || "general") as "general"|"model"|"submit");
+            } else {
+              returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              await openSettings((command.args?.section || "general") as "general"|"model"|"submit");
+            }
+          } else if (modal === "settings" && destination === "skills") {
+            const openSkills = document.querySelector<HTMLButtonElement>('[data-testid="manage-skills"]');
+            if (!openSkills || openSkills.disabled) throw new Error("the normal Manage skills control is unavailable");
+            openSkills.scrollIntoView({block:"nearest"});
+            await settle();
+            openSkills.click();
+            await waitForDebugDialog("skills");
+          } else if (modal === "settings" && destination === "brain") {
+            (document.querySelector<HTMLButtonElement>('[data-testid="manage-memory"]'))?.click();
+          } else {
+            const nav = {home:"new-task",files:"open-documents",search:"nav-search",skills:"nav-skills",schedules:"nav-schedules",brain:"nav-brain",deliveries:"nav-deliveries"}[destination];
+            const button = nav ? document.querySelector<HTMLButtonElement>(`button[data-testid="${nav}"]`) : null;
+            if (!button || button.disabled) throw new Error("the requested app navigation entry is unavailable");
+            button.click();
+            if (destination === "deliveries") {
+              await new Promise<void>((resolve, reject) => {
+                const started = performance.now();
+                const check = () => {
+                  if (document.querySelector('dialog.delivery-list[open]')) resolve();
+                  else if (performance.now() - started > 3000) reject(new Error("Deliveries navigation did not open its dialog"));
+                  else requestAnimationFrame(check);
+                };
+                requestAnimationFrame(check);
+              });
+            }
+          }
+          await settle();
+        } else if (command.action === "preview_skill_fixture") {
+          if (!state?.debugMCP || modal !== "skills") throw new Error("open the Skills manager in the isolated development profile first");
+          if (skillInstallBusy || skillInstallPreview) throw new Error("finish or cancel the current Skill review first");
+          setSkillInstallBusy(true);
+          setSkillInstallError("");
+          setSkillInstallNotice("");
+          try {
+            const result = await api.debugMcpSkillFixturePreview(controlWorkspace);
+            setSkillInstallPreview({
+              name: result.name, sourceName: result.sourceName, description: result.description,
+              fileCount: result.fileCount, totalBytes: result.totalBytes, previewId: result.previewId, fixture: true,
+            });
+          } finally {
+            setSkillInstallBusy(false);
+          }
+          await waitForMcpReady('[data-testid="confirm-install-skill"]', "fixed Skill review");
+        } else if (command.action === "cancel_skill_fixture") {
+          if (!skillInstallPreview?.fixture) throw new Error("the fixed Skill review is not open");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="cancel-install-skill"]');
+          if (!button || button.disabled) throw new Error("the normal Skill review Cancel control is unavailable");
+          button.click();
+          await waitForMcpReady('[data-debug-skill-preview="closed"]', "cancelled Skill review");
+        } else if (command.action === "confirm_skill_fixture") {
+          if (!skillInstallPreview?.fixture) throw new Error("the fixed Skill review is not open");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="confirm-install-skill"]');
+          if (!button || button.disabled) throw new Error("the normal Skill review confirmation is unavailable");
+          button.click();
+          await waitForMcpReady('[data-testid="skill-install-notice"]', "Skill install result");
+        } else if (command.action === "preview_public_skill_link_sample") {
+          if (!state?.debugMCP || (modal !== "skills" && modal !== "recipes")) throw new Error("the fixed public Skill link sample is available only in an explicitly isolated development profile");
+          if (skillInstallBusy || skillInstallPreview) throw new Error("finish or cancel the current Skill review first");
+          if (modal === "recipes") {
+            const entry = document.querySelector<HTMLButtonElement>('[data-testid="install-skill-from-my-skills"]');
+            if (!entry || entry.disabled) throw new Error("the normal My skills Install skill control is unavailable");
+            entry.click();
+            await waitForDebugDialog("skills");
+          }
+          setSkillInstallSource("link");
+          setSkillInstallLinkValue("https://github.com/nicoloboschi/my-skills/tree/7ccb98a9db752e3dfad7656f734cfcc4a4b43248/skills/nocrap");
+          await settle();
+          const linkInput = document.querySelector<HTMLInputElement>('[data-testid="skill-install-link"]');
+          const previewButton = document.querySelector<HTMLButtonElement>('[data-testid="preview-skill-link"]');
+          if (!linkInput || !previewButton || previewButton.disabled) throw new Error("the normal public Skill link preview controls are unavailable");
+          linkInput.focus();
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          setter?.call(linkInput, "https://github.com/nicoloboschi/my-skills/tree/7ccb98a9db752e3dfad7656f734cfcc4a4b43248/skills/nocrap");
+          linkInput.dispatchEvent(new Event("input", { bubbles: true }));
+          linkInput.dispatchEvent(new Event("change", { bubbles: true }));
+          await settle();
+          const readyPreviewButton = document.querySelector<HTMLButtonElement>('[data-testid="preview-skill-link"]');
+          if (!readyPreviewButton || readyPreviewButton.disabled) throw new Error("the public Skill link preview control is not ready");
+          readyPreviewButton.click();
+          await waitForMcpReady('[data-debug-skill-preview="open"]', "public GitHub Skill review");
+        } else if (command.action === "cancel_public_skill_link_sample") {
+          if (!state?.debugMCP) throw new Error("the fixed public Skill review is available only in an isolated development profile");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="chat-cancel-skill-install"], [data-testid="cancel-skill-link-wait"], [data-testid="cancel-install-skill"]');
+          if (!button || button.disabled) throw new Error("the normal Skill review Cancel control is unavailable");
+          button.click();
+          if (button.dataset.testid === "cancel-skill-link-wait" || button.dataset.testid === "chat-cancel-skill-install") {
+            await waitForMcpGone('[data-testid="chat-skill-install"]', "cancelled public Skill chat review");
+          } else {
+            await waitForMcpReady('[data-debug-skill-preview="closed"]', "cancelled public Skill review");
+          }
+        } else if (command.action === "submit_public_skill_link_chat_sample") {
+          if (!state?.debugMCP || modal || skillInstallBusy) throw new Error("the fixed chat sample is available only with the isolated composer ready");
+          const phase = command.args?.choice;
+          if (phase !== "request" && phase !== "url" && phase !== "direct") throw new Error("choose one fixed chat sample phase");
+          if (phase === "url" && !document.querySelector('[data-testid="cancel-skill-link-wait"]')) throw new Error("the composer is not waiting for a Skill link");
+          if (phase !== "request" && document.querySelector('[data-testid="chat-confirm-skill-install"]')) throw new Error("cancel the existing public Skill review first");
+          const textarea = input.current;
+          const setter = textarea && Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+          if (!textarea || !setter || textarea.readOnly) throw new Error("the normal task composer is unavailable");
+          const sampleURL = "https://github.com/nicoloboschi/my-skills/tree/7ccb98a9db752e3dfad7656f734cfcc4a4b43248/skills/nocrap";
+          const sampleText = phase === "request" ? "帮我安装这一个技能"
+            : phase === "url" ? sampleURL
+              : `帮我安装这一个技能 ${sampleURL}`;
+          textarea.focus({preventScroll:true});
+          setter.call(textarea, sampleText);
+          textarea.dispatchEvent(new Event("input", {bubbles:true}));
+          await settle();
+          const send = document.querySelector<HTMLButtonElement>(".composer-right .send-button:not(.stop-button)");
+          if (!send || send.disabled) throw new Error("the normal composer Send control is unavailable");
+          send.click();
+          await waitForMcpReady(phase === "request" ? '[data-testid="cancel-skill-link-wait"]' : '[data-testid="chat-confirm-skill-install"]',
+            phase === "request" ? "waiting for a public Skill link" : "public Skill chat review");
+        } else if (command.action === "confirm_public_skill_link_chat_sample") {
+          if (!state?.debugMCP || !document.querySelector('[data-testid="chat-confirm-skill-install"]')) throw new Error("the fixed inline Skill review is not open");
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="chat-confirm-skill-install"]');
+          if (!button || button.disabled) throw new Error("the inline Skill confirmation is unavailable");
+          button.click();
+          await waitForMcpReady('[data-testid="chat-skill-install"] [role="status"]', "confirmed public Skill install result");
+        } else if (command.action === "open_apps_manager") {
+          const button = document.querySelector<HTMLButtonElement>('[data-testid="apps-action"]');
+          if (!button || button.disabled) throw new Error("the normal Manage apps control is unavailable");
+          button.click();
+          const attempt = appsOpenAttempt.current;
+          if (!attempt || !(await attempt)) throw new Error("Lite App Manager did not report a successful native launch");
+          await settle();
+        } else if (command.action === "set_zoom") {
+          const percent = Number(command.args?.percent);
+          if (!Number.isInteger(percent) || percent < 50 || percent > 200 || !hostBridge) throw new Error("native WebView zoom is unavailable or outside 50–200 percent");
+          await new Promise<void>((resolve,reject) => {
+            const expected = `lc:zoom:${percent}`;
+            const timeout = window.setTimeout(() => { window.removeEventListener("lile-host-message",receive); reject(new Error("native host did not confirm zoom")); },3000);
+            const receive = (event: Event) => { if ((event as CustomEvent<string>).detail !== expected) return; window.clearTimeout(timeout); window.removeEventListener("lile-host-message",receive); resolve(); };
+            window.addEventListener("lile-host-message",receive); hostBridge.postMessage(`lc:mcp-zoom:${percent}`);
+          });
+        } else if (command.action === "set_window_state") {
+          const requested = command.args?.state;
+          if ((requested !== "normal" && requested !== "maximized") || !hostBridge) throw new Error("native window state is unavailable or outside the allowlist");
+          await new Promise<void>((resolve,reject) => {
+            const expected = requested === "maximized" ? "lc:maximized" : "lc:normal";
+            const timeout = window.setTimeout(() => { window.removeEventListener("lile-host-message",receive); reject(new Error("native host did not confirm window state")); },3000);
+            const receive = (event: Event) => { if ((event as CustomEvent<string>).detail !== expected) return; window.clearTimeout(timeout); window.removeEventListener("lile-host-message",receive); resolve(); };
+            window.addEventListener("lile-host-message",receive); hostBridge.postMessage(`lc:mcp-window:${requested}`);
+          });
+        } else if (command.action === "open_suggestion") {
+          const paragraph = Number(command.args?.paragraph);
+          if (!Number.isInteger(paragraph) || paragraph < 1 || paragraph > 10000) throw new Error("paragraph must be an integer from 1 to 10000");
+          const suggestionPath = file && workspaceFile ? file : "";
+          const suggestionName = file;
+          if (!suggestionPath || !suggestionName?.toLowerCase().endsWith(".docx")) throw new Error("open a DOCX from the authorized workspace first");
+          const listed = await api.files(controlWorkspace);
+          if (!listed.files.includes(suggestionPath)) throw new Error("the current DOCX is outside the enabled workspace");
+          const editor = document.querySelector<HTMLElement>('[data-testid="document-editor"]');
+          if (!editor) throw new Error("open the DOCX preview before requesting its suggestion panel");
+          const editButton = editor.querySelector<HTMLButtonElement>('[data-testid="edit-document"]');
+          if (editButton) {
+            editButton.click();
+            await new Promise<void>((resolve,reject) => {
+              const started = performance.now();
+              const check = () => {
+                const activeEditor = document.querySelector<HTMLElement>('[data-testid="document-editor"]');
+                if (activeEditor?.querySelector('[data-testid="discard-edit"]')) resolve();
+                else if (performance.now() - started > 5000) reject(new Error("DOCX edit mode did not become ready"));
+                else requestAnimationFrame(check);
+              };
+              requestAnimationFrame(check);
+            });
+          }
+          await new Promise<void>((resolve,reject) => {
+            const started = performance.now();
+            const check = () => {
+              const activeOffice = document.querySelector<HTMLElement>('.office-editor[data-office-kind="docx"]');
+              if (activeOffice?.querySelector('[data-testid="office-text-run"]') || activeOffice?.querySelector('.office-editor-empty')) resolve();
+              else if (activeOffice?.querySelector('[role="alert"]')) reject(new Error("DOCX text content is unavailable"));
+              else if (performance.now() - started > 10000) reject(new Error("DOCX text runs did not become ready"));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+          const activeOffice = document.querySelector<HTMLElement>('.office-editor[data-office-kind="docx"]');
+          const runs = activeOffice ? Array.from(activeOffice.querySelectorAll<HTMLTextAreaElement>('textarea[data-testid="office-text-run"]')) : [];
+          const target = runs[paragraph - 1];
+          if (!target) throw new Error("DOCX paragraph index is outside the available text runs");
+          if (target.readOnly) throw new Error("the selected DOCX paragraph is read-only");
+          target.scrollIntoView({block:"nearest",inline:"nearest"});
+          target.focus();
+          target.click();
+          await settle();
+          const opener = await new Promise<HTMLButtonElement>((resolve,reject) => {
+            const started = performance.now();
+            const check = () => {
+              const button = target.closest<HTMLElement>(".office-text-run")?.querySelector<HTMLButtonElement>('[data-testid="suggest-open"]');
+              if (button) resolve(button);
+              else if (performance.now() - started > 3000) reject(new Error(`DOCX suggestion control did not become available for this paragraph (debug=${Boolean(state?.debugMCP)}, readOnly=${target.readOnly}, focused=${document.activeElement === target}, runConnected=${target.isConnected}, valueLength=${target.value.length})`));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+          opener.click();
+          await new Promise<void>((resolve,reject) => {
+            const started = performance.now();
+            const check = () => {
+              if (activeOffice?.querySelector('.selection-assist[data-suggest-open="true"] [data-testid="suggest-instruction"]')) resolve();
+              else if (performance.now() - started > 3000) reject(new Error("DOCX suggestion panel did not open"));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+        } else if (command.action === "cancel_suggestion") {
+          const office = document.querySelector<HTMLElement>('.office-editor[data-office-kind="docx"]');
+          const cancel = office?.querySelector<HTMLButtonElement>('.selection-assist[data-suggest-open="true"] [data-testid="suggest-cancel"]');
+          if (!cancel) throw new Error("no DOCX suggestion panel is open");
+          const returnTarget = cancel.closest<HTMLElement>(".office-text-run")?.querySelector<HTMLTextAreaElement>('textarea[data-testid="office-text-run"]');
+          if (!returnTarget) throw new Error("the DOCX paragraph focus target is unavailable");
+          cancel.click();
+          await new Promise<void>((resolve,reject) => {
+            const started = performance.now();
+            const check = () => {
+              if (!office?.querySelector('[data-testid="suggest-cancel"]') && document.activeElement === returnTarget) resolve();
+              else if (performance.now() - started > 3000) reject(new Error("suggestion cancel did not close and restore paragraph focus"));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+        } else if (command.action === "scroll_to") {
+          const targetName = command.args?.target;
+          const office = document.querySelector<HTMLElement>('.office-editor[data-office-kind="docx"]');
+          if (targetName === "file-list-top" || targetName === "file-list-middle" || targetName === "file-list-bottom") {
+            const list = document.querySelector<HTMLElement>(debugFileListSelector);
+            if (!list) throw new Error("workspace file list is not open");
+            const top = targetName === "file-list-top" ? 0 : targetName === "file-list-middle" ? (list.scrollHeight - list.clientHeight) / 2 : list.scrollHeight;
+            list.scrollTo({top,behavior:"instant"});
+            fileListScrollTop.current = {top: list.scrollTop, atBottom: list.scrollTop >= Math.max(0, list.scrollHeight - list.clientHeight) - 1};
+          } else if (targetName === "document-top") {
+            if (!office) throw new Error("open a DOCX editor before scrolling");
+            office.scrollTo({top:0,behavior:"instant"});
+          } else if (targetName === "document-bottom") {
+            if (!office) throw new Error("open a DOCX editor before scrolling");
+            office.scrollTo({top:office.scrollHeight,behavior:"instant"});
+          }
+          else if (targetName === "suggestion-panel") {
+            if (!office) throw new Error("open a DOCX editor before scrolling");
+            const panel = office.querySelector<HTMLElement>('.selection-assist[data-suggest-open="true"]');
+            if (!panel) throw new Error("no DOCX suggestion panel is open");
+            panel.scrollIntoView({block:"nearest",inline:"nearest"});
+          } else throw new Error("scroll target is outside the allowlist");
+          await settle();
+        } else if (command.action === "list_files" || command.action === "search") {
+          const query = command.action === "search" ? String(command.args?.query || "") : "";
+          if (command.action === "search" && modal === "search") {
+            const searchInput = document.querySelector<HTMLInputElement>('[role="dialog"][data-debug-dialog="search"] input[role="combobox"]');
+            if (!searchInput) throw new Error("the current app search input is unavailable");
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;
+            if (!setter) throw new Error("the app search input is unavailable");
+            setter.call(searchInput,query);
+            searchInput.dispatchEvent(new Event("input",{bubbles:true}));
+            await settle();
+            if (!query || (!document.querySelector('[role="dialog"][data-debug-dialog="search"] [role="option"]') &&
+              !document.querySelector('[role="dialog"][data-debug-dialog="search"] [role="status"]'))) throw new Error("the app search results did not reach a stable result state");
+          } else {
+            const listed = await api.files(controlWorkspace);
+            const filter = query.trim().toLowerCase();
+            const expectedRows = listed.files.filter(path => path.toLowerCase().includes(filter)).length +
+              (current?.changes || []).filter(change => change.path.toLowerCase().includes(filter)).length;
+            setFiles(listed.files);
+            setActivePanel("workspace"); setSelected(null); setDrawer(true); setDrawerExpanded(false);
+            setFileQuery(query);
+            await settle();
+            await new Promise<void>((resolve,reject) => {
+              const started = performance.now();
+              const check = () => {
+                if (document.querySelectorAll(debugFileRowSelector).length === expectedRows) resolve();
+                else if (performance.now() - started > 3000) reject(new Error("workspace file list did not reach the requested result count"));
+                else requestAnimationFrame(check);
+              };
+              requestAnimationFrame(check);
+            });
+          }
+        } else if (command.action === "cancel") {
+          if (debugMcpDialog === "discard") {
+            const response = await runEditorOperation({action:"resolve_discard",path:file,choice:"cancel"});
+            if (!response.ok) throw new Error(response.error || "dialog cancel failed");
+            setDebugMcpDialog(null);
+          } else if (document.querySelector('dialog.delivery-list[open]')) {
+            await closeDeliveriesDialog();
+          } else if (modal) {
+            const previous = debugNavigationStack.current.pop();
+            if (previous) { setActivePanel(previous.activePanel); setSelected(previous.selected); setDrawer(previous.drawer); setFile(previous.file); setWorkspaceFile(previous.workspaceFile); setSettingsEntry(previous.settingsEntry); }
+            const closeButton = modal === "search"
+              ? document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close search"], [role="dialog"] button[aria-label="关闭搜索"]')
+              : document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close"], [role="dialog"] button[aria-label="关闭"]');
+            if (!closeButton) throw new Error("the current dialog has no allowlisted close control");
+            closeButton.click();
+            if (previous?.modal === "settings" && modal === "skills") {
+              await waitForDebugDialog("settings");
+            } else {
+              await waitForDebugDialog(null);
+            }
+          } else {
+            setFileQuery(""); setSidebarOpen(false);
+          }
+          await settle();
+        } else if (command.action === "navigate") {
+          if (command.path) {
+            const listed = await api.files(controlWorkspace);
+            if (!listed.files.includes(command.path)) throw new Error("file is not in the enabled workspace");
+            if (file && file !== command.path && previewDirty) throw new Error("unsaved workbook changes; use discard to review the confirmation before navigating");
+            if (!showFile(command.path)) throw new Error("navigation was cancelled because the current preview has unsaved changes");
+          } else {
+            if (file && previewDirty) throw new Error("unsaved workbook changes; use discard to review the confirmation before navigating");
+            setActivePanel("workspace"); setSelected(null); setFile(""); setWorkspaceFile(false); setDrawer(true);
+          }
+        } else if (command.action === "back") {
+          if (document.querySelector('dialog.delivery-list[open]')) {
+            await closeDeliveriesDialog();
+          } else if (modal) {
+            const closeButton = modal === "search"
+              ? document.querySelector<HTMLButtonElement>('[role="dialog"] button[aria-label="Close search"], [role="dialog"] button[aria-label="关闭搜索"]')
+              : document.querySelector<HTMLButtonElement>('[role="dialog"] .modal-head button[aria-label="Close"], [role="dialog"] .modal-head button[aria-label="关闭"]');
+            if (!closeButton) throw new Error("the current dialog has no normal close control");
+            const previous = debugNavigationStack.current.pop();
+            closeButton.click();
+            if (previous?.modal === "settings" && modal === "skills") {
+              await waitForDebugDialog("settings");
+            } else {
+              await waitForDebugDialog(null);
+            }
+          } else if (file && previewDirty) {
+            throw new Error("unsaved workbook changes; use discard to review the confirmation before going back");
+          } else if (file) {
+            if (!(await returnToFileList())) throw new Error("back navigation was cancelled because the current preview has unsaved changes");
+          } else {
+            setDrawer(false); setActivePanel("workspace");
+          }
+        } else if (command.action === "edit_cell") {
+          const path = command.args?.path || "";
+          const address = command.args?.address || "";
+          const value = command.args?.value ?? "";
+          if (!path.toLowerCase().endsWith(".xlsx")) throw new Error("cell edit requires an XLSX file");
+          const listed = await api.files(controlWorkspace);
+          if (!listed.files.includes(path)) throw new Error("file is not in the enabled workspace");
+          if (file && file !== path && previewDirty) throw new Error("unsaved workbook changes; use discard to review the confirmation before opening another file");
+          if (!showFile(path)) throw new Error("opening the workbook was cancelled by the current unsaved changes dialog");
+          await new Promise<void>((resolve,reject) => {
+            const started = performance.now();
+            const check = () => {
+              if (document.querySelector('[data-testid="office-document-editor"]')) resolve();
+              else if (performance.now()-started > 10000) reject(new Error("workbook editor did not become ready"));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+          if (!document.querySelector('[data-testid="document-editor"]') && !document.querySelector('[data-testid="office-document-editor"]')) throw new Error("workbook editor did not become ready");
+          const alreadyEditing = !!document.querySelector('[data-testid="discard-edit"]');
+          if (!alreadyEditing && !document.querySelector('[data-testid="edit-document"]')) throw new Error("workbook is read-only; save a copy before editing cells");
+          if (!alreadyEditing) {
+            await waitForMcpReady('[data-testid="document-editor"][data-dev-mcp-ready="true"]',"document editor");
+            const started = await runEditorOperation({action:"start_edit",path});
+            if (!started.ok) throw new Error(started.error || "edit could not start");
+          }
+          await new Promise<void>((resolve,reject) => {
+            const began = performance.now();
+            const check = () => {
+              if (document.querySelector('[data-testid="office-sheet-grid"]')) resolve();
+              else if (performance.now()-began > 10000) reject(new Error("editable workbook grid did not become ready"));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+          await waitForMcpReady('[data-testid="office-document-editor"][data-dev-mcp-ready="true"]',"workbook editor");
+          const edited = await runEditorOperation({action:"edit_cell",path,address,value});
+          if (!edited.ok) throw new Error(edited.error || "cell edit failed");
+          setPreviewDirty(true);
+          await settle();
+        } else if (command.action === "discard") {
+          const response = await runEditorOperation({action:"discard",path:file});
+          if (!response.ok) throw new Error(response.error || "discard confirmation could not open");
+          setDebugMcpDialog(response.dialog || "discard");
+          await settle();
+        } else if (command.action === "resolve_discard") {
+          const response = await runEditorOperation({action:"resolve_discard",path:file,choice:command.args?.choice as "confirm"|"cancel"|undefined});
+          if (!response.ok) throw new Error(response.error || "discard dialog could not be resolved");
+          setDebugMcpDialog(null);
+          if (command.args?.choice === "confirm") { setPreviewDirty(false); setFile(""); setWorkspaceFile(false); }
+          await settle();
+        } else if (command.action === "save_copy") {
+          const response = await runEditorOperation({action:"save_copy",path:file,name:command.args?.name});
+          if (!response.ok) throw new Error(response.error || "save copy failed");
+          if (!response.path) throw new Error("save copy did not return a workspace file path");
+          setFile(response.path); setWorkspaceFile(true); setPreviewDirty(false);
+          const listed = await api.files(controlWorkspace); setFiles(listed.files);
+          await settle();
+        } else if (command.action === "reopen") {
+          const path = command.args?.path || "";
+          const listed = await api.files(controlWorkspace);
+          if (!listed.files.includes(path)) throw new Error("file is not in the enabled workspace");
+          if (file && file !== path && previewDirty) throw new Error("unsaved workbook changes; use discard to review the confirmation before reopening another file");
+          if (file && file !== path && !closeDrawer()) throw new Error("reopen was cancelled because the current preview has unsaved changes");
+          await settle();
+          if (!showFile(path)) throw new Error("reopen was cancelled");
+          await new Promise<void>((resolve,reject) => {
+            const started = performance.now();
+            const check = () => {
+              if (document.querySelector('[data-testid="document-editor"]') || document.querySelector('[data-testid="office-document-editor"]')) resolve();
+              else if (performance.now()-started > 10000) reject(new Error("reopened preview did not become ready"));
+              else requestAnimationFrame(check);
+            };
+            requestAnimationFrame(check);
+          });
+          await settle();
+        } else if (command.action === "set_draft" || command.action === "clear_draft") {
+          if (modal || busy) throw new Error("close the current dialog and wait for the task to finish before changing the draft");
+          const textarea = input.current;
+          if (!textarea || !textarea.isConnected || textarea.readOnly) throw new Error("the task composer is unavailable");
+          const next = command.action === "clear_draft" ? "" : (command.args?.text ?? "");
+          if (next.length > 20000) throw new Error("draft text exceeds the allowed size");
+          textarea.focus({preventScroll:true});
+          const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")?.set;
+          if (!setter) throw new Error("the task composer input is unavailable");
+          setter.call(textarea,next);
+          textarea.dispatchEvent(new Event("input",{bubbles:true}));
+          await settle();
+          if (textarea.value !== next) throw new Error("the task composer did not retain the requested draft");
+        } else if (command.action === "new_task") {
+          const start = document.querySelector<HTMLButtonElement>('[data-testid="new-task"]');
+          if (!start || start.disabled || busy) throw new Error("the normal New task control is unavailable");
+          start.click();
+          await settle();
+          await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          const afterNewTask = debugStateRef.current;
+          if (afterNewTask.page !== "workspace" || afterNewTask.documentOpen === true || afterNewTask.dialogOpen === true || afterNewTask.selectionPresent === true) {
+            throw new Error("the normal New task action did not open an independent draft");
+          }
+        } else if (command.action === "set_ask_mode") {
+          const ask = document.querySelector<HTMLButtonElement>('[data-testid="intent-ask"]');
+          if (!ask || ask.disabled) throw new Error("the normal Ask mode control is unavailable");
+          if (ask.getAttribute("aria-pressed") !== "true") ask.click();
+          const started = performance.now();
+          while (performance.now() - started < 3000 && ask.getAttribute("aria-pressed") !== "true") {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          }
+          if (ask.getAttribute("aria-pressed") !== "true") throw new Error("Ask mode did not become selected");
+        } else if (command.action === "submit_ask") {
+          const ask = document.querySelector<HTMLButtonElement>('[data-testid="intent-ask"]');
+          const textarea = input.current;
+          const send = document.querySelector<HTMLButtonElement>('.composer-right button.send-button:not(.stop-button)');
+          if (ask?.getAttribute("aria-pressed") !== "true") throw new Error("select Ask mode before sending");
+          if (!textarea || !textarea.value.trim()) throw new Error("enter a question before sending");
+          if (busy || uploads > 0 || files.length > 0 || skill || repeatOf || modal || (current && !isTerminal(current.status))) {
+            throw new Error("the isolated Ask composer must be idle, with no dialog, attachment, skill, history repeat, or active task");
+          }
+          if (io.selection.desktop || io.selection.browser || !send || send.disabled) throw new Error("the normal Ask send control is unavailable or a tool target is selected");
+          const before = await api.state(true);
+          const previousTaskIds = new Set(before.tasks.map(task => task.id));
+          send.click();
+          const started = performance.now();
+          let accepted = false;
+          while (performance.now() - started < 10000) {
+            const observed = await api.state(true);
+            const submitted = observed.tasks.find(task => !previousTaskIds.has(task.id) && task.intent === "ask" && task.workspace === controlWorkspace);
+            if (submitted) {
+              accepted = true;
+              break;
+            }
+            if (document.querySelector('[role="alert"],.error-banner') && textarea.value.trim()) {
+              throw new Error("the normal Ask send path reported an error before creating a task");
+            }
+            if (document.querySelector('.modal-card[role="dialog"][data-debug-dialog="settings"] .setup-return')) {
+              throw new Error("AI setup is required; the normal send path kept the draft and opened setup");
+            }
+            await new Promise(resolve => window.setTimeout(resolve, 75));
+          }
+          if (!accepted) throw new Error("the normal Ask send path did not create a new bound Ask task");
+        } else if (command.action === "stop_ask") {
+          const stop = document.querySelector<HTMLButtonElement>('.composer-right button.stop-button');
+          if (!stop || stop.disabled || !(current && !isTerminal(current.status))) throw new Error("there is no active Ask task to stop");
+          stop.click();
+          const started = performance.now();
+          while (performance.now() - started < 10000) {
+            await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+            if (!document.querySelector('.composer-right button.stop-button')) break;
+          }
+          if (document.querySelector('.composer-right button.stop-button')) throw new Error("the normal Stop control did not finish cancelling the Ask task");
+        } else if (command.action === "set_panel") {
+          const panel = command.args?.panel;
+          const requested = command.args?.state;
+          if (!["model","tools","permissions"].includes(panel || "") || !["open","closed"].includes(requested || "")) throw new Error("panel or requested state is outside the allowlist");
+          if (requested === "closed") {
+            if (modal === "settings") {
+              const close = document.querySelector<HTMLButtonElement>('.modal-card[role="dialog"] .modal-head button[aria-label="Close"], .modal-card[role="dialog"] .modal-head button[aria-label="关闭"]');
+              if (!close) throw new Error("AI settings panel has no normal close control");
+              close.click();
+              await waitForDebugDialog(null);
+            }
+          } else {
+            if (modal && modal !== "settings") throw new Error("close the current dialog before opening an AI settings panel");
+            if (modal !== "settings") {
+              let opener = panel === "model" ? document.querySelector<HTMLButtonElement>(".composer-card .model-link") : null;
+              if (!opener) {
+                setSidebarOpen(true);
+                await settle();
+                opener = document.querySelector<HTMLButtonElement>('button[data-testid="open-settings"]');
+              }
+              if (!opener || opener.disabled) throw new Error("the normal AI settings opener is unavailable");
+              opener.focus({preventScroll:true});
+              opener.click();
+              await new Promise<void>((resolve,reject) => {
+                const started = performance.now();
+                const check = () => {
+                  if (document.querySelector('.modal-card[role="dialog"]')) resolve();
+                  else if (performance.now() - started > 3000) reject(new Error("AI settings panel did not open"));
+                  else requestAnimationFrame(check);
+                };
+                requestAnimationFrame(check);
+              });
+            }
+            if (panel === "model") {
+              setSettingsEntry("model");
+            } else {
+              setSettingsEntry("general");
+              await settle();
+              if (panel === "permissions") {
+                const area = document.querySelector<HTMLButtonElement>('.modal-card[role="dialog"] button[data-testid="settings-area-agent"]');
+                if (!area) throw new Error("the normal agent and access settings section is unavailable");
+                area.click();
+                await settle();
+              }
+              const target = panel === "tools" ? document.querySelector<HTMLElement>('.modal-card[role="dialog"] .settings-tools') : document.querySelector<HTMLElement>('.modal-card[role="dialog"] .access-mode-group');
+              if (!target) throw new Error("the requested settings section is unavailable");
+              target.scrollIntoView({block:"start"});
+              const pane = target.closest<HTMLElement>(".settings-pane");
+              const waitStarted = performance.now();
+              let reached = false;
+              while (performance.now() - waitStarted < 3000) {
+                await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+                const bounds = pane?.getBoundingClientRect();
+                const rect = target.getBoundingClientRect();
+                const area = document.querySelector<HTMLElement>('.modal-card[role="dialog"] .settings-layout nav button[aria-current="location"]')?.dataset.settingsArea;
+                if (bounds && area === "agent" && rect.bottom > bounds.top && rect.top < bounds.bottom) {
+                  reached = true;
+                  break;
+                }
+              }
+              if (!reached) {
+                throw new Error("the requested settings control did not become visible in its normal settings section");
+              }
+            }
+          }
+        } else {
+          const png = await capture(command.id);
+          await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+          await api.debugMcpAck(controlWorkspace,{id:command.id,state:statePayload(),png});
+          return;
+        }
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        setDebugMcpError("");
+        await api.debugMcpAck(controlWorkspace,{id:command.id,state:statePayload()});
+      } catch (failure) {
+        const message = failure instanceof Error ? failure.message : "app MCP operation failed";
+        setDebugMcpError(message);
+        await settle();
+        try { await api.debugMcpAck(controlWorkspace,{id:command.id,state:statePayload(),error:message}); } catch { /* The caller times out fail-closed if the bridge disappeared. */ }
+      }
+    };
+    const poll = async () => {
+      try {
+        const response = await api.debugMcpPending(controlWorkspace);
+        if (!cancelled && response.command) void process(response.command);
+      } catch { /* The app host may have closed. */ }
+      if (!cancelled) timer = window.setTimeout(poll,120);
+    };
+    void syncState();
+    timer = window.setTimeout(poll,120);
+    return () => { cancelled=true; window.clearTimeout(timer); };
+	}, [state?.debugMCP,state?.debugMCPWorkspace,state?.local,state?.loopbackAITest,workspace,file,modal,previewDirty,nativeDirty,busy,error,authError,debugMcpDialog,debugMcpError,activePanel,selected,drawer,savedDrafts,showFile,closeDrawer,intent,files,skill,repeatOf,current?.status,skillInstallPreview,skillInstallInline,skillLinkAwaiting,skillInstallNotice,appsManagerLaunchState]);
+
   if (loading)
     return (
       <div className="boot-screen">
@@ -1177,19 +2182,29 @@ function App() {
     finally { setRetryingState(false); }
   };
   const retryLabel = retryingState ? c.loading : lang === "zh" ? "重试" : "Retry";
-  const openApps = async (appId?: string) => {
-    if (openingApps) return;
-    setRetryApp(appId);
-    setOpeningApps(true);
-    try {
-      await api.openApps(appId);
-      setSidebarOpen(false);
-      setError(previous => previous === appsError ? "" : previous);
-    } catch {
-      setError(appsError);
-    } finally {
-      setOpeningApps(false);
-    }
+  const openApps = (appId?: string) => {
+    if (openingApps) return Promise.resolve(false);
+    const attempt = (async () => {
+      setRetryApp(appId);
+      setOpeningApps(true);
+      setAppsManagerLaunchState("starting");
+      try {
+        await api.openApps(appId);
+        setSidebarOpen(false);
+        setError(previous => previous === appsError ? "" : previous);
+        setAppsManagerLaunchState("started");
+        return true;
+      } catch (cause) {
+        const message = cause instanceof Error ? cause.message : "";
+        setError(/Lite App Manager|WebView2 host/i.test(message) ? appsUnavailableError : appsError);
+        setAppsManagerLaunchState("failed");
+        return false;
+      } finally {
+        setOpeningApps(false);
+      }
+    })();
+    appsOpenAttempt.current = attempt;
+    return attempt;
   };
   if (!state && refreshFailure)
     return (
@@ -1306,11 +2321,11 @@ function App() {
   const isTaskHome = !current && !nativeDocument && activePanel === "workspace";
   const modePicker = (
     <div className="task-intent" role="group" aria-label={lang==="zh"?"任务模式":"Mode"}>
-      <button disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
+      <button data-testid="intent-ask" disabled={busy || !!uploads || !!repeatOf} aria-pressed={asking}
         onClick={()=>{setIntent("ask"); setWriteFolder(""); io.select({}); setSkill(""); setSuggestions(null); input.current?.focus()}}>
         {lang==="zh"?"问一问":"Ask"}
       </button>
-      <button disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
+      <button data-testid="intent-work" disabled={busy} aria-pressed={!asking} onClick={()=>{setIntent("work");input.current?.focus()}}>
         {lang==="zh"?"帮我干活":"Work"}
       </button>
       {asking && <small>{lang==="zh"?"只使用对话内容，不读取文件或操作电脑。":"Conversation only. No file or desktop access."}</small>}
@@ -1335,13 +2350,13 @@ function App() {
           </button>
         </div>
         <Deliveries zh={lang==="zh"} tasks={tasks} folders={state.workspaces} open={activateTask}/>
-        {state.local && <button className="nav-row" onClick={()=>{requestRecipe("");setRecipeSource(undefined);setModal("recipes")}}>
+        {state.local && <button className="nav-row" data-testid="nav-skills" onClick={()=>{requestRecipe("");setRecipeSource(undefined);setModal("recipes")}}>
           <Sparkles size={16}/>{lang==="zh"?"我的技能":"My skills"}
         </button>}
-        {state.local && <button className="nav-row" onClick={()=>{setScheduledRecipe(undefined);setModal("schedules")}}>
+        {state.local && <button className="nav-row" data-testid="nav-schedules" onClick={()=>{setScheduledRecipe(undefined);setModal("schedules")}}>
           <History size={16}/>{lang==="zh"?"定时任务":"Schedules"}
         </button>}
-        <button className="new-task-button" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
+        <button className={`new-task-button ${selected === null ? "current" : ""}`} aria-current={selected === null ? "page" : undefined} data-testid="new-task" title={lang === "zh" ? "新建任务（Ctrl K）" : "New task (Ctrl K)"} onClick={createThread}>
           <MessageSquarePlus size={16} />
           <span>{c.new}</span>
           <kbd>Ctrl K</kbd>
@@ -1349,6 +2364,7 @@ function App() {
         <button
           title={lang === "zh" ? "搜索任务与文件（Ctrl /）" : "Search tasks and files (Ctrl /)"}
           className="nav-row"
+          data-testid="nav-search"
           onClick={() => {
             openSearch();
           }}
@@ -1439,7 +2455,7 @@ function App() {
           <FolderOpen size={16}/>{lang === "zh" ? "浏览文件" : "Browse files"}
         </button>}
           {applicationTools}
-          <button className={activePanel === "brain" ? "nav-row active" : "nav-row"} onClick={() => {
+          <button className={activePanel === "brain" ? "nav-row active" : "nav-row"} data-testid="nav-brain" onClick={() => {
             memoryFromSettings.current = false;
             setSidebarOpen(false);
             setActivePanel("brain");
@@ -1556,7 +2572,7 @@ function App() {
               {savedDrafts.some(d => d.workspace === workspace) && <div className="project-context">
                 <strong>{lang === "zh" ? "草稿" : "Drafts"}</strong>
                 {savedDrafts.map((draft,index) => draft.workspace === workspace &&
-                  <button key={index} disabled={busy} title={draft.prompt} onClick={() => {
+                  <button key={index} data-testid="saved-project-draft" disabled={busy} title={draft.prompt} onClick={() => {
                     setSavedDrafts(old => old.filter(item => item !== draft));
                     keepProjectDraft(workspace);
                     setPrompt(draft.prompt);
@@ -1649,7 +2665,7 @@ function App() {
                       <b>
                         {current.engine === "local" ? "Lite Cowork" : current.engine === "claude" ? "Claude Code" : "Codex"}
                       </b>
-                      <span>
+                      <span role="status" aria-live="polite" aria-atomic="true">
                         <i className={`status-dot ${current.status}`} />
                         {c[current.status] || current.status}
                       </span>
@@ -1663,17 +2679,6 @@ function App() {
                     </button>
 
                   </div>
-                  {current.status === "running" ||
-                  current.status === "queued" ? (
-                    <div className="live-line">
-                      <span className="typing-dots">
-                        <i />
-                        <i />
-                        <i />
-                      </span>
-                      {current.status === "queued" ? c.queued : c.running}
-                    </div>
-                  ) : null}
                   {tools.length > 0 && (
                     <div className="tool-events">
                       <button
@@ -1878,6 +2883,60 @@ function App() {
             {isTaskHome && modePicker}
           </div>
           {!isTaskHome && modePicker}
+          {skillInstallInline && <section className="chat-skill-install" data-testid="chat-skill-install" aria-live="polite">
+            {skillInstallBusy && <p role="status">{lang === "zh" ? "正在读取技能信息…" : "Reading Skill details…"}</p>}
+            {skillInstallNotice && <p role="status">{skillInstallNotice}</p>}
+            {skillInstallError && <p role="alert">{skillInstallError}</p>}
+            {skillInstallPreview?.source === "link" && <>
+              <strong>{skillInstallPreview.name}</strong>
+              {skillInstallPreview.repository && <span>{`GitHub: ${skillInstallPreview.repository}${skillInstallPreview.skillPath ? `/${skillInstallPreview.skillPath}` : ""}`}</span>}
+              {skillInstallPreview.commit && <small>{lang === "zh" ? `固定提交：${skillInstallPreview.commit}` : `Pinned commit: ${skillInstallPreview.commit}`}</small>}
+              <span>{lang === "zh" ? `来源文件夹：${skillInstallPreview.sourceName}` : `Source folder: ${skillInstallPreview.sourceName}`}</span>
+              {skillInstallPreview.description && <span>{skillInstallPreview.description}</span>}
+              <small>{lang === "zh" ? `${skillInstallPreview.fileCount} 个文件 · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB` : `${skillInstallPreview.fileCount} ${skillInstallPreview.fileCount === 1 ? "file" : "files"} · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB`}</small>
+              <p>{lang === "zh" ? "确认后只复制到本机技能目录，不会运行其中的代码。" : "Confirming copies these files to this PC’s Skill folder. Nothing in the folder is run."}</p>
+              <div className="skill-install-actions">
+                <button type="button" className="secondary-button" data-testid="chat-cancel-skill-install" disabled={skillInstallBusy} onClick={async () => {
+                  const preview = skillInstallPreview;
+                  if (!preview || skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  try {
+                    await api.cancelSkillPreview(preview.previewId);
+                    setSkillInstallPreview(undefined);
+                    setSkillInstallInline(false);
+                    setSkillInstallNotice("");
+                  } catch {
+                    setSkillInstallError(lang === "zh" ? "取消审核失败。请重试，或等待临时审核过期。" : "Could not cancel this review. Try again or let it expire.");
+                  } finally { setSkillInstallBusy(false); }
+                }}>{lang === "zh" ? "取消" : "Cancel"}</button>
+                <button type="button" className="primary-button" data-testid="chat-confirm-skill-install" disabled={skillInstallBusy} onClick={async () => {
+                  const preview = skillInstallPreview;
+                  if (!preview || skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  setSkillInstallError("");
+                  try {
+                    const imported = await api.importSkill(preview.previewId);
+                    await loadState();
+                    setSkillInstallPreview(undefined);
+                    setSkillInstallNotice(lang === "zh" ? `已安装技能「${imported.name || preview.name}」，并已启用。` : `Installed “${imported.name || preview.name}” and enabled it.`);
+                    setSkillLinkAwaiting(false);
+                  } catch (cause) {
+                    const message = cause instanceof Error ? cause.message : "";
+                    setSkillInstallError(/expired/i.test(message)
+                      ? (lang === "zh" ? "确认已过期，请重新发送链接预览。" : "Confirmation expired. Send the link again to review it.")
+                      : /changed after review/i.test(message)
+                        ? (lang === "zh" ? "技能内容已变化，请重新发送链接预览。" : "Skill contents changed. Send the link again to review it.")
+                        : (lang === "zh" ? "安装未完成。请重新发送链接并审核后重试。" : "Installation did not finish. Send the link again and retry."));
+                  } finally { setSkillInstallBusy(false); }
+                }}>{lang === "zh" ? "确认安装" : "Confirm install"}</button>
+              </div>
+            </>}
+            {skillLinkAwaiting && <button type="button" className="secondary-button" data-testid="cancel-skill-link-wait" onClick={() => {
+              setSkillLinkAwaiting(false);
+              setSkillInstallInline(false);
+              setSkillInstallNotice("");
+            }}>{lang === "zh" ? "取消" : "Cancel"}</button>}
+          </section>}
           <Composer asking={asking}
             c={c} workspace={workspace} workspaces={state.workspaces}
             onWorkspace={changeWorkspace} prompt={prompt} setPrompt={handleType}
@@ -1885,7 +2944,9 @@ function App() {
             suggestions={suggestions} insertSuggestion={insertSuggestion} files={files}
             input={input} fileInput={fileInput} addFile={addFile} skill={skill}
             setSuggestions={setSuggestions} onAddWorkspace={() => void addWorkspace()}
-            modelLabel={serviceText(providerConfig.model || providerConfig.provider)}
+            modelLabel={(state.settings?.ready ?? state.ready)
+              ? serviceText(providerConfig.model || providerConfig.provider) || (lang === "zh" ? "配置 AI 服务" : "Set up AI")
+              : (lang === "zh" ? "配置 AI 服务" : "Set up AI")}
             onModel={() => void openSettings("model")}
             access={accessMode} accessLoaded={accessLoaded} onAccess={() => void openSettings()}
             onStop={current && !isTerminal(current.status) ? async () => {
@@ -1902,7 +2963,7 @@ function App() {
           }`}
         >
           <div className="drawer-head">
-            <button type="button" className="files-back" onClick={closeDrawer}>
+            <button type="button" className="files-back" onClick={file ? returnToFileList : closeDrawer}>
               <ArrowLeft size={16} aria-hidden="true" />{lang === "zh" ? "返回" : "Back"}
             </button>
             <div>
@@ -1965,6 +3026,7 @@ function App() {
                   title={x.path}
                   aria-current={!workspaceFile && file === x.path ? "true" : undefined}
                   className={`file-row ${!workspaceFile && file === x.path ? "active" : ""}`}
+                  data-file-path={x.path} data-workspace-file="false" data-testid="workspace-file-row"
                   onClick={() => showFile(x.path, true)}
                 >
                   <FileText size={15} />
@@ -1981,6 +3043,7 @@ function App() {
               title={path}
               aria-current={workspaceFile && file === path ? "true" : undefined}
               className={`file-row ${workspaceFile && file === path ? "active" : ""}`}
+              data-file-path={path} data-workspace-file="true" data-testid="workspace-file-row"
               onClick={() => showFile(path, false)}
             >
               <FileText size={15} />
@@ -2005,6 +3068,7 @@ function App() {
                 <FileViewer
                   key={JSON.stringify([workspace, file, workspaceFile, previewTask])}
                   onDirtyChange={setPreviewDirty}
+                  debugMCP={Boolean(state?.debugMCP && state?.debugMCPWorkspace === workspace)}
                   workspace={workspace}
                   path={file}
                   task={workspaceFile ? undefined : previewTask}
@@ -2050,7 +3114,20 @@ function App() {
             (current.status === "done" || current.status === "applied" || current.status === "rejected"))}
         />
       )}
-      {modal==="recipes" && <ModalShell title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
+      {modal==="recipes" && <ModalShell debugName="skills" title={lang==="zh"?"我的技能":"My skills"} close={()=>setModal(null)}>
+        <div className="recipe-install-entry">
+          <button type="button" className="secondary-button" data-testid="install-skill-from-my-skills" onClick={() => {
+            setSkillsReturnToSettings(false);
+            setSkillsReturnToRecipes(true);
+            setSkillInstallError("");
+            setSkillInstallNotice("");
+            setSkillInstallPreview(undefined);
+            setModal("skills");
+          }}>
+            <Plus size={15} />{lang === "zh" ? "安装技能" : "Install skill"}
+          </button>
+          <small>{lang === "zh" ? "保存的任务步骤" : "Saved task steps"}</small>
+        </div>
         <Recipes requested={requestedRecipe} workspace={workspace} source={recipeSource} folders={state.workspaces} zh={lang==="zh"}
           schedule={r=>{setScheduledRecipe(r);setModal("schedules")}}
           useDraft={(folder,text)=>{
@@ -2063,7 +3140,7 @@ function App() {
             requestAnimationFrame(()=>input.current?.focus());
           }}/>
       </ModalShell>}
-      {modal==="schedules" && <ModalShell title={lang==="zh"?"定时任务":"Schedules"} close={()=>setModal(null)}>
+      {modal==="schedules" && <ModalShell debugName="schedules" title={lang==="zh"?"定时任务":"Schedules"} close={()=>setModal(null)}>
         <ScheduledTasks recipe={scheduledRecipe} lang={lang} onClose={()=>setModal(null)} folders={state.workspaces} initialWorkspace={workspace}
           openTask={async id=>{
             const latest=await loadState();
@@ -2073,7 +3150,7 @@ function App() {
           }}/>
       </ModalShell>}
       {modal === "settings" && (
-        <ModalShell title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
+        <ModalShell debugName="settings" title={settingsEntry === "general" ? c.settingsTitle : lang === "zh" ? "AI 服务设置" : "AI service settings"} close={() => setModal(null)}>
           <SettingsLayout general={settingsEntry === "general"}>
           {settingsEntry === "submit" && <div className="setup-return" role="status">
             <p>{(state.settings?.ready ?? state.ready)
@@ -2133,16 +3210,16 @@ function App() {
               {allowedEngines.includes("codex") && <button data-testid="engine-codex" aria-pressed={engine === "codex"} className={engine === "codex" ? "selected" : ""} onClick={() => setEngine("codex")}>Codex</button>}
             </div>
           </div>
-          <div className="settings-group settings-tools">
+          <div className="settings-group settings-tools" data-section="agent" tabIndex={-1}>
             <div className="settings-label"><span>{lang === "zh" ? "工作区工具" : "Workspace tools"}</span></div>
-            <button className="secondary-button" data-testid="manage-skills" onClick={() => setModal("skills")}>
+            <button className="secondary-button" data-testid="manage-skills" onClick={() => { setSkillsReturnToSettings(true); setSkillsReturnToRecipes(false); setSkillInstallError(""); setSkillInstallNotice(""); setSkillInstallPreview(undefined); setModal("skills"); }}>
               <Sparkles size={15} />{lang === "zh" ? `管理技能 (${state.skills.filter((s) => s.enabled).length})` : `Manage skills (${state.skills.filter((s) => s.enabled).length})`}
             </button>
             <button className="secondary-button" data-testid="manage-memory" onClick={() => { memoryFromSettings.current = true; returnFocus.current = null; setModal(null); setActivePanel("brain"); }}>
               <Brain size={15} />{lang === "zh" ? "管理记忆" : "Manage memory"}
             </button>
           </div>
-          <div className="settings-group access-mode-group">
+          <div className="settings-group access-mode-group" data-section="agent" tabIndex={-1}>
             <div className="settings-label">
               <span>{c.accessMode}</span>
               {accessSaving && <small>{c.loading}</small>}
@@ -2164,11 +3241,11 @@ function App() {
               {c[`${accessMode}Description`]}
             </p>
           </div>
-          {voice.available && <div className="settings-group">
-            <label><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
+          {voice.available && <div className="settings-group voice-draft-settings">
+            <label className="voice-draft-toggle"><input type="checkbox" checked={voice.enabled} onChange={voice.toggle}/>{" "}
               {lang==="zh"?"全局语音草稿":"Global voice draft"}</label>
-            <label>{lang==="zh"?"快捷键（关闭后可更改）":"Shortcut (disable to change)"}
-              <select disabled={voice.enabled} value={voice.shortcut} onChange={e=>voice.choose(e.target.value)}>
+            <label className="voice-shortcut-row"><span className="voice-shortcut-label">{lang==="zh"?"快捷键（关闭后可更改）":"Shortcut (disable to change)"}</span>
+              <select className="voice-shortcut-select" disabled={voice.enabled} value={voice.shortcut} onChange={e=>voice.choose(e.target.value)}>
                 <option value="space">Ctrl + Alt + {lang==="zh"?"空格":"Space"}</option>
                 <option value="v">Ctrl + Alt + V</option>
               </select>
@@ -2205,9 +3282,134 @@ function App() {
         </ModalShell>
       )}
       {modal === "skills" && (
-        <ModalShell title={c.skills} close={() => setModal("settings")}>
-          <div className="skill-manager">
-            {state.skills.map((s) => (
+        <ModalShell debugName="skills" title={c.skills} close={async () => {
+          const pendingPreview = skillInstallPreview;
+          if (pendingPreview?.source === "link") {
+            setSkillInstallBusy(true);
+            try { await api.cancelSkillPreview(pendingPreview.previewId); }
+            catch { setSkillInstallBusy(false); setSkillInstallError(lang === "zh" ? "取消审核失败。请重试，或等待临时审核过期。" : "Could not cancel this review. Try again or let the temporary review expire."); return; }
+            setSkillInstallBusy(false);
+          }
+          setSkillInstallPreview(undefined);
+          setSkillInstallError("");
+          setSkillInstallNotice("");
+          setModal(skillsReturnToSettings ? "settings" : skillsReturnToRecipes ? "recipes" : null);
+          setSkillsReturnToSettings(false);
+          setSkillsReturnToRecipes(false);
+          if (!skillsReturnToSettings && !skillsReturnToRecipes) requestAnimationFrame(() => input.current?.focus());
+        }}>
+          <div className="skill-manager" data-debug-skill-preview={skillInstallPreview ? "open" : "closed"}>
+            <div className="skill-install-tabs" role="group" aria-label={lang === "zh" ? "技能来源" : "Skill source"}>
+              <button type="button" className={skillInstallSource === "link" ? "selected" : ""} aria-pressed={skillInstallSource === "link"} onClick={() => { setSkillInstallSource("link"); setSkillInstallError(""); }}>{lang === "zh" ? "从链接安装" : "Install from link"}</button>
+              <button type="button" className={skillInstallSource === "folder" ? "selected" : ""} aria-pressed={skillInstallSource === "folder"} onClick={() => { setSkillInstallSource("folder"); setSkillInstallError(""); }}>{lang === "zh" ? "选择本地文件夹" : "Choose local folder"}</button>
+            </div>
+            {skillInstallSource === "link" && !skillInstallPreview && <div className="skill-install-link-entry">
+              <label htmlFor="skill-install-link">{lang === "zh" ? "GitHub 技能链接" : "GitHub Skill link"}</label>
+              <input id="skill-install-link" data-testid="skill-install-link" type="url" value={skillInstallLinkValue} onChange={event => setSkillInstallLinkValue(event.target.value)} placeholder="https://github.com/owner/repo/tree/main/skill" />
+              <button type="button" className="secondary-button" data-testid="preview-skill-link" disabled={skillInstallBusy} onClick={async () => {
+                if (skillInstallBusy) return;
+                setSkillInstallBusy(true); setSkillInstallError(""); setSkillInstallPreview(undefined);
+                try {
+                  const result = await api.inspectSkillLink(skillInstallLinkValue);
+                  if (!result.previewId || !result.name) throw new Error("Unsupported Skill link.");
+                  setSkillInstallPreview({ name: result.name, sourceName: result.sourceName || result.name, description: result.description || "", fileCount: result.fileCount || 0, totalBytes: result.totalBytes || 0, previewId: result.previewId, repository: result.repository, skillPath: result.skillPath, commit: result.commit, source: "link" });
+                } catch {
+                  setSkillInstallError(lang === "zh" ? "此链接不受支持，或无法读取公开 GitHub 技能。请检查链接，或选择本地文件夹。" : "This link is unsupported or the public GitHub Skill could not be read. Check it or choose a local folder.");
+                } finally { setSkillInstallBusy(false); }
+              }}>{lang === "zh" ? "预览技能" : "Preview Skill"}</button>
+            </div>}
+            {skillInstallSource === "folder" && <div className="skill-install-entry">
+              <button
+                type="button"
+                className="secondary-button import-skill"
+                data-testid="install-skill"
+                disabled={skillInstallBusy}
+                onClick={async () => {
+                  if (skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  setSkillInstallError("");
+                  setSkillInstallPreview(undefined);
+                  try {
+                    const result = await api.inspectSkill();
+                    if (result.cancelled) return;
+                    if (!result.previewId || !result.name) throw new Error("The selected folder could not be reviewed. Choose a folder containing SKILL.md.");
+                    setSkillInstallPreview({
+                      name: result.name,
+                      sourceName: result.sourceName || result.name,
+                      description: result.description || "",
+                      fileCount: result.fileCount || 0,
+                      totalBytes: result.totalBytes || 0,
+                      previewId: result.previewId,
+                    });
+                  } catch (cause) {
+                    const message = cause instanceof Error ? cause.message : "";
+                    setSkillInstallError(/already exists/i.test(message)
+                      ? (lang === "zh" ? "该技能已存在，请选择其他文件夹。" : "This skill already exists. Choose another folder.")
+                      : /built in/i.test(message)
+                        ? (lang === "zh" ? "此名称属于内置技能，请选择其他技能文件夹。" : "That name belongs to a built-in skill. Choose another folder.")
+                        : /SKILL\.md|description|frontmatter|invalid skill/i.test(message)
+                          ? (lang === "zh" ? "技能文件夹无效。请选择包含有效 SKILL.md 的文件夹。" : "Invalid skill folder. Choose a folder containing a valid SKILL.md.")
+                          : (lang === "zh" ? "无法读取所选技能文件夹。请重试，或选择包含 SKILL.md 的文件夹。" : "Could not read that skill folder. Try again or choose a folder containing SKILL.md."));
+                  } finally {
+                    setSkillInstallBusy(false);
+                  }
+                }}
+              >
+                <Plus size={15} />{lang === "zh" ? "安装技能" : "Install skill"}
+              </button>
+              <span>{lang === "zh" ? "选择含 SKILL.md 的文件夹" : "Choose a folder containing SKILL.md"}</span>
+            </div>}
+            {skillInstallError && <p className="skill-install-error" role="alert">{skillInstallError}</p>}
+            {skillInstallNotice && <p className="skill-install-notice" data-testid="skill-install-notice" role="status">{skillInstallNotice}</p>}
+            {skillInstallPreview && <section className="skill-install-review" aria-label={lang === "zh" ? "技能安装确认" : "Skill install review"}>
+              <strong>{skillInstallPreview.name}</strong>
+              {skillInstallPreview.repository && <span>{`GitHub: ${skillInstallPreview.repository}${skillInstallPreview.skillPath ? `/${skillInstallPreview.skillPath}` : ""}`}</span>}
+              {skillInstallPreview.commit && <small>{lang === "zh" ? `固定提交：${skillInstallPreview.commit}` : `Pinned commit: ${skillInstallPreview.commit}`}</small>}
+              <span>{lang === "zh" ? `来源文件夹：${skillInstallPreview.sourceName}` : `Source folder: ${skillInstallPreview.sourceName}`}</span>
+              <span>{skillInstallPreview.description}</span>
+              <small>{lang === "zh" ? `${skillInstallPreview.fileCount} 个文件 · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB` : `${skillInstallPreview.fileCount} ${skillInstallPreview.fileCount === 1 ? "file" : "files"} · ${(skillInstallPreview.totalBytes / 1024).toFixed(1)} KiB`}</small>
+              <p>{lang === "zh" ? "确认后只复制到本机技能目录，不会运行其中的代码。" : "Confirming copies these files to this PC’s skill folder. Nothing in the folder is run."}</p>
+              <div className="skill-install-actions">
+                <button type="button" className="secondary-button" data-testid="cancel-install-skill" disabled={skillInstallBusy} onClick={async () => {
+                  if (skillInstallBusy) return;
+                  if (skillInstallPreview.fixture && state?.debugMCP && state.debugMCPWorkspace) {
+                    try { await api.debugMcpSkillFixtureCancel(state.debugMCPWorkspace, skillInstallPreview.previewId); }
+                    catch { setSkillInstallError(lang === "zh" ? "取消审核失败，请重新打开技能管理器。" : "Could not cancel this review. Reopen Skills and try again."); return; }
+                  } else if (skillInstallPreview.source === "link") {
+                    try { await api.cancelSkillPreview(skillInstallPreview.previewId); }
+                    catch { setSkillInstallError(lang === "zh" ? "取消审核失败。请重试，或等待临时审核过期。" : "Could not cancel this review. Try again or let the temporary review expire."); return; }
+                  }
+                  setSkillInstallPreview(undefined);
+                }}>{lang === "zh" ? "取消" : "Cancel"}</button>
+                <button type="button" className="primary-button" data-testid="confirm-install-skill" disabled={skillInstallBusy} onClick={async () => {
+                  if (skillInstallBusy) return;
+                  setSkillInstallBusy(true);
+                  setSkillInstallError("");
+                  try {
+                    const imported = await api.importSkill(skillInstallPreview.previewId);
+                    await loadState();
+                    const importedName = imported.name || skillInstallPreview.name;
+                    setSkillInstallPreview(undefined);
+                    if (!skillsReturnToSettings) {
+                      setPrompt("");
+                    }
+                    setSkillInstallNotice(lang === "zh" ? `已安装技能「${importedName}」，并已启用。` : `Installed “${importedName}” and enabled it.`);
+                  } catch (cause) {
+                    const message = cause instanceof Error ? cause.message : "";
+                    setSkillInstallError(/expired/i.test(message)
+                      ? (lang === "zh" ? "确认已过期，请重新选择文件夹。" : "Confirmation expired. Choose the folder again.")
+                      : /changed after review/i.test(message)
+                        ? (lang === "zh" ? "文件夹内容已变化，请重新选择并确认。" : "Folder contents changed after review. Choose and review it again.")
+                      : /already exists|built in/i.test(message)
+                        ? (lang === "zh" ? (/built in/i.test(message) ? "此名称属于内置技能，请选择其他技能文件夹。" : "该技能已存在，请选择其他文件夹。") : (/built in/i.test(message) ? "That name belongs to a built-in skill. Choose another folder." : "This skill already exists. Choose another folder."))
+                        : (lang === "zh" ? "安装未完成。请重新选择并审核文件夹后重试。" : "The skill was not installed. Select and review the folder again, then retry."));
+                  } finally {
+                    setSkillInstallBusy(false);
+                  }
+                }}>{lang === "zh" ? "确认安装" : "Confirm install"}</button>
+              </div>
+            </section>}
+            {!skillInstallPreview && state.skills.map((s) => (
               <div className="skill-manage-row" key={s.name}>
                 <div className="skill-icon">
                   <Sparkles size={15} />
@@ -2242,28 +3444,6 @@ function App() {
                 {c.noFiles}
               </div>
             )}
-            <button
-              className="secondary-button import-skill"
-              onClick={async () => {
-                const path = window.prompt(
-                  lang === "zh"
-                    ? "输入技能文件夹路径"
-                    : "Enter the skill folder path",
-                );
-                if (path)
-                  try {
-                    await api.importSkill(path);
-                    await loadState();
-                  } catch (e) {
-                    setError(
-                      e instanceof Error ? e.message : "Unable to import skill",
-                    );
-                  }
-              }}
-            >
-              <Plus size={15} />
-              {c.importSkill}
-            </button>
           </div>
         </ModalShell>
       )}
@@ -2449,13 +3629,13 @@ function Composer({
             </div>}
           </div>
           {!hasWorkspace ? <button className="access-link" onClick={onAddWorkspace}>{c.addFolder}</button> :
-            <button className="access-link" data-mode={access} onClick={onAccess} title={c.accessMode}>
+            <button className="access-link" data-testid="access-link" data-mode={access} onClick={onAccess} title={c.accessMode}>
               {!accessLoaded ? c.accessMode : access === "full" ? (zh ? "完全访问" : "Full access") :
                 access === "auto" ? c.autoMode : (zh ? "操作前询问" : "Ask first")}
             </button>}
         </div>
         <div className="composer-right">
-          {onModel && <button className="model-link" title={modelLabel} onClick={onModel}>{modelLabel}</button>}
+          {onModel && <button className="model-link" data-testid="model-link" title={modelLabel} onClick={onModel}>{modelLabel}</button>}
           <button className="voice-button" data-voice-type="" disabled={busy}
             aria-label={zh ? "Windows 语音输入" : "Windows voice typing"}
             title={zh ? "Windows 语音输入 (Win + H) · 在线识别" : "Windows voice typing (Win + H) · Online recognition"}
@@ -2463,13 +3643,13 @@ function Composer({
             onClick={() => {input.current?.focus({preventScroll:true}); setVoiceHint(true);}}>
             <Mic size={19}/>
           </button>
-          {onStop ? <button className="send-button stop-button" title={c.stop} aria-label={c.stop}
+          {onStop ? <button data-testid="composer-stop" className="send-button stop-button" title={c.stop} aria-label={c.stop}
             disabled={stopping} onClick={async () => {
               if (stopping) return;
               setStopping(true);
               try { await onStop(); } finally { setStopping(false); }
             }}><Square size={16} fill="currentColor" aria-hidden="true" /></button> :
-            <button className="send-button" aria-label={c.run} title={hint}
+            <button data-testid="composer-submit" className="send-button" aria-label={c.run} title={hint}
               disabled={!prompt.trim() || (!asking && !hasWorkspace) || busy || uploading} onClick={onSubmit}>
               {busy || uploading ? <LoaderCircle size={16} className="spin" /> : <ArrowUp size={23} aria-hidden="true" />}
             </button>}
@@ -2521,7 +3701,7 @@ function WorkspaceSearch({ tasks, files, label, lang, placeholder, recents, file
   const choose = (item: Task | string) => {
     if (typeof item === "string" ? openFile(item) : openTask(item)) close();
   };
-  return <ModalShell title={placeholder} close={close} search>
+  return <ModalShell debugName="search" title={placeholder} close={close} search>
     <div className="search-modal-input">
       <Search size={19} aria-hidden="true" />
       <input autoFocus role="combobox" aria-label={placeholder} aria-expanded="true"
@@ -2585,7 +3765,7 @@ function SettingsLayout({ general, children }: { general: boolean; children: Rea
   };
   return <div className="settings-layout">
     {general && <nav aria-label={t("Settings sections", "设置分区")}>
-      {sections.map(({ id, label, Icon }) => <button key={id} type="button"
+      {sections.map(({ id, label, Icon }) => <button key={id} type="button" data-settings-area={id} data-testid={`settings-area-${id}`}
         aria-current={active === id ? "location" : undefined} onClick={() => jump(id)}>
         <Icon size={16} aria-hidden="true"/>{label}
       </button>)}
@@ -2604,11 +3784,13 @@ function SettingsLayout({ general, children }: { general: boolean; children: Rea
 }
 
 function ModalShell({
+  debugName,
   title,
   close,
   children,
   search = false,
 }: {
+  debugName?: string;
   title: string;
   close: () => void;
   children: React.ReactNode;
@@ -2642,7 +3824,7 @@ function ModalShell({
       className="modal-scrim"
       onMouseDown={(e) => e.target === e.currentTarget && close()}
     >
-      <section ref={card} className={search ? "search-modal" : "modal-card"} role="dialog" aria-modal="true" aria-label={title}
+      <section ref={card} className={search ? "search-modal" : "modal-card"} role="dialog" data-debug-dialog={debugName} aria-modal="true" aria-label={title}
         onKeyDown={event => {
           if (event.key !== "Tab" || event.defaultPrevented) return;
           const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(

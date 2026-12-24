@@ -2,7 +2,9 @@
 package skills
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +42,17 @@ const (
 	maxFile   = 4 << 20
 )
 
+// ImportPreview is the safety summary shown before a user confirms an import.
+// Fingerprint binds confirmation to the exact validated file tree.
+type ImportPreview struct {
+	Name        string `json:"name"`
+	SourceName  string `json:"sourceName"`
+	Description string `json:"description"`
+	FileCount   int    `json:"fileCount"`
+	TotalBytes  int64  `json:"totalBytes"`
+	Fingerprint string `json:"fingerprint"`
+}
+
 // List returns built-in and imported skills sorted by name. New skills are enabled
 // unless their state was explicitly changed with Set.
 func List(dir string) ([]Skill, error) {
@@ -72,6 +85,57 @@ func Import(dir, path string) error {
 // ImportSkill copies a skill directory into dir and returns the imported
 // skill name, which is the lowercased folder name of the source directory.
 func ImportSkill(dir, path string) (string, error) {
+	return importSkill(dir, path, "")
+}
+
+// InspectImport validates a source skill without writing to the skill store.
+func InspectImport(path string) (ImportPreview, error) {
+	var preview ImportPreview
+	if strings.TrimSpace(path) == "" {
+		return preview, errors.New("skill source is required")
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return preview, err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		return preview, errors.New("skill source must be a real directory")
+	}
+	name := strings.ToLower(filepath.Base(filepath.Clean(path)))
+	if !validName(name) {
+		return preview, fmt.Errorf("invalid skill name %q", name)
+	}
+	if isBuiltin(name) {
+		return preview, fmt.Errorf("skill %q is built in and cannot be replaced", name)
+	}
+	files, err := inspectTree(path)
+	if err != nil {
+		return preview, err
+	}
+	readme, ok := files["SKILL.md"]
+	if !ok {
+		return preview, errors.New("skill folder must contain SKILL.md")
+	}
+	description, err := parseDescription(readme)
+	if err != nil {
+		return preview, err
+	}
+	preview = ImportPreview{Name: name, SourceName: filepath.Base(filepath.Clean(path)), Description: description, FileCount: len(files), Fingerprint: fingerprintFiles(files)}
+	for _, data := range files {
+		preview.TotalBytes += int64(len(data))
+	}
+	return preview, nil
+}
+
+// ImportReviewedSkill imports only the exact validated tree the user reviewed.
+func ImportReviewedSkill(dir, path, fingerprint string) (string, error) {
+	if len(fingerprint) != sha256.Size*2 {
+		return "", errors.New("review fingerprint is required")
+	}
+	return importSkill(dir, path, fingerprint)
+}
+
+func importSkill(dir, path, expectedFingerprint string) (string, error) {
 	if strings.TrimSpace(dir) == "" {
 		return "", errors.New("skills directory is required")
 	}
@@ -98,6 +162,9 @@ func ImportSkill(dir, path string) (string, error) {
 	}
 	if _, err := parseDescription(files["SKILL.md"]); err != nil {
 		return "", err
+	}
+	if expectedFingerprint != "" && fingerprintFiles(files) != expectedFingerprint {
+		return "", errors.New("skill changed after review; inspect the source again")
 	}
 
 	if err := ensureStore(dir); err != nil {
@@ -129,6 +196,22 @@ func ImportSkill(dir, path string) (string, error) {
 	}
 	ok = true
 	return name, nil
+}
+
+func fingerprintFiles(files map[string][]byte) string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	h := sha256.New()
+	for _, name := range names {
+		_, _ = h.Write([]byte(name))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write(files[name])
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Set persists the enabled state for an installed or built-in skill.

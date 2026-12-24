@@ -57,6 +57,7 @@ type reportSnapshot struct {
 	Workspace string
 	Digest    string
 	Created   time.Time
+	Sequence  uint64
 }
 
 type reportReceipt struct {
@@ -367,12 +368,16 @@ func (a *App) storeReportSnapshot(snap reportSnapshot) {
 	for len(a.reportSnapshots) >= reportMaxSnapshots {
 		oldest := ""
 		for id, held := range a.reportSnapshots {
-			if oldest == "" || held.Created.Before(a.reportSnapshots[oldest].Created) {
+			current := a.reportSnapshots[oldest]
+			if oldest == "" || held.Created.Before(current.Created) ||
+				(held.Created.Equal(current.Created) && held.Sequence < current.Sequence) {
 				oldest = id
 			}
 		}
 		delete(a.reportSnapshots, oldest)
 	}
+	a.reportSnapshotSequence++
+	snap.Sequence = a.reportSnapshotSequence
 	a.reportSnapshots[snap.ID] = snap
 }
 

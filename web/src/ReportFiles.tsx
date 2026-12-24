@@ -340,18 +340,19 @@ function readFile(file: File, done: (tables: Sheet[]) => void) {
   worker.onerror = () => finish([]);
   if (/\.pdf$/i.test(file.name)) {
     void (async () => {
-      const [pdf, src] = await Promise.all([
+      const [pdf, src, pdfjsConfig] = await Promise.all([
         import("pdfjs-dist"),
         import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
+        import("./pdfjsConfig"),
       ]);
       pdf.GlobalWorkerOptions.workerSrc = src.default;
       const data = await file.arrayBuffer();
       if (stopped) return;
-      const job = pdf.getDocument({
+      const job = pdf.getDocument(pdfjsConfig.withLocalPdfCMaps({
         data,
         isEvalSupported: false,
         useWorkerFetch: false,
-      });
+      }));
       cancel = () => void job.destroy();
       const doc = await job.promise;
       const pages: Sheet[] = [];
