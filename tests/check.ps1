@@ -49,6 +49,7 @@ try {
     Invoke-Native 'node' 'web/test-word.mjs'
     Invoke-Native 'node' 'web/test-report.mjs'
     Invoke-Native 'node' 'web/test-report-inputs.mjs'
+    Invoke-Native 'node' 'web/test-pdf-cmaps.mjs'
     Invoke-Native 'node' 'web/test-css-standard.mjs'
     Invoke-Native 'go' 'test' '-count=1' '-timeout=3m' './...'
     Invoke-Native 'go' 'vet' './...'
