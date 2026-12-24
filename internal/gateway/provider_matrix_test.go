@@ -484,6 +484,112 @@ func TestProviderMatrixAnthropicClaudeMessages(t *testing.T) {
 	}
 }
 
+type fixedResponseTransport struct {
+	calls  int
+	status int
+	header http.Header
+}
+
+func (t *fixedResponseTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.calls++
+	header := t.header.Clone()
+	if header == nil {
+		header = http.Header{}
+	}
+	return &http.Response{
+		StatusCode: t.status,
+		Header:     header,
+		Body:       io.NopCloser(strings.NewReader(`{"status":"completed"}`)),
+		Request:    req,
+	}, nil
+}
+
+func TestProviderMatrixBadlandsNativeCallsUseOneRequestAndOpaqueKeys(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		engine string
+		path   string
+		url    string
+	}{
+		{name: "codex chat bridge", engine: provider.EngineCodex, path: codexPath, url: "https://api.badlandslabs.com/v1/chat/completions"},
+		{name: "claude messages", engine: provider.EngineClaude, path: claudePath, url: "https://api.badlandslabs.com/v1/messages"},
+	} {
+		for _, credential := range []struct{ name, key string }{
+			{"v1", "sk-bld-v1-" + strings.Repeat("a", 64)},
+			{"v1 alias", "sk-bld-v1." + strings.Repeat("b", 64)},
+			{"v1 r", "sk-bld-v1-r-" + strings.Repeat("A", 43)},
+			{"v2", "sk-bld-v2-" + strings.Repeat("f", 64)},
+		} {
+			t.Run(test.name+"/"+credential.name, func(t *testing.T) {
+				transport := &recordingTransport{respond: func(*http.Request) (int, string, string) {
+					return http.StatusOK, "application/json", `{"status":"completed"}`
+				}}
+				installTransport(t, transport)
+				key := credential.key
+				config, err := provider.Normalize(provider.Config{Provider: provider.ProviderBadlandsLabs, Key: key})
+				if err != nil {
+					t.Fatalf("normalize native Badlands config: %v", err)
+				}
+				p := &Proxy{Provider: config, Engine: test.engine, Key: key}
+				result := serveRequest(p, Request{ID: 9, Path: test.path, Data: []byte(`{"model":"ignored","input":"ping"}`)})
+				if result.code >= 400 {
+					t.Fatalf("gateway returned %d: %s", result.code, result.body)
+				}
+				if len(transport.requests) != 1 || p.Calls.Load() != 1 {
+					t.Fatalf("one task request caused %d outbound requests and %d model calls", len(transport.requests), p.Calls.Load())
+				}
+				upstream := transport.requests[0]
+				if upstream.method != http.MethodPost || upstream.url != test.url {
+					t.Fatalf("unexpected upstream request: %s %s", upstream.method, upstream.url)
+				}
+				if upstream.header.Get("Authorization") != "Bearer "+key || upstream.header.Get("X-Api-Key") != "" {
+					t.Fatal("the native Badlands key was transformed or duplicated")
+				}
+				body := decodeObject(t, upstream.body)
+				if body["model"] != provider.DefaultBadlandsModel {
+					t.Fatalf("the request used model %v", body["model"])
+				}
+				if test.engine == provider.EngineCodex {
+					if _, ok := body["messages"]; !ok {
+						t.Fatalf("Codex request was not bridged to Chat Completions: %s", upstream.body)
+					}
+					if _, ok := body["input"]; ok {
+						t.Fatalf("Codex request retained the Responses body: %s", upstream.body)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestProviderMatrixBadlandsLookalikeHostMakesNoOutboundRequest(t *testing.T) {
+	transport := &recordingTransport{}
+	installTransport(t, transport)
+	p := &Proxy{
+		Provider: provider.Config{
+			Provider: provider.ProviderBadlandsLabs,
+			BaseURL:  "https://api.badlandslabs.com.attacker.example/v1",
+			Model:    provider.DefaultBadlandsModel,
+			Key:      fixtureKey,
+		},
+		Engine: provider.EngineCodex,
+	}
+	result := serveRequest(p, Request{ID: 10, Path: codexPath, Data: []byte(`{"input":"ping"}`)})
+	if result.code != http.StatusForbidden || len(transport.requests) != 0 {
+		t.Fatalf("lookalike host returned %d after %d outbound requests", result.code, len(transport.requests))
+	}
+}
+
+func TestProviderMatrixBadlandsDoesNotFollowCrossOriginRedirects(t *testing.T) {
+	redirect := &fixedResponseTransport{status: http.StatusFound, header: http.Header{"Location": []string{"https://attacker.example/collect"}}}
+	installTransport(t, redirect)
+	p := newFixtureProxy(t, provider.Config{Provider: provider.ProviderBadlandsLabs}, provider.EngineCodex)
+	result := serveRequest(p, Request{ID: 11, Path: codexPath, Data: []byte(`{"input":"ping"}`)})
+	if redirect.calls != 1 || p.Calls.Load() != 1 || result.code != http.StatusBadGateway {
+		t.Fatalf("redirect outcome: outbound %d, model calls %d, gateway status %d", redirect.calls, p.Calls.Load(), result.code)
+	}
+}
+
 // The package routes are ordinary downloads and must not carry the
 // credential of the AI service.
 func TestProviderMatrixPackageRoutesCarryNoCredential(t *testing.T) {

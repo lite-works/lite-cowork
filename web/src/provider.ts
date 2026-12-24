@@ -1,7 +1,7 @@
 // Provider and credential settings shared by the settings UI and the app shell.
 // The credential itself never lives here: only the destination it belongs to.
 
-export type ProviderId = "openrouter" | "openai" | "anthropic";
+export type ProviderId = "badlandslabs" | "openrouter" | "openai" | "anthropic";
 export type ProtocolId = "responses" | "chat" | "messages";
 export type AuthId = "bearer" | "x-api-key";
 export type EngineId = "claude" | "codex";
@@ -17,6 +17,15 @@ export type ProviderConfig = {
 };
 
 const PRESETS: Record<ProviderId, ProviderConfig> = {
+  badlandslabs: {
+    provider: "badlandslabs",
+    baseUrl: "https://api.badlandslabs.com/v1",
+    protocol: "",
+    model: "badlands/auto",
+    auth: "bearer",
+    remember: false,
+    noAuth: false,
+  },
   openrouter: {
     provider: "openrouter",
     baseUrl: "https://openrouter.ai/api/v1",
@@ -46,18 +55,19 @@ const PRESETS: Record<ProviderId, ProviderConfig> = {
   },
 };
 
-export const providerIds: ProviderId[] = ["openrouter", "openai", "anthropic"];
+export const providerIds: ProviderId[] = ["badlandslabs", "openrouter", "openai", "anthropic"];
 
 // OpenRouter is a fixed public destination. The address is not offered for
 // editing and the standard native form is what the host stores.
 export const STANDARD_OPENROUTER_BASE = "https://openrouter.ai/api/v1";
+export const STANDARD_BADLANDS_BASE = "https://api.badlandslabs.com/v1";
 
 
 export const providerDefaults = (provider: ProviderId): ProviderConfig => ({
   ...PRESETS[provider],
 });
 
-export const defaultProviderConfig = (): ProviderConfig => providerDefaults("openrouter");
+export const defaultProviderConfig = (): ProviderConfig => providerDefaults("badlandslabs");
 
 export function normalizeProviderConfig(
   raw?: Partial<ProviderConfig> | null,
@@ -69,7 +79,7 @@ export function normalizeProviderConfig(
   const preset = providerDefaults(provider);
   const protocolRaw = raw?.protocol;
   const protocol: ProtocolId | "" =
-    provider === "openrouter"
+    provider === "openrouter" || provider === "badlandslabs"
       ? ""
       : protocolRaw === "responses" ||
           protocolRaw === "chat" ||
@@ -85,7 +95,9 @@ export function normalizeProviderConfig(
   return {
     provider,
     baseUrl:
-      typeof raw?.baseUrl === "string" && raw.baseUrl.trim()
+      provider === "badlandslabs"
+        ? STANDARD_BADLANDS_BASE
+        : typeof raw?.baseUrl === "string" && raw.baseUrl.trim()
         ? raw.baseUrl
         : preset.baseUrl,
     protocol,
@@ -160,6 +172,7 @@ export const effectiveBaseUrl = (config: {
   baseUrl: string;
 }): string => {
   const base = config.baseUrl.trim();
+  if (config.provider === "badlandslabs") return STANDARD_BADLANDS_BASE;
   if (config.provider !== "openrouter") return base;
   if (!base || trimBase(base) === trimBase(STANDARD_OPENROUTER_BASE))
     return STANDARD_OPENROUTER_BASE;
@@ -182,6 +195,14 @@ export const sameDestination = (
 export const submittedConfig = (
   config: ProviderConfig,
 ): ProviderConfig & { key?: string } => {
+  if (config.provider === "badlandslabs")
+    return {
+      ...config,
+      baseUrl: STANDARD_BADLANDS_BASE,
+      protocol: "",
+      auth: "bearer",
+      noAuth: false,
+    };
   if (config.provider !== "openrouter")
     return { ...config, noAuth: config.noAuth };
   const base = config.baseUrl.trim();

@@ -50,6 +50,7 @@ try {
         Invoke-Native 'python' '-B' 'tests/missing_source_recovery.py' '--output-dir' 'build/missing-source-recovery-headless'
     }
     Invoke-Native 'node' 'web/test-word.mjs'
+    Invoke-Native 'npm' '--prefix' 'web' 'run' 'test:provider-config'
     Invoke-Native 'node' '--experimental-strip-types' 'web/test-missing-source-recovery.mjs'
     Invoke-Native 'node' 'web/test-report.mjs'
     Invoke-Native 'node' 'web/test-report-inputs.mjs'
