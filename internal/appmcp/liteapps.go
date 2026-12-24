@@ -28,6 +28,25 @@ type LiteAppTool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description"`
 	InputSchema json.RawMessage `json:"inputSchema"`
+	ReadOnly    bool            `json:"readOnly"`
+	Risk        string          `json:"risk"`
+}
+
+// ExchangeInstalledAppMCP runs the same executable's installed-app MCP stdio
+// server, completing initialize, initialized, tools/list and optionally
+// tools/call in one bounded subprocess. Callers must bind this to a live app
+// session before invoking it; the installed host independently checks the
+// signed package and caller authorization on every request.
+func ExchangeInstalledAppMCP(ctx context.Context, executable, dataDir, localAppData, appID, caller, tool string, args json.RawMessage) ([]LiteAppTool, json.RawMessage, error) {
+	if appID == "" || caller == "" {
+		return nil, nil, errors.New("LiteApp MCP authorization is unavailable")
+	}
+	c := InstalledLiteApps{Executable: executable, DataDir: dataDir, LocalAppData: localAppData, CallerTokens: map[string]string{appID: caller}}
+	exchange, err := c.exchange(ctx, appID, tool, args)
+	if err != nil {
+		return nil, nil, err
+	}
+	return exchange.tools, exchange.callResult, nil
 }
 
 type AuthorizedLiteApp struct {
@@ -240,7 +259,19 @@ func (c InstalledLiteApps) exchange(parent context.Context, appID, callName stri
 			Result json.RawMessage `json:"result"`
 			Error  json.RawMessage `json:"error"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &envelope) != nil || envelope.ID != wantID || len(envelope.Error) != 0 || !json.Valid(envelope.Result) {
+		if json.Unmarshal(scanner.Bytes(), &envelope) != nil || envelope.ID != wantID {
+			return nil, errors.New("LiteApp MCP protocol response was invalid")
+		}
+		if len(envelope.Error) != 0 && string(envelope.Error) != "null" {
+			var remote struct {
+				Message string `json:"message"`
+			}
+			if json.Unmarshal(envelope.Error, &remote) == nil && remote.Message != "" {
+				return nil, errors.New(safeLiteAppFailure(remote.Message))
+			}
+			return nil, errors.New("LiteApp MCP tool failed")
+		}
+		if !json.Valid(envelope.Result) {
 			return nil, errors.New("LiteApp MCP protocol response was invalid")
 		}
 		return envelope.Result, nil

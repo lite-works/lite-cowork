@@ -29,6 +29,9 @@ const copy = {
   zh: {
     service: "AI 服务",
     providerLabel: "服务商",
+    badlandslabs: "Badlands Labs",
+    firstUseDefault:
+      "首次使用时，Lite Cowork 默认选择 Badlands Labs。在设置中输入 Badlands API key 并保存。保存不会发送测试请求。已有配置继续使用原来的服务商。",
     openrouter: "OpenRouter",
     openai: "OpenAI",
     anthropic: "Anthropic",
@@ -94,6 +97,9 @@ const copy = {
   en: {
     service: "AI service",
     providerLabel: "Provider",
+    badlandslabs: "Badlands Labs",
+    firstUseDefault:
+      "Lite Cowork defaults to Badlands Labs on first use. Enter your Badlands API key in Settings and save it. Saving sends no test request. Existing configurations keep their selected provider.",
     openrouter: "OpenRouter",
     openai: "OpenAI",
     anthropic: "Anthropic",
@@ -213,8 +219,8 @@ export function ProviderSettings({
     ? !sameDestination(savedConfig, config)
     : false;
   const loopback = isLoopbackUrl(config.baseUrl);
-  const fixed = config.provider === "openrouter";
-  const modelMissing = !config.model.trim() && !fixed;
+  const fixed = config.provider === "openrouter" || config.provider === "badlandslabs";
+  const modelMissing = !config.model.trim() && config.provider !== "openrouter";
   const baseMissing = !fixed && !config.baseUrl.trim();
   const baseInvalid =
     !fixed && !!config.baseUrl.trim() && !isSafeBaseUrl(config.baseUrl);
@@ -222,7 +228,9 @@ export function ProviderSettings({
   // working credential of its own.
   const legacyActive = legacyKey && !ready;
   const keyMissing =
-    !config.noAuth && !key.trim() && (destinationChanged || legacyActive);
+    !config.noAuth &&
+    !key.trim() &&
+    (destinationChanged || legacyActive || (config.provider === "badlandslabs" && !ready));
 
   const problems = useMemo(() => {
     const list: string[] = [];
@@ -247,10 +255,11 @@ export function ProviderSettings({
 
   const changeProvider = (next: ProviderId) => {
     const preset = providerDefaults(next);
-    const fixed = next === "openrouter";
+    const fixed = next === "openrouter" || next === "badlandslabs";
     const known = [
       "",
       STANDARD_OPENROUTER_BASE,
+      providerDefaults("badlandslabs").baseUrl,
       providerDefaults("openai").baseUrl,
       providerDefaults("anthropic").baseUrl,
     ];
@@ -268,10 +277,9 @@ export function ProviderSettings({
       protocol: preset.protocol,
       auth: preset.auth,
       baseUrl,
-      model: fixed
-        ? preset.model
-        : config.model.trim() === "@preset/auto"
-          ? ""
+      model:
+        config.model.trim() === providerDefaults(config.provider).model
+          ? preset.model
           : config.model,
       noAuth: fixed || baseUrl ? false : config.noAuth,
       remember: false,
@@ -296,11 +304,13 @@ export function ProviderSettings({
   };
 
   const providerLabel = (id: ProviderId) =>
-    id === "openrouter"
-      ? c.openrouter
-      : id === "openai"
-        ? c.openai
-        : c.anthropic;
+    id === "badlandslabs"
+      ? c.badlandslabs
+      : id === "openrouter"
+        ? c.openrouter
+        : id === "openai"
+          ? c.openai
+          : c.anthropic;
   const engine =
     config.provider === "anthropic"
       ? "claude"
@@ -351,6 +361,12 @@ export function ProviderSettings({
         )}
       </div>
 
+      {config.provider === "badlandslabs" && !ready && (
+        <p className="provider-note" data-testid="badlands-first-use">
+          {c.firstUseDefault}
+        </p>
+      )}
+
       <div className="provider-field">
         <label className="provider-field-label" htmlFor="provider-model">
           {c.model}
@@ -362,18 +378,20 @@ export function ProviderSettings({
           spellCheck={false}
           autoComplete="off"
           value={config.model}
-          placeholder="@preset/auto"
+          placeholder={config.provider === "badlandslabs" ? "badlands/auto" : "@preset/auto"}
           onChange={(event) =>
             onConfig({ ...config, model: event.target.value })
           }
         />
-        <small className="provider-note">
-          {fixed
-            ? config.model.trim()
-              ? c.modelHint
-              : c.missingPreset
-            : c.modelRequired}
-        </small>
+        {config.provider !== "badlandslabs" && (
+          <small className="provider-note">
+            {config.provider === "openrouter"
+              ? config.model.trim()
+                ? c.modelHint
+                : c.missingPreset
+              : c.modelRequired}
+          </small>
+        )}
       </div>
 
       {!fixed && (
@@ -479,7 +497,7 @@ export function ProviderSettings({
             spellCheck={false}
             autoComplete="off"
             value={key}
-            placeholder={c.keyPlaceholder}
+            placeholder={config.provider === "badlandslabs" ? "sk-bld-…" : c.keyPlaceholder}
             disabled={config.noAuth}
             onChange={(event) => setKey(event.target.value)}
           />

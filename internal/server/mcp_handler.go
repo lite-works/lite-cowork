@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -171,6 +172,12 @@ func invokeSignedHandlerWithConfirm(db *sql.DB, appID, caller string, script []b
 		}
 	}
 	if isWrite {
+		changedKeys := make([]string, 0, len(envelope.Writes))
+		for key := range envelope.Writes {
+			changedKeys = append(changedKeys, key)
+		}
+		sort.Strings(changedKeys)
+		response["changedKeys"] = changedKeys
 		if err = reauthorize(); err != nil {
 			return nil, errors.New("app authorization changed before commit")
 		}

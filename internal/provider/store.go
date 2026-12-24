@@ -195,6 +195,12 @@ func (s *Store) loadLocked() error {
 	data, err := os.ReadFile(s.settings)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
+			// A brand-new installation has a useful destination to display before
+			// its owner enters a credential. Snapshot still reports it as not ready.
+			s.config, s.loadErr = normalizeDefaultSettings()
+			if s.loadErr != nil {
+				return s.loadErr
+			}
 			return nil
 		}
 		s.loadErr = fmt.Errorf("read the saved settings: %w", err)
@@ -206,6 +212,13 @@ func (s *Store) loadLocked() error {
 		return s.loadErr
 	}
 	config, err := Normalize(saved.Config)
+	if strings.TrimSpace(saved.Config.Provider) == "" {
+		// Existing saved settings that omitted the provider were created before
+		// Badlands became the new-install default. Keep them on the old route.
+		legacy := saved.Config
+		legacy.Provider = ProviderOpenRouter
+		config, err = Normalize(legacy)
+	}
 	if err != nil {
 		s.loadErr = errors.New("the saved settings are damaged")
 		return s.loadErr
@@ -213,11 +226,24 @@ func (s *Store) loadLocked() error {
 	config.Remember = saved.Config.Remember
 	s.config = config
 	s.key = strings.TrimSpace(saved.Key)
+	if IsLegacyEncryptedKey(s.key) || (isBadlandsKey(s.key) && config.Provider != ProviderBadlandsLabs) {
+		// Keep the destination, but never treat an encrypted file from the old
+		// administrator workflow as a usable API credential.
+		s.key = ""
+	}
 	if config.NoAuth {
 		// A destination without a credential never keeps one.
 		s.key = ""
 	}
 	return nil
+}
+
+func normalizeDefaultSettings() (Config, error) {
+	config, err := Normalize(Config{})
+	if err != nil {
+		return Config{}, errors.New("the default AI service settings are invalid")
+	}
+	return config, nil
 }
 
 func defaultDataDir() string {
