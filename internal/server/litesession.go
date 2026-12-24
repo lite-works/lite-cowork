@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"net"
@@ -22,9 +23,37 @@ type liteSession struct {
 	id, key, token, host, window string
 	owner                        *App
 	embedded                     bool
+	workspace                    string
+	packageDigest                [32]byte
 	storageMu                    sync.Mutex
 	storageReads                 map[string]string
+	mcpReadArticles              map[string]struct{}
 	server                       *http.Server
+}
+
+func (s *liteSession) rememberMCPArticleRead(articleID string) {
+	if articleID == "" {
+		return
+	}
+	s.storageMu.Lock()
+	if s.mcpReadArticles == nil {
+		s.mcpReadArticles = make(map[string]struct{})
+	}
+	s.mcpReadArticles[articleID] = struct{}{}
+	s.storageMu.Unlock()
+}
+
+func (s *liteSession) hasMCPArticleRead(articleID string) bool {
+	s.storageMu.Lock()
+	defer s.storageMu.Unlock()
+	_, ok := s.mcpReadArticles[articleID]
+	return articleID != "" && ok
+}
+
+func (s *liteSession) consumeMCPArticleRead(articleID string) {
+	s.storageMu.Lock()
+	delete(s.mcpReadArticles, articleID)
+	s.storageMu.Unlock()
 }
 
 func (s *liteSession) live() bool {
@@ -220,7 +249,7 @@ func (a *App) runtimeHTTP(w http.ResponseWriter, r *http.Request) error {
 
 		return e
 	}
-	s := &liteSession{window: window, manifest: m, id: m.ID, owner: a, key: rand.Text(), token: rand.Text(), host: l.Addr().String(), embedded: !standalone}
+	s := &liteSession{window: window, manifest: m, id: m.ID, owner: a, key: rand.Text(), token: rand.Text(), host: l.Addr().String(), embedded: !standalone, workspace: a.dir, packageDigest: sha256.Sum256(data)}
 	prefix := "/lite/" + m.ID + "/"
 	cookie := "lite_" + s.key
 	parent := "http://" + r.Host

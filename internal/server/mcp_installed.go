@@ -73,7 +73,11 @@ func serveInstalledAppMCP(dir, appID, caller string, in io.Reader, out io.Writer
 		if access == "read" && !t.ReadOnly {
 			continue
 		}
-		tools = append(tools, MCPTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema})
+		risk := t.Risk
+		if risk == "" && t.Shape != "handler" && t.ReadOnly {
+			risk = "read"
+		}
+		tools = append(tools, MCPTool{Name: t.Name, Description: t.Description, InputSchema: t.InputSchema, ReadOnly: t.ReadOnly, Risk: risk})
 	}
 	reauthorize := func() error {
 		currentInfo, currentErr := os.Lstat(path)

@@ -63,6 +63,18 @@ func TestMCPStdioStrictSchemaPingAndParseErrors(t *testing.T) {
 	}
 }
 
+func TestMCPToolsListIncludesExplicitWriteMetadata(t *testing.T) {
+	input := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}` + "\n" + `{"jsonrpc":"2.0","id":2,"method":"tools/list"}` + "\n"
+	var out bytes.Buffer
+	tool := MCPTool{Name: "create_draft", ReadOnly: false, Risk: "write", InputSchema: json.RawMessage(`{"type":"object"}`)}
+	if err := ServeMCPStdio(strings.NewReader(input), &out, "news", []MCPTool{tool}, func(string, json.RawMessage) (any, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"readOnly":false`) || !strings.Contains(out.String(), `"risk":"write"`) {
+		t.Fatalf("tools/list omitted explicit write metadata: %s", out.String())
+	}
+}
+
 func TestMCPStdioElicitationFormCorrelationAndConcurrentPing(t *testing.T) {
 	input := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"elicitation":{}}}}`,
