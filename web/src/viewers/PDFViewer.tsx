@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChevronLeft, ChevronRight, Search, ZoomIn, ZoomOut } from 'lucide-react';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { withLocalPdfCMaps } from '../pdfjsConfig';
 import { useEditorText } from './language';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -50,7 +51,7 @@ export function PDFViewer({ bytes }: { bytes: Uint8Array }) {
     documentRef.current = undefined;
     (async () => {
       try {
-        document = await pdfjs.getDocument({ data: bytes.slice() }).promise;
+        document = await pdfjs.getDocument(withLocalPdfCMaps({ data: bytes.slice() })).promise;
         if (!alive) { await document.destroy(); return; }
         documentRef.current = document;
         setTotal(document.numPages);

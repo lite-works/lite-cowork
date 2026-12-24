@@ -152,6 +152,7 @@ export function groupPdfTextItems(items: ReadonlyArray<{ str?: string; transform
 export async function readPdfBytes(bytes: Uint8Array, filename: string): Promise<ReportInput> {
   const issues: ReportIssue[] = [];
   let pdfjs: typeof import('pdfjs-dist');
+  let cMapOptions: { cMapUrl: string; cMapPacked: boolean } | undefined;
   try {
     if (typeof window === 'undefined') {
       // The legacy build is the one that runs outside a browser.
@@ -163,6 +164,10 @@ export async function readPdfBytes(bytes: Uint8Array, filename: string): Promise
       ]);
       browserPdfjs.GlobalWorkerOptions.workerSrc = worker.default;
       pdfjs = browserPdfjs;
+      cMapOptions = {
+        cMapUrl: `${import.meta.env.BASE_URL}cmaps/`,
+        cMapPacked: true,
+      };
     }
   } catch (error) {
     return failedInput(filename, 'pdf-engine-unavailable', `${filename}: the PDF reader could not be loaded (${(error as Error).message}).`);
@@ -170,7 +175,8 @@ export async function readPdfBytes(bytes: Uint8Array, filename: string): Promise
 
   let document_: import('pdfjs-dist').PDFDocumentProxy;
   try {
-    document_ = await pdfjs.getDocument({ data: bytes.slice(), isEvalSupported: false, useWorkerFetch: false }).promise;
+    const options = { data: bytes.slice(), isEvalSupported: false, useWorkerFetch: false, ...cMapOptions };
+    document_ = await pdfjs.getDocument(options).promise;
   } catch (error) {
     const name = (error as { name?: string }).name ?? '';
     if (name === 'PasswordException') {

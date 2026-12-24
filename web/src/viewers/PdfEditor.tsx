@@ -5,6 +5,7 @@ import { PenLine } from 'lucide-react';
 import { PDFDocument, degrees } from 'pdf-lib';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { withLocalPdfCMaps } from '../pdfjsConfig';
 import { useEditorText } from './language';
 import './pdf-editor.css';
 
@@ -151,7 +152,7 @@ export function PdfEditor({ bytes, onChange, registerFlush, onPendingChange }: P
     setTotalPages(0);
     (async () => {
       try {
-        loaded = await pdfjs.getDocument({ data: workingBytes.slice() }).promise;
+        loaded = await pdfjs.getDocument(withLocalPdfCMaps({ data: workingBytes.slice() })).promise;
         if (!active) {
           await loaded.destroy();
           return;
